@@ -8,7 +8,7 @@
   }
   var picture = viewer.querySelector('img');
   var caption = viewer.querySelector('p');
-  document.querySelectorAll('.gallery figure > a').forEach(function (link) {
+  document.querySelectorAll('.gallery:not(.videos) figure > a').forEach(function (link) {
     link.addEventListener('click', function (event) {
       event.preventDefault();
       picture.src = link.getAttribute('href');
