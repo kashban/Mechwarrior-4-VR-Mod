@@ -201,8 +201,8 @@ Windows asks for administrator rights         Start with mw4vr_start.cmd, not th
 The cockpit is too large or small, you sit wrong      Ctrl+Ins / Del and Ctrl+arrows, then Ctrl+F10.
 A new build of MW4Engine      Parts of MW4VR switch themselves off until MW4VR is updated.
 
-Known limits: no motion controllers; menus and films are a screen in front of you; with the arrow
-keys' side view the mech's own hull can cut into a MechWarrior 5 cockpit.
+Known limits: no motion controllers; with the arrow keys' side view the mech's own hull can cut into a
+MechWarrior 5 cockpit.
 
 
 SHARE YOUR SETTINGS, REPORT FAULTS

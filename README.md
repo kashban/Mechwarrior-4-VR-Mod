@@ -109,8 +109,8 @@ it is saved.
   the encoder has no room for is left out, never waited for; the log counts them.
 - Beside the video lies a `.json` with what a tool needs to cut or reproject the picture: sizes, pictures a
   second, and each eye's field of view as tangents. Each eye's picture is flat (rectilinear) and, with the game's own
-  camera, symmetric: about 100 degrees wide and high. A menu or a film - one flat screen in the headset, some
-  metres away - fills the video's picture instead, the same in both eyes.
+  camera, symmetric: about 100 degrees wide and high. A menu or a film at the game's start - one flat
+  screen in the headset, some metres away - fills the video's picture instead, the same in both eyes.
 - For YouTube's 3D: `python tools/video/youtube3d.py <the video>` writes an `.mp4` beside it with the marks
   YouTube knows a 3D video by (the boxes `st3d` and `sv3d`; a mark in an `.mkv` is not enough). By default it is
   a VR180 video, what a headset shows around the viewer: each eye's picture laid onto the half of a sphere in
@@ -223,6 +223,7 @@ How the code works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Where the fram
   (addresses, offsets, shader hashes, label names). A new build of either means changes here only.
 - `mod/src/core.h` - the arithmetic, free of Windows and the game (what the tests test)
 - `mod/src/cam.cpp` - the camera hook; `vr.cpp` - OpenXR; `hud.cpp` - the HUD layer; `mw5.cpp` - the cockpit mesh
+- `site/` - the landing page, published on GitHub Pages by `.github/workflows/pages.yml`
 - `tools/` - cockpit conversion, the start script, the release package; `tools/trees` - the trees (card models
   from Poly Haven's plants); `tools/faces` - comparing MW4 mechs with MW5 cockpits
 

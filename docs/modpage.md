@@ -41,7 +41,6 @@ renderer mod and needs it.
 - Tested on two PCs and one headset (Quest 3), with Virtual Desktop and SteamVR. Meta Quest Link's own 32-bit
   runtime crashes at the start; other headsets are untried.
 - No motion controllers: mouse, keyboard and joystick as in the flat game.
-- Menus and films are shown on a screen in front of you.
 - The MechWarrior 5 cockpits need your own copy of that game (Epic Games Store: https://store.epicgames.com/p/mechwarrior-5, Steam: https://store.steampowered.com/app/784080), UE Viewer and about 6 GB of disk space.
 
 ## Install
