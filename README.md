@@ -109,7 +109,7 @@ it is saved.
   the encoder has no room for is left out, never waited for; the log counts them.
 - Beside the video lies a `.json` with what a tool needs to cut or reproject the picture: sizes, pictures a
   second, and each eye's field of view as tangents. Each eye's picture is flat (rectilinear) and, with the game's own
-  camera, symmetric: about 100 degrees wide and high. A menu or a film - one flat screen in the headset, some
+  camera, symmetric: about 100 degrees wide and high. A menu or a film at the game's start - one flat screen in the headset, some
   metres away - fills the video's picture instead, the same in both eyes.
 - For YouTube's 3D: `python tools/video/youtube3d.py <the video>` writes an `.mp4` beside it with the marks
   YouTube knows a 3D video by (the boxes `st3d` and `sv3d`; a mark in an `.mkv` is not enough). By default it is
