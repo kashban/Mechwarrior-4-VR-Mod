@@ -223,6 +223,7 @@ How the code works: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Where the fram
   (addresses, offsets, shader hashes, label names). A new build of either means changes here only.
 - `mod/src/core.h` - the arithmetic, free of Windows and the game (what the tests test)
 - `mod/src/cam.cpp` - the camera hook; `vr.cpp` - OpenXR; `hud.cpp` - the HUD layer; `mw5.cpp` - the cockpit mesh
+- `site/` - the landing page, published on GitHub Pages by `.github/workflows/pages.yml`
 - `tools/` - cockpit conversion, the start script, the release package; `tools/trees` - the trees (card models
   from Poly Haven's plants); `tools/faces` - comparing MW4 mechs with MW5 cockpits
 
