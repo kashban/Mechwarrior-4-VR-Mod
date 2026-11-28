@@ -82,12 +82,15 @@ code {
 .hero-text { max-width: 720px; }
 
 .eyebrow {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   color: var(--hud);
   font-size: 0.85rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  text-shadow: 0 0 6px #000, 0 1px 12px #000;
+  display: table;
+  padding: 5px 12px 4px;
+  background: #060b08e0;
+  border-left: 3px solid var(--hud);
 }
 
 h1 {
@@ -101,12 +104,15 @@ h1 {
 h1 span { color: var(--hud); }
 
 .nominal {
-  margin: -6px 0 20px;
+  margin: 0 0 22px;
   color: var(--hud);
   font-size: 0.85rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  text-shadow: 0 0 6px #000, 0 1px 12px #000;
+  display: table;
+  padding: 5px 12px 4px;
+  background: #060b08e0;
+  border-left: 3px solid var(--hud);
 }
 
 .lead { margin: 0 0 24px; font-size: 1.15rem; max-width: 620px; text-shadow: 0 1px 10px #000; }
