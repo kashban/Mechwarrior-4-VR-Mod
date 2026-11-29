@@ -40,9 +40,9 @@ extern unsigned g_m5AllDraws; // every Draw / DrawIndexed of the immediate conte
 void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris);
 // Where ours was last drawn for the left eye - the pass's targets, its viewport, the draw method - and the frame
 // it was last drawn in for each eye: for the draw that makes up for a pass without one (draws.cpp, mw5Late).
-extern ID3D11RenderTargetView *g_m5LateRt[8];
-extern ID3D11DepthStencilView *g_m5LateDs;
-extern D3D11_VIEWPORT g_m5LateVp;
+extern ID3D11RenderTargetView *g_m5LateRt[2][8];
+extern ID3D11DepthStencilView *g_m5LateDs[2];
+extern D3D11_VIEWPORT g_m5LateVp[2];
 extern Mw5PFN_DrawIdx g_m5LateDraw;
 extern unsigned g_m5DrawnFrame[2];
 extern bool g_m5LateNow; // mw5Draw is called from mw5Late
