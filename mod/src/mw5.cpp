@@ -1302,8 +1302,9 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     // head moves, and ours went with it.
     static unsigned ckFrame[2] = {~0u, ~0u}; // the frame the game's cockpit was last drawn in for this eye
     const bool expected = ckFrame[e] != ~0u && g_frame - ckFrame[e] <= 2;
-    // (or the game handed its cockpit's shape to its renderer in this frame, sway.cpp)
-    const bool gameCockpit = ckTris >= (expected || g_swayShapeWFrame == g_frame ? (int)MC_FEW_COCKPIT_TRIS : 10);
+    // (or the game handed its cockpit's shape to its renderer in this frame, sway.cpp: then any of it does)
+    const bool shapeNow = g_swayShapeWFrame == g_frame;
+    const bool gameCockpit = mcCockpitDraw(ckTris, expected, shapeNow);
     if (gameCockpit && e == 0) armsSeatFrame();
     // A pass that went by without our cockpit (one eye bright for a frame): told with what its draws were.
     static unsigned trFrame[2] = {~0u, ~0u};
@@ -1376,7 +1377,9 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
                      g_frame, e, ord[e]);
             }
             ckFrame[e] = g_frame;
-        } else if (expected) {
+        } else if (expected && !shapeNow) {
+            // (with the shape handed on and nothing of the cockpit in the picture - a look up out of a low cockpit -
+            // there is no draw of the game's to wait for: ours goes to the pass's first CPU-path draw)
             return;
         }
     }
