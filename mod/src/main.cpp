@@ -83,7 +83,10 @@ static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR 
         g_in3D = name && wcscmp(name, HK_LBL_3D) == 0;
         if (g_in3D) g_in3DSeen = true;
     }
-    if (name && wcsstr(name, HK_LBL_TONEMAP)) InterlockedIncrement(&g_tonemapCount);
+    if (name && wcsstr(name, HK_LBL_TONEMAP)) {
+        if (g_camInMain && !s->deferred) mw5Late((ID3D11DeviceContext *)s->self); // (ours, where a pass had no place)
+        InterlockedIncrement(&g_tonemapCount);
+    }
     if (g_camInMain && s->depth <= 6 && !s->deferred && name && wcsncmp(name, HK_LBL_WATER, 11) == 0) waterBothEyes();
     if (g_lblDump && g_camInMain && s->depth <= 6) { // the labels of both eyes' passes, once (cam.cpp)
         std::lock_guard<std::mutex> lk(g_labelMx);
