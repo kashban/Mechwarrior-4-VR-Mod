@@ -145,7 +145,7 @@ static void vrReadIni() {
     GetPrivateProfileStringW(L"vr", L"cockpit_range_m", L"8.0", b, 64, p.c_str());
     g_cockpitRange = (float)_wtof(b);
     g_vr.mechReproject = GetPrivateProfileIntW(L"vr", L"mech_reproject", 1, p.c_str()) != 0;
-    g_vr.halfRate = GetPrivateProfileIntW(L"vr", L"half_rate", 1, p.c_str()) != 0;
+    g_vr.halfRate = GetPrivateProfileIntW(L"vr", L"half_rate", 0, p.c_str()) != 0;
     {
         static int last = -1;
         int dd = GetPrivateProfileIntW(L"vr", L"double_draw", 1, p.c_str()) != 0;
@@ -899,7 +899,8 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
 // (timestamps from the end of the wait to the next Present): at half rate a game held back by the graphics card
 // has the card free while it waits, its Present no longer waits - the processor's work alone looked small enough
 // for the full rate (7 to 11 ms of a 24 ms frame), and half rate went off and on every second or two.
-// [vr] half_rate=0: never (the measurement below still runs).
+// [vr] half_rate=1 turns it on; off by default: a game a little under the rate (68 of 72 a second) was halved
+// to 36, and every edge doubled as the mech turned. (The measurement below runs either way.)
 // [debug] level=1: every 10 s a line "pace:" in the log - the periods each frame stood, the time between two
 // xrEndFrame, the work of a frame and the last frames' periods in a row.
 static McPace s_pace;

@@ -187,8 +187,10 @@ cam_local=0
 mech_reproject=1
 ; 1 = where the game cannot keep up with the headset (72 or 90 Hz), every frame stands two of the headset's
 ; periods (36 or 45 a second, evenly) and not one or two by turns, which jerks as the mech turns; back to the
-; full rate when the game is fast enough again for two seconds. 0 = every frame goes when it is ready
-half_rate=1
+; full rate when the game is fast enough again for two seconds. Even, but every edge doubles as the mech turns,
+; and a game a little under the rate (68 of 72) is halved too - fewer pixels (render_height) help more.
+; 0 = every frame goes when it is ready
+half_rate=0
 
 [debug]
 ; 0 = the log (mw4vr.log) alone and short; 1 = everything: all log lines, every shader (mw4vr_shaders.txt,
