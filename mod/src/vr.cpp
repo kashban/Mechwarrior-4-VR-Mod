@@ -40,6 +40,7 @@ struct TurnChain {
     std::vector<ID3D11Texture2D *> real; // the runtime's images (the thread's device)
     ID3D11Texture2D *stage[TURN_SETS];   // what the game's thread fills (the game's device)
     ID3D11Texture2D *open[TURN_SETS];    // the same textures, opened on the thread's device
+    int last;                            // the set copied into the runtime's image last (-1: none)
 };
 static ID3D11Device *s_tdDev;
 static ID3D11DeviceContext *s_tdCtx;
@@ -48,11 +49,6 @@ static int s_tset;                   // the set the game's thread fills in the f
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
-// The cockpit's layer (mask.cpp) shows the eyes' pictures once more - from swap chains of its own: Virtual Desktop
-// works on a layer's image by the layer's flags (here: colour times alpha), and with one image for both layers
-// the world's layer showed that too - black wherever the cockpit was not.
-static XrSwapchain s_cockSc[2];
-static std::vector<ID3D11Texture2D *> s_cockReal[2];
 
 static TurnChain *turnChainOf(XrSwapchain sc) {
     if (sc != XR_NULL_HANDLE)
@@ -84,6 +80,7 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
     *c = {};
+    c->last = -1;
     bool ok = rd.MipLevels == 1 && rd.ArraySize == 1 && rd.SampleDesc.Count == 1;
     // (empty as the runtime's images are: the HUD fills a part of its image only, and what the graphics card's
     // memory held before - pieces of old pictures, trees - stood in the HUD's layers, another piece every frame)
@@ -485,7 +482,7 @@ static bool vrInit(IDXGISwapChain *swap) {
     int wt = GetPrivateProfileIntW(L"vr", L"world_turn", 0, (g_dir + L"mw4vr.ini").c_str());
     if (wt) turnDevice();
     s_tnoTurn = wt == 2;
-    // the cockpit not turned with the world: a layer of its own, cut out of the eyes' pictures by a mask (mask.cpp)
+    // the cockpit not turned with the world: told from it by a mask in the eyes' pictures (mask.cpp)
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_layer", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
@@ -535,22 +532,6 @@ static bool vrInit(IDXGISwapChain *swap) {
                 "xrEnumerateSwapchainImages"))
             return false;
         if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e])) return false;
-        if (g_maskOn) { // the cockpit's layer: the same again, the runtime's images alone (the thread fills them)
-            std::vector<XrSwapchainImageD3D11KHR> im;
-            uint32_t n2 = 0;
-            bool ok = XR_SUCCEEDED(g_vr.CreateSwapchain(g_vr.session, &ci, &s_cockSc[e])) &&
-                      XR_SUCCEEDED(g_vr.EnumerateSwapchainImages(s_cockSc[e], 0, &n2, nullptr)) && n2 > 0;
-            if (ok) {
-                im.assign(n2, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-                ok = XR_SUCCEEDED(
-                    g_vr.EnumerateSwapchainImages(s_cockSc[e], n2, &n2, (XrSwapchainImageBaseHeader *)im.data()));
-            }
-            for (const XrSwapchainImageD3D11KHR &x : im) s_cockReal[e].push_back(x.texture);
-            if (!ok) {
-                logf("vr: no swap chain for the cockpit's layer - the cockpit turns with the world");
-                g_maskOn = false;
-            }
-        }
     }
     { // the HUD layer
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -1339,7 +1320,8 @@ static void paceEnded(const XrFrameState &fs) {
 // layers at its Present. For every period the thread turns the eyes' layer on about the reference pose by what
 // the mech has turned since the picture was drawn - the turn between the game's last two frames, carried on by
 // the time (core.h: mcTurnQuat, mcQuatPow, mcTurnFactor).
-// The cockpit is in the same picture and turns with it (for now); the HUD's layers stand as they are.
+// (The turn does not go into the layer's pose after all - Virtual Desktop does not look at it: the thread draws
+// the turned picture, see "the turned picture" below.) The HUD's layers stand as they are.
 // One lock: the game's thread holds it while it fills the images and tells the layers, the thread from
 // xrBeginFrame to xrEndFrame - the runtime never sees half of a frame. Read at the start.
 struct TurnSet {
@@ -1364,6 +1346,10 @@ struct TurnStats {
     LONGLONG t0, lastEnd;
     unsigned frames, submits, turned;
     unsigned masked; // frames of the game with the cockpit's mask
+    // the cockpit's step against the camera from a frame to the next (sway.cpp): its turn in degrees, its way in
+    // millimetres at the pilot's scale
+    unsigned swayN;
+    double swayDeg, swayDegMax, swayMm, swayMmMax;
     unsigned notReady; // periods in which the graphics card was not done with the game's latest frame
     unsigned dropped;  // frames of the game that another took the place of before they were shown
     unsigned shown[6];  // the periods a picture was shown: 0, 1, 2, 3, 4, 5 or more
@@ -1515,12 +1501,207 @@ static void judgeFrameIn(unsigned n, LONGLONG t, const float *base) {
     }
 }
 
+// the thread, under the lock: a swap chain's picture (the set given) into a new image of the runtime's
+static void turnCommit(TurnChain &c, int set) {
+    uint32_t idx = 0;
+    XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout = XR_INFINITE_DURATION;
+    XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx))) return;
+    g_vr.WaitSwapchainImage(c.sc, &wi);
+    if (idx < c.real.size()) s_tdCtx->CopyResource(c.real[idx], c.open[set]);
+    g_vr.ReleaseSwapchainImage(c.sc, &ri);
+    c.last = set;
+}
+
 static XrPosef turnPose(const XrPosef &p, const XrPosef &ref, const float *dq) {
     XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
     XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
     XrVector3f np = qrot(wq, {p.position.x - ref.position.x, p.position.y - ref.position.y,
                              p.position.z - ref.position.z});
     return {qmul(wq, p.orientation), {ref.position.x + np.x, ref.position.y + np.y, ref.position.z + np.z}};
+}
+
+// ---- the turned picture, drawn by the thread ----
+// Virtual Desktop does not look at the pose a layer is handed over with: it shows every picture as drawn for the
+// head's pose it told itself (a layer put 10 degrees aside stood where it was, in a recording of the headset).
+// So the thread turns the picture itself: one triangle over each eye's image, every display period, that looks
+// up each pixel in the game's picture where the turn says it came from - the same as the pose would have said,
+// a turn about the eye. Where the picture's alpha holds the cockpit's mask (mask.cpp) the cockpit stays where it
+// is; and where the turn would bring up what lay behind the cockpit (nothing was drawn there) the world stays too.
+static const char g_turnHlsl[] = R"HLSL(
+Texture2D t : register(t0);
+SamplerState sm : register(s0);
+cbuffer C : register(b0) {
+    float4 m0, m1, m2; // the turn's rows: a ray of the picture shown -> the ray of the picture as it was drawn
+    float4 tn;         // the tangents of the view's edges: left, right, up, down
+    float4 k;          // x above 0.5: the picture's alpha is the cockpit's mask
+};
+struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
+V vs(uint id : SV_VertexID) {
+    V o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return o;
+}
+float4 ps(V i) : SV_Target {
+    float4 here = t.SampleLevel(sm, i.uv, 0);
+    if (k.x > 0.5 && here.a > 0.5) return float4(here.rgb, 1);
+    float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    if (r.z > -0.01) return float4(here.rgb, 1);
+    float2 uv = float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z));
+    float4 c = t.SampleLevel(sm, saturate(uv), 0);
+    if (k.x > 0.5 && c.a > 0.5) return float4(here.rgb, 1);
+    return float4(c.rgb, 1);
+}
+)HLSL";
+static ID3D11VertexShader *s_tdVS;
+static ID3D11PixelShader *s_tdPS;
+static ID3D11SamplerState *s_tdSm;
+static ID3D11RasterizerState *s_tdRaster;
+static ID3D11DepthStencilState *s_tdDepth;
+static ID3D11Buffer *s_tdCB;
+static int s_tdState; // 0: not made yet, 1: ready, -1: failed (the picture goes as it was drawn)
+
+static bool turnDrawMake() {
+    if (!g_compile) return false;
+    ID3DBlob *code[2] = {}, *err[2] = {};
+    // (each call written out: tests/test_shaders.py finds them and compiles the same text with fxc)
+    HRESULT hr[2];
+    hr[0] = g_compile(g_turnHlsl, sizeof(g_turnHlsl) - 1, "turn", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
+                      &err[0]);
+    hr[1] = g_compile(g_turnHlsl, sizeof(g_turnHlsl) - 1, "turn", nullptr, nullptr, "ps", "ps_5_0", 1 << 15, 0, &code[1],
+                      &err[1]);
+    bool ok = true;
+    for (int i = 0; i < 2; ++i) {
+        if (FAILED(hr[i]) || !code[i]) {
+            logf("vr: world_turn - shader %d failed to compile (0x%08lx): %s", i, hr[i],
+                 err[i] ? (const char *)err[i]->GetBufferPointer() : "");
+            ok = false;
+        }
+        if (err[i]) err[i]->Release();
+    }
+    if (ok)
+        ok = SUCCEEDED(s_tdDev->CreateVertexShader(code[0]->GetBufferPointer(), code[0]->GetBufferSize(), nullptr,
+                                                   &s_tdVS)) &&
+             SUCCEEDED(
+                 s_tdDev->CreatePixelShader(code[1]->GetBufferPointer(), code[1]->GetBufferSize(), nullptr, &s_tdPS));
+    for (ID3DBlob *b : code)
+        if (b) b->Release();
+    if (!ok) return false;
+    D3D11_SAMPLER_DESC sd = {};
+    sd.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    D3D11_RASTERIZER_DESC rd = {};
+    rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE;
+    D3D11_DEPTH_STENCIL_DESC dd = {};
+    D3D11_BUFFER_DESC cd = {};
+    cd.ByteWidth = 80, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    return SUCCEEDED(s_tdDev->CreateSamplerState(&sd, &s_tdSm)) &&
+           SUCCEEDED(s_tdDev->CreateRasterizerState(&rd, &s_tdRaster)) &&
+           SUCCEEDED(s_tdDev->CreateDepthStencilState(&dd, &s_tdDepth)) &&
+           SUCCEEDED(s_tdDev->CreateBuffer(&cd, nullptr, &s_tdCB));
+}
+
+// a texture of the thread's device as it is read (the game's picture) or drawn into (a runtime's image): the
+// values as they are - a typeless texture gets a view without sRGB on both sides, one that is sRGB itself is
+// decoded and encoded again. Made once for a texture.
+static ID3D11View *turnView(ID3D11Texture2D *tex, bool target) {
+    struct Kept {
+        ID3D11Texture2D *tex;
+        ID3D11View *view;
+    };
+    static Kept kept[2][24];
+    static int n[2];
+    Kept *k = kept[target ? 1 : 0];
+    int &cnt = n[target ? 1 : 0];
+    for (int i = 0; i < cnt; ++i)
+        if (k[i].tex == tex) return k[i].view;
+    D3D11_TEXTURE2D_DESC td;
+    tex->GetDesc(&td);
+    DXGI_FORMAT f = td.Format == DXGI_FORMAT_B8G8R8A8_TYPELESS   ? DXGI_FORMAT_B8G8R8A8_UNORM
+                    : td.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS ? DXGI_FORMAT_R8G8B8A8_UNORM
+                                                                 : td.Format;
+    ID3D11View *v = nullptr;
+    if (target) {
+        D3D11_RENDER_TARGET_VIEW_DESC d = {};
+        d.Format = f, d.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        ID3D11RenderTargetView *r = nullptr;
+        if (SUCCEEDED(s_tdDev->CreateRenderTargetView(tex, &d, &r))) v = r;
+    } else {
+        D3D11_SHADER_RESOURCE_VIEW_DESC d = {};
+        d.Format = f, d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, d.Texture2D.MipLevels = 1;
+        ID3D11ShaderResourceView *r = nullptr;
+        if (SUCCEEDED(s_tdDev->CreateShaderResourceView(tex, &d, &r))) v = r;
+    }
+    if (!v) logf("vr: world_turn - no view of a texture (format %d, bind 0x%x)", (int)td.Format, td.BindFlags);
+    if (cnt < 24) k[cnt++] = {tex, v};
+    return v;
+}
+
+// the thread, under the lock: an eye's picture (the set given) into a new image of the runtime's, turned by dq
+// about the reference (the turn in the runtime's view axes, as turnPose took it); mask: its alpha is the cockpit's
+static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
+                     const float *dq, bool mask) {
+    if (s_tdState == 0) {
+        s_tdState = turnDrawMake() ? 1 : -1;
+        logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
+                            : "vr: world_turn - no shaders: the picture goes as it was drawn");
+    }
+    if (s_tdState != 1) return false;
+    ID3D11ShaderResourceView *src = (ID3D11ShaderResourceView *)turnView(c.open[set], false);
+    if (!src) return false;
+    uint32_t idx = 0;
+    XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout = XR_INFINITE_DURATION;
+    XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx))) return false;
+    g_vr.WaitSwapchainImage(c.sc, &wi);
+    ID3D11RenderTargetView *rt = idx < c.real.size() ? (ID3D11RenderTargetView *)turnView(c.real[idx], true) : nullptr;
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (rt && SUCCEEDED(s_tdCtx->Map(s_tdCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        // a picture drawn at the orientation wq * Q and seen at Q: a ray d of the picture as drawn is seen at
+        // conj(Q) * wq * Q applied to d - and the other way round the thread looks it up
+        XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
+        XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
+        XrQuaternionf back = qconj(qmul(qmul(qconj(pose.orientation), wq), pose.orientation));
+        const XrVector3f cx = qrot(back, {1, 0, 0}), cy = qrot(back, {0, 1, 0}), cz = qrot(back, {0, 0, 1});
+        const float v[20] = {cx.x,           cy.x,            cz.x,         0, cx.y,           cy.y, cz.y,
+                             0,              cx.z,            cy.z,         cz.z,              0,    tanf(fov.angleLeft),
+                             tanf(fov.angleRight), tanf(fov.angleUp), tanf(fov.angleDown), mask ? 1.0f : 0.0f, 0, 0, 0};
+        memcpy(m.pData, v, sizeof v);
+        s_tdCtx->Unmap(s_tdCB, 0);
+        D3D11_TEXTURE2D_DESC td;
+        c.real[idx]->GetDesc(&td);
+        const D3D11_VIEWPORT vp = {0, 0, (float)td.Width, (float)td.Height, 0, 1};
+        const float one[4] = {1, 1, 1, 1};
+        s_tdCtx->OMSetRenderTargets(1, &rt, nullptr);
+        s_tdCtx->RSSetViewports(1, &vp);
+        s_tdCtx->RSSetState(s_tdRaster);
+        s_tdCtx->OMSetDepthStencilState(s_tdDepth, 0);
+        s_tdCtx->OMSetBlendState(nullptr, one, 0xffffffff);
+        s_tdCtx->IASetInputLayout(nullptr);
+        s_tdCtx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        s_tdCtx->VSSetShader(s_tdVS, nullptr, 0);
+        s_tdCtx->PSSetShader(s_tdPS, nullptr, 0);
+        s_tdCtx->PSSetShaderResources(0, 1, &src);
+        s_tdCtx->PSSetSamplers(0, 1, &s_tdSm);
+        s_tdCtx->PSSetConstantBuffers(0, 1, &s_tdCB);
+        s_tdCtx->Draw(3, 0);
+        ID3D11RenderTargetView *none = nullptr;
+        ID3D11ShaderResourceView *noSrv = nullptr;
+        s_tdCtx->OMSetRenderTargets(1, &none, nullptr); // (the runtime reads the image next)
+        s_tdCtx->PSSetShaderResources(0, 1, &noSrv);
+    } else if (idx < c.real.size()) {
+        s_tdCtx->CopyResource(c.real[idx], c.open[set]);
+    }
+    g_vr.ReleaseSwapchainImage(c.sc, &ri);
+    return true;
 }
 
 static DWORD WINAPI turnThread(void *) {
@@ -1545,6 +1726,7 @@ static DWORD WINAPI turnThread(void *) {
             if (XR_FAILED(g_vr.BeginFrame(g_vr.session, nullptr))) continue;
             // the frames in waiting that the graphics card is done with: the newest of them is shown from now on
             int ready = 0;
+            bool eyeNew = false; // an eye has a new picture of the game's
             for (; ready < s_pqN; ++ready) {
                 if (!s_pq[ready].done) break; // (told by the game's thread: turnWait)
             }
@@ -1557,24 +1739,11 @@ static DWORD WINAPI turnThread(void *) {
                 for (int i = 0; i < 8; ++i) {
                     TurnChain &c = s_tc[i];
                     if (c.sc == XR_NULL_HANDLE || from[i] < 0) continue;
-                    uint32_t idx = 0;
-                    XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-                    if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx))) continue;
-                    XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-                    wi.timeout = XR_INFINITE_DURATION;
-                    g_vr.WaitSwapchainImage(c.sc, &wi);
-                    if (idx < c.real.size()) s_tdCtx->CopyResource(c.real[idx], c.open[from[i]]);
-                    XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                    g_vr.ReleaseSwapchainImage(c.sc, &ri);
-                    // an eye's picture: into the cockpit's layer's image too
-                    for (int e = 0; e < 2 && g_maskOn; ++e) {
-                        if (c.sc != g_vr.sc[e] || s_cockSc[e] == XR_NULL_HANDLE) continue;
-                        uint32_t ci = 0;
-                        if (XR_FAILED(g_vr.AcquireSwapchainImage(s_cockSc[e], &ai, &ci))) continue;
-                        g_vr.WaitSwapchainImage(s_cockSc[e], &wi);
-                        if (ci < s_cockReal[e].size()) s_tdCtx->CopyResource(s_cockReal[e][ci], c.open[from[i]]);
-                        g_vr.ReleaseSwapchainImage(s_cockSc[e], &ri);
-                    }
+                    // (an eye's picture goes below, turned as its time asks; the others as they are)
+                    if (c.sc == g_vr.sc[0] || c.sc == g_vr.sc[1])
+                        c.last = from[i], eyeNew = true;
+                    else
+                        turnCommit(c, from[i]);
                 }
                 TurnStats &ts = s_turnStats;
                 ++ts.shown[s_turn.shown < 5 ? s_turn.shown : 5]; // the picture that goes
@@ -1593,43 +1762,34 @@ static DWORD WINAPI turnThread(void *) {
             TurnSet &s = s_turn;
             LONGLONG now = perfNow();
             double deg = 0;
+            float dq[4] = {0, 0, 0, 1};
             if (s.hasProj) {
-                s.pv[0].pose = s.pose[0], s.pv[1].pose = s.pose[1];
                 double since = (double)(now - s.t) * 1000 / perfFreq();
                 if (s.turn && !s.shown && since < 200)
                     s_turnLag = s_turnLag <= 0 ? since : s_turnLag + 0.05 * (since - s_turnLag);
                 float f = s.turn && !s_tnoTurn ? mcTurnFactor(s.dtMs, since - s_turnLag) : 0;
                 if (g_dbg && s.turn) judgeShown(s.frame, now - (LONGLONG)(s_turnLag * perfFreq() / 1000), f);
                 if (f != 0) {
-                    float dq[4];
                     mcQuatPow(s.step, f, dq);
-                    s.pv[0].pose = turnPose(s.pose[0], s.ref, dq);
-                    s.pv[1].pose = turnPose(s.pose[1], s.ref, dq);
                     deg = 2 * acos(min(1.0, fabs((double)dq[3]))) * 57.29578;
                 }
             }
-            ++s.shown;
-            // the cockpit: the same pictures once more, where their alpha says so, as they were drawn (not turned)
-            XrCompositionLayerProjection cock = s.proj;
-            XrCompositionLayerProjectionView cv[2] = {s.pv[0], s.pv[1]};
-            const XrCompositionLayerBaseHeader *all[41];
-            uint32_t na = 0;
-            for (uint32_t i = 0; i < s.nl; ++i) {
-                all[na++] = s.layers[i];
-                if (s.at[i] < 0 && s.cockpit && deg > 0) {
-                    cv[0].pose = s.pose[0], cv[1].pose = s.pose[1];
-                    cv[0].subImage.swapchain = s_cockSc[0], cv[1].subImage.swapchain = s_cockSc[1];
-                    cock.views = cv;
-                    cock.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
-                                      XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-                    all[na++] = (const XrCompositionLayerBaseHeader *)&cock;
+            // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
+            static bool wasTurned;
+            if (eyeNew || deg > 0 || wasTurned)
+                for (int e = 0; e < 2; ++e) {
+                    TurnChain *c = turnChainOf(g_vr.sc[e]);
+                    if (!c || c->last < 0) continue;
+                    if (!(deg > 0 && s.hasProj && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit)))
+                        turnCommit(*c, c->last);
                 }
-            }
+            wasTurned = deg > 0;
+            ++s.shown;
             XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
             ei.displayTime = fs.predictedDisplayTime;
             ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-            ei.layerCount = fs.shouldRender || recRunning() ? na : 0;
-            ei.layers = all;
+            ei.layerCount = fs.shouldRender || recRunning() ? s.nl : 0;
+            ei.layers = s.layers;
             const LONGLONG t3 = perfNow();
             XrResult r = g_vr.EndFrame(g_vr.session, &ei);
             if (XR_FAILED(r) && ++failed <= 5) logf("vr: xrEndFrame failed in the thread (XrResult %d)", (int)r);
@@ -1709,13 +1869,15 @@ static void turnLog(const XrFrameState &fs) {
          "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
          "xrEndFrame %.1f (%.1f); no new frame of the game ready in %u periods, %u frames of the game never "
          "shown; the world's jump from a period to the next, degrees, in %u periods: %.3f (max %.2f) "
-         "with the turn, %.3f (max %.2f) without",
+         "with the turn, %.3f (max %.2f) without; the cockpit's step against the camera a frame, in %u frames: "
+         "%.3f degrees (max %.2f), %.1f mm (max %.1f)",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
          s.turned ? s.degSum / s.turned : 0, s.degMax, s.masked, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
          s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped, s_jStats.n,
          s_jStats.n ? s_jStats.sum[0] / s_jStats.n : 0, s_jStats.mx[0], s_jStats.n ? s_jStats.sum[1] / s_jStats.n : 0,
-         s_jStats.mx[1]);
+         s_jStats.mx[1], s.swayN, s.swayN ? s.swayDeg / s.swayN : 0, s.swayDegMax,
+         s.swayN ? s.swayMm / s.swayN : 0, s.swayMmMax);
     s_jStats = {};
     LONGLONG keep = s.lastEnd;
     s = {};
@@ -1792,6 +1954,16 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     s.t = s_turnFrameT0;
     s.frame = g_frame;
     if (g_dbg) judgeFrameIn(g_frame, s.t, turnable && s.hasProj && g_vr.haveRef ? g_camEyeBase[0] : nullptr);
+    if (g_dbg && turnable) {
+        float w[3], d[3];
+        if (swayStep(w, d) == 1) {
+            const double deg = sqrt((double)mcDot3(w, w)) * 57.29578,
+                         mm = sqrt((double)mcDot3(d, d)) * 1000 * g_swayGain / g_vr.cockpitScale;
+            ++st.swayN, st.swayDeg += deg, st.swayMm += mm;
+            if (deg > st.swayDegMax) st.swayDegMax = deg;
+            if (mm > st.swayMmMax) st.swayMmMax = mm;
+        }
+    }
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame;
     if (s.cockpit) ++st.masked;
     if (turnable && s.hasProj && g_vr.haveRef) {
@@ -2330,7 +2502,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (rc[i][4] != 5 && (u1 - u0 < 0.005f || v1 - v0 < 0.005f)) continue;
             // what every runtime shows at least (Virtual Desktop: no more); with more, xrEndFrame fails and the picture
             // stands still. One is kept for the cross-hair.
-            if (nl >= VR_LAYERS - (crossNow ? 1u : 0u) - (g_maskOn ? 1u : 0u)) {
+            if (nl >= VR_LAYERS - (crossNow ? 1u : 0u)) {
                 static bool told;
                 if (!told) logf("vr: more than %u layers - %d parts of the HUD left out", (unsigned)VR_LAYERS, nr - i);
                 told = true;
