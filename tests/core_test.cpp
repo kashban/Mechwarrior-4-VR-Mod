@@ -2191,40 +2191,51 @@ static void testPace() {
     const long long P = 13888889; // 72 Hz in nanoseconds
     CHECK(mcPaceStand(P, P) == 1 && mcPaceStand(2 * P, P) == 2 && mcPaceStand(0, P) == 0 && mcPaceStand(P, 0) == 0);
     CHECK(mcPaceStand(P + P / 3, P) == 1 && mcPaceStand(P + P * 2 / 3, P) == 2 && mcPaceStand(-P, P) == 0);
-    const double ms = 13.888889;
-    // every frame in time: no half rate, however long
+    const double ms = 13.9; // about 72 Hz: 72 of them are a second without doubt from rounding
+    // every frame in time, jittering a little: no half rate, however long
     McPace p = {};
-    for (int i = 0; i < 1000; ++i) CHECK(!mcPaceStep(p, 1, 10, ms));
+    for (int i = 0; i < 1000; ++i) CHECK(!mcPaceStep(p, i % 2 ? ms * 1.2 : ms * 0.8, 10, ms));
     // two late frames in a second: still full rate (one hitch is not a frame rate)
     p = {};
-    for (int i = 0; i < 70; ++i) mcPaceStep(p, i == 10 || i == 40 ? 2 : 1, 10, ms);
+    for (int i = 0; i < 80; ++i) mcPaceStep(p, i == 10 || i == 40 ? 2 * ms : ms, 10, ms);
     CHECK(!p.half);
-    // three late frames inside one window: half rate, from the frame that ends the window on
+    // three late frames inside one second: half rate, from the frame that ends the second on
     p = {};
     bool any = false;
-    for (int i = 0; i < 65; ++i) any |= mcPaceStep(p, i % 20 == 5 ? 2 : 1, 13, ms);
-    CHECK(!any && p.periods == 68 && p.late == 3);
-    CHECK(!mcPaceStep(p, 1, 13, ms) && !mcPaceStep(p, 1, 13, ms) && !mcPaceStep(p, 1, 13, ms)); // 71 periods
-    CHECK(mcPaceStep(p, 1, 13, ms));                               // 72: the window ends
-    // an uneven 1-1-2 game: half rate after a second
+    for (int i = 0; i < 65; ++i) any |= mcPaceStep(p, i % 20 == 5 ? 2 * ms : ms, 13, ms);
+    CHECK(!any && p.late == 3);
+    NEAR((float)p.winMs, (float)(68 * ms));
+    CHECK(!mcPaceStep(p, ms, 13, ms) && !mcPaceStep(p, ms, 13, ms) && !mcPaceStep(p, ms, 13, ms)); // 71 periods
+    CHECK(mcPaceStep(p, ms, 13, ms));                                                             // 72: a second
+    // late is more than 1.25 periods: an 80-frame game at 90 Hz (12.5 ms against 11.1) is not, a 70-frame one is
+    p = {};
+    for (int i = 0; i < 200; ++i) CHECK(!mcPaceStep(p, 12.5, 12, 11.111111));
     p = {};
     int n = 0;
-    while (!mcPaceStep(p, n % 3 == 2 ? 2 : 1, 16, ms) && n < 100) ++n;
-    CHECK(n > 40 && n < 60);
+    while (!mcPaceStep(p, 14.3, 13, 11.111111) && n < 200) ++n;
+    CHECK(n == 69);
+    // a 42-frame game at 72 Hz, its frames 20 to 28 ms apart: half rate after a second
+    p = {};
+    n = 0;
+    while (!mcPaceStep(p, 20 + (n % 5) * 2, 23, ms) && n < 100) ++n;
+    CHECK(n > 35 && n < 50);
     // at half rate: a game slower than 0.8 of a period stays there
-    for (int i = 0; i < 1000; ++i) CHECK(mcPaceStep(p, 2, 12, ms));
-    // a game fast again: back to full rate after two seconds (72 frames of two periods), not before
-    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2, 9, ms));
-    CHECK(!mcPaceStep(p, 2, 9, ms) && p.periods == 0 && p.late == 0);
+    for (int i = 0; i < 1000; ++i) CHECK(mcPaceStep(p, 2 * ms, 12, ms));
+    // a game fast again: back to full rate after two seconds (72 frames two periods apart), not before
+    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2 * ms, 9, ms));
+    CHECK(!mcPaceStep(p, 2 * ms, 9, ms) && p.winMs == 0 && p.late == 0);
     // a single slow frame in between starts the two seconds again
     p.half = true, p.fastMs = 0;
-    for (int i = 0; i < 60; ++i) mcPaceStep(p, 2, 9, ms);
-    CHECK(mcPaceStep(p, 2, 12, ms) && p.fastMs == 0);
-    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2, 9, ms));
-    CHECK(!mcPaceStep(p, 2, 9, ms));
-    // no period known: nothing changes
+    for (int i = 0; i < 60; ++i) mcPaceStep(p, 2 * ms, 9, ms);
+    CHECK(mcPaceStep(p, 2 * ms, 12, ms) && p.fastMs == 0);
+    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2 * ms, 9, ms));
+    CHECK(!mcPaceStep(p, 2 * ms, 9, ms));
+    // no period known, or no time: nothing changes
     p = {};
-    for (int i = 0; i < 100; ++i) CHECK(!mcPaceStep(p, 3, 50, 0));
+    for (int i = 0; i < 100; ++i) CHECK(!mcPaceStep(p, 50, 50, 0) && !mcPaceStep(p, -1, 50, ms));
+    // the time half rate ends the next frame at: two periods on, less the mod's own work (at most half a period)
+    CHECK(mcPaceDue(1000, 100, 10) == 1190 && mcPaceDue(1000, 100, 0) == 1200);
+    CHECK(mcPaceDue(1000, 100, -5) == 1200 && mcPaceDue(1000, 100, 80) == 1150);
 }
 
 int main() {

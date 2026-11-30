@@ -864,9 +864,12 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
 // ---- frame pacing ----
 // Every frame goes to the headset when the game has it. Where the game is slower than the headset's rate, the
 // runtime shows each frame for one period or for two, unevenly (1-1-2-1-2...), and the world jerks as the mech
-// turns. At half rate (core.h, mcPaceStep) each frame stands two periods: a frame that is early - its display
-// time one period after the last frame's - is not taken; a frame is begun and never ended (the next
-// xrBeginFrame discards it: the runtime keeps showing the last frame) and the next period is waited for.
+// turns. At half rate (core.h, mcPaceStep) each frame stands two periods: the mod waits until two periods after
+// the last xrEndFrame (core.h, mcPaceDue: Virtual Desktop's xrWaitFrame does not keep to its display's periods -
+// at 72 Hz its display times came 20 to 26 ms apart, on no grid). And where a runtime's display time is still
+// one period after the last frame's, the frame is begun and never ended (the next xrBeginFrame discards it: the
+// runtime keeps showing the last frame) and the next period is waited for.
+// Whether a frame was late is measured by the time between two xrEndFrame, the runtime's times not trusted.
 // [vr] half_rate=0: never (the measurement below still runs).
 // [debug] level=1: every 10 s a line "pace:" in the log - the periods each frame stood, the time between two
 // xrEndFrame, the work of a frame and the last frames' periods in a row.
@@ -876,10 +879,14 @@ static LONGLONG s_paceWaitEnd; // when the last frame's wait for the headset end
 static LONGLONG s_paceEndAt;   // when the last xrEndFrame was called
 static double s_paceWork;      // ms: this frame's work, the waits for the headset not counted
 static bool s_paceHeld;        // this frame was made to wait one more period (half rate)
+static XrDuration s_pacePeriod; // ns: the display period the runtime told last
+static LONGLONG s_paceOwn;      // the mod's work of the last frame between its wait and xrEndFrame (ticks)
+static double s_paceSlept;      // ms: how long this frame was kept back (half rate)
 struct PaceStats {
     LONGLONG t0;        // the window began (perfNow)
     unsigned frames, half, held;
-    unsigned stood[6];  // the periods a frame stood: 0 (the same display time twice), 1, 2, 3, 4, 5 or more
+    double slept; // ms, all frames together
+    unsigned stood[6];  // periods between two xrEndFrame, rounded: 0, 1, 2, 3, 4, 5 or more
     unsigned endMs[21]; // the time between two xrEndFrame: 2 ms each, the last one 40 ms or more
     unsigned dispMs[21]; // the time between two frames' display times, the same way (is the period the runtime
                          // tells the one its times step by?)
@@ -895,10 +902,38 @@ static void paceReset() {
     s_paceLast = 0, s_paceWaitEnd = 0, s_paceEndAt = 0;
 }
 
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+// waits until perfNow() reaches t: a timer for the most of it, the last half millisecond by looking
+static void paceSleepUntil(LONGLONG t) {
+    static HANDLE timer = [] {
+        HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        return h ? h : CreateWaitableTimerW(nullptr, TRUE, nullptr); // (a Windows before 10 1803)
+    }();
+    const LONGLONG f = perfFreq();
+    LONGLONG left = t - perfNow();
+    if (left > f / 1000 && timer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)((double)(left - f / 2000) * 1e7 / f); // 100 ns, relative
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+    }
+    while (perfNow() < t) YieldProcessor();
+}
+
 static XrResult paceWait(XrFrameState &fs) {
     LONGLONG t = perfNow();
     s_paceWork = s_paceWaitEnd ? (double)(t - s_paceWaitEnd) * 1000 / perfFreq() : 0;
     s_paceHeld = false;
+    s_paceSlept = 0;
+    if (s_pace.half && s_paceEndAt && s_pacePeriod > 0) {
+        const LONGLONG f = perfFreq(), per = (LONGLONG)((double)s_pacePeriod * f / 1e9);
+        LONGLONG due = mcPaceDue(s_paceEndAt, per, s_paceOwn);
+        if (due > t && due - t < 2 * per) { // (more: something is off - not kept back)
+            paceSleepUntil(due);
+            s_paceSlept = (double)(perfNow() - t) * 1000 / f;
+        }
+    }
     XrResult r = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
     if (XR_SUCCEEDED(r) && s_pace.half && s_paceLast && fs.predictedDisplayPeriod > 0 &&
         mcPaceStand(fs.predictedDisplayTime - s_paceLast, fs.predictedDisplayPeriod) < 2) {
@@ -936,9 +971,11 @@ static void paceLog() {
     unsigned n = s.rowN < 60 ? s.rowN : 60;
     for (unsigned i = 0; i < n; ++i) row[i] = s.row[(s.rowN - n + i) % 60]; // oldest first
     row[n] = 0;
-    logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u; stood %s; "
+    logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u, kept back %.1f ms a frame; "
+         "stood %s; "
          "between xrEndFrame ms %s; between display times ms %s; work ms avg %.1f max %.1f; last %s",
-         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held, st, em, dm,
+         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held,
+         s.frames ? s.slept / s.frames : 0, st, em, dm,
          s.frames ? s.workSum / s.frames : 0, s.workMax, row);
     XrDuration keep = s.period;
     s = {};
@@ -949,10 +986,14 @@ static void paceLog() {
 // after xrEndFrame of a frame with layers: its display time and period
 static void paceEnded(const XrFrameState &fs) {
     LONGLONG now = perfNow();
-    int stand = s_paceLast ? mcPaceStand(fs.predictedDisplayTime - s_paceLast, fs.predictedDisplayPeriod) : -1;
+    // the time since the last xrEndFrame, by the clock, and in periods
+    double gapMs = s_paceEndAt ? (double)(now - s_paceEndAt) * 1000 / perfFreq() : -1;
+    int stand = gapMs >= 0 ? mcPaceStand((long long)(gapMs * 1e6), fs.predictedDisplayPeriod) : -1;
+    s_pacePeriod = fs.predictedDisplayPeriod;
+    s_paceOwn = now - s_paceWaitEnd;
     double perMs = fs.predictedDisplayPeriod / 1e6;
     bool was = s_pace.half;
-    if (stand >= 0 && g_vr.halfRate) mcPaceStep(s_pace, stand, s_paceWork, perMs);
+    if (gapMs >= 0 && g_vr.halfRate) mcPaceStep(s_pace, gapMs, s_paceWork, perMs);
     if (!g_vr.halfRate) s_pace = {};
     if (s_pace.half != was) {
         static unsigned n;
@@ -970,6 +1011,7 @@ static void paceEnded(const XrFrameState &fs) {
         ++s.frames;
         if (s_pace.half) ++s.half;
         if (s_paceHeld) ++s.held;
+        s.slept += s_paceSlept;
         if (stand >= 0) {
             ++s.stood[stand < 5 ? stand : 5];
             s.row[s.rowN++ % 60] = (char)('0' + (stand < 9 ? stand : 9));
