@@ -50,6 +50,8 @@ static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
 static bool s_tHead;                 // [vr] world_head, as it was at the start: the head's own turn drawn in too
+                                     // (off unless asked for: in the headset the cockpit wobbled with the head)
+static bool s_tprobe;                // world_turn=4 (diagnosis): the picture drawn as for a head turned 5 degrees to the left
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
@@ -502,10 +504,11 @@ static bool vrInit(IDXGISwapChain *swap) {
     int wt = GetPrivateProfileIntW(L"vr", L"world_turn", 0, (g_dir + L"mw4vr.ini").c_str());
     if (wt) turnDevice();
     s_tnoTurn = wt == 2;
+    s_tprobe = wt == 4;
     // the cockpit not turned with the world: told from it by a mask in the eyes' pictures (mask.cpp)
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_layer", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
-    s_tHead = GetPrivateProfileIntW(L"vr", L"world_head", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tHead = GetPrivateProfileIntW(L"vr", L"world_head", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
@@ -1904,7 +1907,17 @@ static DWORD WINAPI turnThread(void *) {
             static bool wasTurned;
             // the eyes where they are when this frame is shown: every picture is drawn for that
             XrView nowV[2];
-            const bool nowOk = s.hasProj && !s_tnoTurn && s_tHead && vrViewsAt(fs.predictedDisplayTime, nowV);
+            bool nowOk = s.hasProj && !s_tnoTurn && s_tHead && vrViewsAt(fs.predictedDisplayTime, nowV);
+            if (s_tprobe && s.hasProj) { // (diagnosis: as if the head had turned 5 degrees to the left, half of every second)
+                static unsigned n;
+                const XrQuaternionf left = {0, 0.0436194f, 0, 0.9990482f};
+                const bool on = (++n / 36) & 1;
+                for (int e = 0; e < 2; ++e) {
+                    nowV[e].pose = s.pose[e];
+                    if (on) nowV[e].pose.orientation = qmul(left, s.pose[e].orientation);
+                }
+                nowOk = true;
+            }
             const bool draw = (nowOk || deg > 0 || swayNow || walkNow) && s.hasProj;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
@@ -1913,7 +1926,8 @@ static DWORD WINAPI turnThread(void *) {
                     s.pv[e].pose = s.pose[e];
                     if (draw && turnDraw(*c, c->last, nowOk ? nowV[e].pose : s.pose[e], s.pose[e], s.pv[e].fov, s.ref,
                                          dq, s.cockpit, swayNow ? dqc : nullptr, walkNow ? way : nullptr)) {
-                        if (nowOk) s.pv[e].pose = nowV[e].pose; // (for a runtime that does look at it)
+                        // (for a runtime that does look at it; world_turn=4 leaves it: does the picture move alone?)
+                        if (nowOk && !s_tprobe) s.pv[e].pose = nowV[e].pose;
                     } else {
                         turnCommit(*c, c->last);
                     }
