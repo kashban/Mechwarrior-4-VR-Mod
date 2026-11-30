@@ -881,6 +881,8 @@ struct PaceStats {
     unsigned frames, half, held;
     unsigned stood[6];  // the periods a frame stood: 0 (the same display time twice), 1, 2, 3, 4, 5 or more
     unsigned endMs[21]; // the time between two xrEndFrame: 2 ms each, the last one 40 ms or more
+    unsigned dispMs[21]; // the time between two frames' display times, the same way (is the period the runtime
+                         // tells the one its times step by?)
     double workSum, workMax;
     char row[60]; // the last frames' periods, a ring
     unsigned rowN;
@@ -910,28 +912,33 @@ static XrResult paceWait(XrFrameState &fs) {
     return r;
 }
 
+// counts in 2 ms classes, the last one 40 ms or more, as text: "20-22:35 22-24:199 ..."
+static void paceBuckets(const unsigned *c, char *out, size_t size) {
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < 21 && k < size; ++i)
+        if (c[i]) {
+            int w = i < 20 ? snprintf(out + k, size - k, "%d-%d:%u ", i * 2, i * 2 + 2, c[i])
+                           : snprintf(out + k, size - k, "40+:%u", c[i]);
+            if (w < 0) break;
+            k += (size_t)w;
+        }
+}
+
 static void paceLog() {
     PaceStats &s = s_ps;
     double secs = (double)(perfNow() - s.t0) / perfFreq(), per = s.period / 1e6;
-    char st[96], em[256], row[61];
+    char st[96], em[256], dm[256], row[61];
     snprintf(st, sizeof st, "0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u", s.stood[0], s.stood[1], s.stood[2], s.stood[3],
              s.stood[4], s.stood[5]);
-    int k = 0;
-    em[0] = 0;
-    for (int i = 0; i < 21; ++i)
-        if (s.endMs[i]) {
-            if (i < 20)
-                k += snprintf(em + k, sizeof em - k, "%d-%d:%u ", i * 2, i * 2 + 2, s.endMs[i]);
-            else
-                k += snprintf(em + k, sizeof em - k, "40+:%u", s.endMs[i]);
-            if (k >= (int)sizeof em) break;
-        }
+    paceBuckets(s.endMs, em, sizeof em);
+    paceBuckets(s.dispMs, dm, sizeof dm);
     unsigned n = s.rowN < 60 ? s.rowN : 60;
     for (unsigned i = 0; i < n; ++i) row[i] = s.row[(s.rowN - n + i) % 60]; // oldest first
     row[n] = 0;
     logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u; stood %s; "
-         "between xrEndFrame ms %s; work ms avg %.1f max %.1f; last %s",
-         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held, st, em,
+         "between xrEndFrame ms %s; between display times ms %s; work ms avg %.1f max %.1f; last %s",
+         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held, st, em, dm,
          s.frames ? s.workSum / s.frames : 0, s.workMax, row);
     XrDuration keep = s.period;
     s = {};
@@ -966,6 +973,10 @@ static void paceEnded(const XrFrameState &fs) {
         if (stand >= 0) {
             ++s.stood[stand < 5 ? stand : 5];
             s.row[s.rowN++ % 60] = (char)('0' + (stand < 9 ? stand : 9));
+        }
+        if (s_paceLast) {
+            double ms = (fs.predictedDisplayTime - s_paceLast) / 1e6;
+            if (ms >= 0) ++s.dispMs[ms < 40 ? (int)(ms / 2) : 20];
         }
         if (s_paceEndAt) {
             double ms = (double)(now - s_paceEndAt) * 1000 / perfFreq();
