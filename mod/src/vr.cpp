@@ -80,10 +80,14 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
     d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
     *c = {};
     bool ok = rd.MipLevels == 1 && rd.ArraySize == 1 && rd.SampleDesc.Count == 1;
+    // (empty as the runtime's images are: the HUD fills a part of its image only, and what the graphics card's
+    // memory held before - pieces of old pictures, trees - stood in the HUD's layers, another piece every frame)
+    std::vector<uint8_t> zero((size_t)rd.Width * rd.Height * 4);
+    D3D11_SUBRESOURCE_DATA init = {zero.data(), rd.Width * 4, 0};
     for (int i = 0; i < TURN_SETS && ok; ++i) {
         IDXGIResource *res = nullptr;
         HANDLE h = nullptr;
-        ok = SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &c->stage[i])) && c->stage[i] &&
+        ok = SUCCEEDED(g_dev->CreateTexture2D(&d, &init, &c->stage[i])) && c->stage[i] &&
              SUCCEEDED(c->stage[i]->QueryInterface(__uuidof(IDXGIResource), (void **)&res)) && res &&
              SUCCEEDED(res->GetSharedHandle(&h)) && h &&
              SUCCEEDED(s_tdDev->OpenSharedResource(h, __uuidof(ID3D11Texture2D), (void **)&c->open[i])) &&
@@ -133,14 +137,14 @@ static bool turnDevice() {
     // it shares its functions with the game's device: the mod's hooks leave it alone, as they do the runtime's
     g_turnDev = s_tdDev;
     ctxOf(s_tdCtx)->foreign = true;
-    // two threads use each of the two devices: the game's thread and the one that hands the frames over
-    ID3D11Device *both[2] = {s_tdDev, g_dev};
-    for (ID3D11Device *dv : both) {
-        ID3D10Multithread *mt = nullptr;
-        if (SUCCEEDED(dv->QueryInterface(__uuidof(ID3D10Multithread), (void **)&mt)) && mt) {
-            mt->SetMultithreadProtected(TRUE);
-            mt->Release();
-        }
+    // Two threads use the thread's device (the game's makes swap chains on it). The game's device stays the game's
+    // thread's alone: made safe for two threads, its context no longer went through the mod's hooks (one draw
+    // call seen in a frame, of 550) - no eye's own cockpit handling, trees in the sky. So the thread never
+    // touches it; the game's thread tells it when the graphics card is done with a frame (turnWait).
+    ID3D10Multithread *mt = nullptr;
+    if (SUCCEEDED(s_tdDev->QueryInterface(__uuidof(ID3D10Multithread), (void **)&mt)) && mt) {
+        mt->SetMultithreadProtected(TRUE);
+        mt->Release();
     }
     IDXGIDevice *td = nullptr;
     if (SUCCEEDED(s_tdDev->QueryInterface(__uuidof(IDXGIDevice), (void **)&td)) && td) {
@@ -1336,8 +1340,6 @@ struct TurnStats {
     unsigned frames, submits, turned;
     unsigned notReady; // periods in which the graphics card was not done with the game's latest frame
     unsigned dropped;  // frames of the game that another took the place of before they were shown
-    unsigned askOk, askNo, askErr, askSeen; // the thread's question "done?": yes, not yet, an error; told by the game
-    long askHr;                             // the last error
     unsigned shown[6];  // the periods a picture was shown: 0, 1, 2, 3, 4, 5 or more
     unsigned endMs[21]; // the time between two xrEndFrame of the thread: 2 ms each, the last one 40 ms or more
     double degSum, degMax; // the angle a picture was turned on by, a period
@@ -1428,23 +1430,7 @@ static DWORD WINAPI turnThread(void *) {
             // the frames in waiting that the graphics card is done with: the newest of them is shown from now on
             int ready = 0;
             for (; ready < s_pqN; ++ready) {
-                // (asked without "do not flush": with it the answer came a frame late, with the next one's, and
-                // every other frame of the game was never shown)
-                if (s_pq[ready].done) {
-                    ++s_turnStats.askSeen;
-                    continue;
-                }
-                BOOL done = FALSE;
-                HRESULT hr = g_imm->GetData(s_tq[s_pq[ready].tex], &done, sizeof done, 0);
-                if (hr == S_OK) {
-                    ++s_turnStats.askOk;
-                    continue;
-                }
-                if (hr == S_FALSE)
-                    ++s_turnStats.askNo;
-                else
-                    ++s_turnStats.askErr, s_turnStats.askHr = hr;
-                break;
+                if (!s_pq[ready].done) break; // (told by the game's thread: turnWait)
             }
             if (ready) {
                 int from[8]; // for every swap chain: the set that holds its newest picture (-1: none new)
@@ -1579,12 +1565,11 @@ static void turnLog(const XrFrameState &fs) {
          "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset; "
          "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
          "xrEndFrame %.1f (%.1f); no new frame of the game ready in %u periods, %u frames of the game never "
-         "shown; the thread asked 'done?': yes %u, not yet %u, error %u (0x%08lx), told by the game %u",
+         "shown",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
          s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
-         s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped, s.askOk,
-         s.askNo, s.askErr, (unsigned long)s.askHr, s.askSeen);
+         s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped);
     LONGLONG keep = s.lastEnd;
     s = {};
     s.lastEnd = keep;
