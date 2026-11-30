@@ -39,7 +39,8 @@ By hand:
        vsync=0
        taa=0
        mode=windowed
-       resolution=1300x1300      (any square size; MW4VR renders at its own, see render_height)
+       resolution=1300x1300      (any square size; MW4VR renders at its own, see render_height:
+                                 by default the resolution set in Virtual Desktop or SteamVR)
 2. Copy the files of the package's "game" folder into the game's folder.
 3. Connect the headset, then start the game with mw4vr_start.cmd.
 4. In the cockpit: sit as you will play and press Ctrl+Home.
@@ -270,7 +271,8 @@ Von Hand:
        taa=0
        mode=windowed
        resolution=1300x1300      (beliebige quadratische Größe; MW4VR rendert in eigener Größe,
-                                  siehe render_height)
+                                  siehe render_height: ohne Angabe die in Virtual Desktop
+                                  oder SteamVR eingestellte Auflösung)
 2. Dateien aus dem Ordner "game" des Pakets in den Spielordner kopieren.
 3. Headset verbinden, dann das Spiel mit mw4vr_start.cmd starten.
 4. Im Cockpit: so hinsetzen, wie du spielst, und Strg+Pos1 drücken.

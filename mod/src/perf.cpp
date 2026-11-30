@@ -24,7 +24,7 @@ void perfStart(bool sampling) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_perfUs = 1e6 / (double)f.QuadPart;
-    fprintf(g_perfCsv, "frame,t,us,eye0,eye1,ours,wait,sys,grab,hook,d3d,map,exec,draws,seated,outside,menu\n");
+    fprintf(g_perfCsv, "frame,t,us,eye0,eye1,ours,wait,sys,grab,hook,d3d,map,exec,scwait,screl,endf,draws,seated,outside,menu\n");
     g_perfLast = perfNow();
     g_perfOn = true;
     logf("perf: a line for every frame goes to mw4vr_perf.csv");

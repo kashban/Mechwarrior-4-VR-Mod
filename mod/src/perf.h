@@ -14,6 +14,9 @@ enum {
     PF_D3D,  // Direct3D's own draw and dispatch calls
     PF_MAP,  // Direct3D's Map
     PF_EXEC, // ExecuteCommandList
+    PF_SCWAIT, // the runtime's xrAcquireSwapchainImage and xrWaitSwapchainImage (in PF_OURS)
+    PF_SCREL,  // the runtime's xrReleaseSwapchainImage (in PF_OURS)
+    PF_END,    // the runtime's xrEndFrame (in PF_OURS)
     PF_N
 };
 extern bool g_perfOn;

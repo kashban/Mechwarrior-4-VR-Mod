@@ -1004,3 +1004,51 @@ static inline void mcEyeClip(const float *p, const float *pos, const float *q, c
     out[0] = (2 * v[0] - (tn[1] + tn[0]) * out[2]) / (tn[1] - tn[0]);
     out[1] = (2 * v[1] - (tn[2] + tn[3]) * out[2]) / (tn[2] - tn[3]);
 }
+
+// ---- frame pacing (vr.cpp) ----
+// How many of the headset's display periods a frame stood: the time between its display time and the next
+// submitted frame's, in periods (rounded; the runtime's times jitter by a little). 0: no time between them.
+static inline int mcPaceStand(long long dt, long long period) {
+    if (period <= 0 || dt <= 0) return 0;
+    return (int)((dt + period / 2) / period);
+}
+// Half rate, when the next frame may be ended (in ticks of any clock): two periods after the last one, less the
+// mod's own work between the wait and xrEndFrame (own: the last frame's; at most half a period counted). A runtime
+// that streams its frames (Virtual Desktop) does not keep the app to its display's periods by xrWaitFrame - its
+// display times follow the frames as they come - so the mod keeps the time itself.
+static inline long long mcPaceDue(long long lastEnd, long long period, long long own) {
+    if (own < 0) own = 0;
+    if (own > period / 2) own = period / 2;
+    return lastEnd + 2 * period - own;
+}
+// Half rate: while the game cannot bring a frame every display period, the runtime shows its frames one,
+// sometimes two periods - unevenly, and the world jerks as the mech turns. At half rate every frame stands two
+// periods exactly. It begins when a second had MC_PACE_LATE or more late frames - more than MC_PACE_LATE_AT
+// periods after the frame before (the times jitter by a little); it ends when the game's work has stayed under
+// MC_PACE_FAST of a period for MC_PACE_BACK_MS (a margin, so it does not go back and forth).
+static const int MC_PACE_LATE = 3;
+static const double MC_PACE_LATE_AT = 1.25, MC_PACE_FAST = 0.8, MC_PACE_BACK_MS = 2000;
+struct McPace {
+    bool half;     // the frames go at half rate
+    double winMs;  // the window's time so far (full rate)
+    int late;      // late frames in the window (full rate)
+    double fastMs; // how long the game's frames have taken under MC_PACE_FAST of a period (half rate)
+};
+// One submitted frame: gapMs, the time since the frame before was submitted; workMs, the game's and the mod's
+// work for this frame (the waits not counted); periodMs, the display period. Returns whether the next frame goes
+// at half rate.
+static inline bool mcPaceStep(McPace &p, double gapMs, double workMs, double periodMs) {
+    if (periodMs <= 0 || gapMs < 0) return p.half;
+    if (!p.half) {
+        p.winMs += gapMs;
+        if (gapMs > MC_PACE_LATE_AT * periodMs) ++p.late;
+        if (p.winMs >= 1000) {
+            if (p.late >= MC_PACE_LATE) p.half = true, p.fastMs = 0;
+            p.winMs = 0, p.late = 0;
+        }
+    } else {
+        p.fastMs = workMs < MC_PACE_FAST * periodMs ? p.fastMs + gapMs : 0;
+        if (p.fastMs >= MC_PACE_BACK_MS) p.half = false, p.winMs = 0, p.late = 0;
+    }
+    return p.half;
+}

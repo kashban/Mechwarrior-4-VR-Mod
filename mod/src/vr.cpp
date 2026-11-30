@@ -26,6 +26,20 @@ static bool vrCheck(XrResult r, const char *what) {
     return false;
 }
 
+// the runtime's swap chain calls, their time taken apart (perf.cpp: a frame's parts; Virtual Desktop may wait in them)
+static XrResult vrAcquire(XrSwapchain sc, const XrSwapchainImageAcquireInfo *ai, uint32_t *idx) {
+    PerfScope perf(PF_SCWAIT);
+    return g_vr.AcquireSwapchainImage(sc, ai, idx);
+}
+static XrResult vrWaitImage(XrSwapchain sc, const XrSwapchainImageWaitInfo *wi) {
+    PerfScope perf(PF_SCWAIT);
+    return g_vr.WaitSwapchainImage(sc, wi);
+}
+static XrResult vrRelease(XrSwapchain sc, const XrSwapchainImageReleaseInfo *ri) {
+    PerfScope perf(PF_SCREL);
+    return g_vr.ReleaseSwapchainImage(sc, ri);
+}
+
 template <class F> static bool vrGet(F &fn, const char *name) {
     PFN_xrVoidFunction f = nullptr;
     if (XR_FAILED(g_vr.gipa(g_vr.instance, name, &f)) || !f) {
@@ -145,6 +159,7 @@ static void vrReadIni() {
     GetPrivateProfileStringW(L"vr", L"cockpit_range_m", L"8.0", b, 64, p.c_str());
     g_cockpitRange = (float)_wtof(b);
     g_vr.mechReproject = GetPrivateProfileIntW(L"vr", L"mech_reproject", 1, p.c_str()) != 0;
+    g_vr.halfRate = GetPrivateProfileIntW(L"vr", L"half_rate", 0, p.c_str()) != 0;
     {
         static int last = -1;
         int dd = GetPrivateProfileIntW(L"vr", L"double_draw", 1, p.c_str()) != 0;
@@ -256,23 +271,53 @@ static void vrReadIni() {
     if (g_hudLayerOn) g_hudPx = 0; // the HUD is its own layer: no shift inside the eye images
 }
 
+// the runtime loaded, its instance made and the headset found: early for the size the game renders at
+// (vrRecommendedHeight, before the game has its device), else at the first Present (vrInit)
+static bool vrInstance() {
+    if (!g_vr.instance) {
+        if (!vrLoadRuntime()) return false;
+        if (!vrGet(g_vr.CreateInstance, "xrCreateInstance")) return false;
+        const char *exts[] = {"XR_KHR_D3D11_enable"};
+        XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
+        strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
+        ici.applicationInfo.applicationVersion = 1;
+        strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
+        ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+        ici.enabledExtensionCount = 1;
+        ici.enabledExtensionNames = exts;
+        if (!vrCheck(g_vr.CreateInstance(&ici, &g_vr.instance), "xrCreateInstance")) return false;
+    }
+    if (g_vr.system == XR_NULL_SYSTEM_ID) {
+        if (!vrGet(g_vr.GetSystem, "xrGetSystem")) return false;
+        XrSystemGetInfo sgi = {XR_TYPE_SYSTEM_GET_INFO};
+        sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        if (!vrCheck(g_vr.GetSystem(g_vr.instance, &sgi, &g_vr.system), "xrGetSystem (is the headset connected?)"))
+            return false;
+    }
+    return true;
+}
+
+int vrRecommendedHeight() {
+    if (!vrInstance()) return 0;
+    PFN_xrEnumerateViewConfigurationViews enumViews = nullptr;
+    if (!vrGet(enumViews, "xrEnumerateViewConfigurationViews")) return 0;
+    XrViewConfigurationView v[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+    uint32_t n = 0;
+    if (!vrCheck(enumViews(g_vr.instance, g_vr.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &n, v),
+                 "xrEnumerateViewConfigurationViews") ||
+        n < 1)
+        return 0;
+    uint32_t h = v[0].recommendedImageRectHeight;
+    if (n > 1 && v[1].recommendedImageRectHeight > h) h = v[1].recommendedImageRectHeight;
+    logf("vr: the runtime recommends %u x %u pixels an eye", v[0].recommendedImageRectWidth, h);
+    return (int)h;
+}
+
 static bool vrInit(IDXGISwapChain *swap) {
     if (!g_dev) return false;
     vrReadIni();
-    if (!vrLoadRuntime()) return false;
-    PFN_xrEnumerateInstanceExtensionProperties enumExt = nullptr;
-    if (!vrGet(g_vr.CreateInstance, "xrCreateInstance")) return false;
-    vrGet(enumExt, "xrEnumerateInstanceExtensionProperties");
-    const char *exts[] = {"XR_KHR_D3D11_enable"};
-    XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
-    strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
-    ici.applicationInfo.applicationVersion = 1;
-    strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
-    ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ici.enabledExtensionCount = 1;
-    ici.enabledExtensionNames = exts;
-    if (!vrCheck(g_vr.CreateInstance(&ici, &g_vr.instance), "xrCreateInstance")) return false;
-    if (!(vrGet(g_vr.GetSystem, "xrGetSystem") && vrGet(g_vr.CreateSession, "xrCreateSession") &&
+    if (!vrInstance()) return false;
+    if (!(vrGet(g_vr.CreateSession, "xrCreateSession") &&
           vrGet(g_vr.CreateReferenceSpace, "xrCreateReferenceSpace") &&
           vrGet(g_vr.EnumerateSwapchainFormats, "xrEnumerateSwapchainFormats") &&
           vrGet(g_vr.CreateSwapchain, "xrCreateSwapchain") &&
@@ -285,11 +330,6 @@ static bool vrInit(IDXGISwapChain *swap) {
           vrGet(g_vr.EndFrame, "xrEndFrame") && vrGet(g_vr.LocateViews, "xrLocateViews") &&
           vrGet(g_vr.RequestExitSession, "xrRequestExitSession") &&
           vrGet(g_vr.GetD3D11GraphicsRequirementsKHR, "xrGetD3D11GraphicsRequirementsKHR")))
-        return false;
-
-    XrSystemGetInfo sgi = {XR_TYPE_SYSTEM_GET_INFO};
-    sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-    if (!vrCheck(g_vr.GetSystem(g_vr.instance, &sgi, &g_vr.system), "xrGetSystem (is the headset connected?)"))
         return false;
     vrGet(g_vr.DestroySwapchain, "xrDestroySwapchain");
     XrGraphicsRequirementsD3D11KHR req = {XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
@@ -839,10 +879,10 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
     }
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (XR_FAILED(g_vr.AcquireSwapchainImage(g_crossSc, &ai, &idx))) return false;
+    if (XR_FAILED(vrAcquire(g_crossSc, &ai, &idx))) return false;
     XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wi.timeout = XR_INFINITE_DURATION;
-    g_vr.WaitSwapchainImage(g_crossSc, &wi);
+    vrWaitImage(g_crossSc, &wi);
     D3D11_BOX part = {x0, y0, 0, x1, y1, 1};
     bool split = false;
     if (partSrv) { // by colour: the cross-hair into its image, a target's mark stays in the HUD's
@@ -855,9 +895,258 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
     }
     recImage(g_crossSc, ctx, g_crossImg[idx].texture, false); // (for a video, rec.cpp: while a picture is due)
     XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    g_vr.ReleaseSwapchainImage(g_crossSc, &ri);
+    vrRelease(g_crossSc, &ri);
     g_crossX = x0, g_crossY = y0;
     return true;
+}
+
+// ---- frame pacing ----
+// Every frame goes to the headset when the game has it. Where the game is slower than the headset's rate, the
+// runtime shows each frame for one period or for two, unevenly (1-1-2-1-2...), and the world jerks as the mech
+// turns. At half rate (core.h, mcPaceStep) each frame stands two periods: the mod waits until two periods after
+// the last xrEndFrame (core.h, mcPaceDue: Virtual Desktop's xrWaitFrame does not keep to its display's periods -
+// at 72 Hz its display times came 20 to 26 ms apart, on no grid). And where a runtime's display time is still
+// one period after the last frame's, the frame is begun and never ended (the next xrBeginFrame discards it: the
+// runtime keeps showing the last frame) and the next period is waited for.
+// Whether a frame was late is measured by the time between two xrEndFrame, the runtime's times not trusted.
+// What a frame costs is the longer of the processor's work (the waits not counted) and the graphics card's
+// (timestamps from the end of the wait to the next Present): at half rate a game held back by the graphics card
+// has the card free while it waits, its Present no longer waits - the processor's work alone looked small enough
+// for the full rate (7 to 11 ms of a 24 ms frame), and half rate went off and on every second or two.
+// [vr] half_rate=1 turns it on; off by default: a game a little under the rate (68 of 72 a second) was halved
+// to 36, and every edge doubled as the mech turned. (The measurement below runs either way.)
+// [debug] level=1: every 10 s a line "pace:" in the log - the periods each frame stood, the time between two
+// xrEndFrame, the work of a frame and the last frames' periods in a row.
+static McPace s_pace;
+static XrTime s_paceLast;      // the display time of the last submitted frame (0: none)
+static LONGLONG s_paceWaitEnd; // when the last frame's wait for the headset ended (perfNow)
+static LONGLONG s_paceEndAt;   // when the last xrEndFrame was called
+static double s_paceWork;      // ms: this frame's work, the waits for the headset not counted
+static bool s_paceHeld;        // this frame was made to wait one more period (half rate)
+static XrDuration s_pacePeriod; // ns: the display period the runtime told last
+static LONGLONG s_paceOwn;      // the mod's work of the last frame between its wait and xrEndFrame (ticks)
+static double s_paceSlept;      // ms: how long this frame was kept back (half rate)
+static double s_paceGpu;        // ms: the graphics card's time of the newest frame measured (0: none)
+struct PaceStats {
+    LONGLONG t0;        // the window began (perfNow)
+    unsigned frames, half, held;
+    double slept; // ms, all frames together
+    double gpuSum, gpuMax;
+    unsigned gpuN;
+    unsigned stood[6];  // periods between two xrEndFrame, rounded: 0, 1, 2, 3, 4, 5 or more
+    unsigned endMs[21]; // the time between two xrEndFrame: 2 ms each, the last one 40 ms or more
+    unsigned dispMs[21]; // the time between two frames' display times, the same way (is the period the runtime
+                         // tells the one its times step by?)
+    double workSum, workMax;
+    char row[60]; // the last frames' periods, a ring
+    unsigned rowN;
+    XrDuration period;
+};
+static PaceStats s_ps;
+
+static void paceReset() {
+    s_pace = {};
+    s_paceLast = 0, s_paceWaitEnd = 0, s_paceEndAt = 0;
+}
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+// waits until perfNow() reaches t: a timer for the most of it, the last half millisecond by looking
+static void paceSleepUntil(LONGLONG t) {
+    static HANDLE timer = [] {
+        HANDLE h = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        return h ? h : CreateWaitableTimerW(nullptr, TRUE, nullptr); // (a Windows before 10 1803)
+    }();
+    const LONGLONG f = perfFreq();
+    LONGLONG left = t - perfNow();
+    if (left > f / 1000 && timer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)((double)(left - f / 2000) * 1e7 / f); // 100 ns, relative
+        if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 100);
+    }
+    while (perfNow() < t) YieldProcessor();
+}
+
+// The graphics card's time of a frame: a timestamp when the wait for the headset has ended (A) and one when the
+// game presents its next frame (B), inside a disjoint query (the timestamps' frequency). Four frames in turn: a
+// frame's results are read three frames later, without waiting for them.
+struct PaceGpu {
+    ID3D11Query *dis, *a, *b;
+    bool open; // A was written and B not yet
+    bool used; // A and B written, not read yet
+};
+static PaceGpu s_pg[4];
+static unsigned s_pgN; // frames marked
+static bool s_pgFailed;
+
+static bool paceGpuMake() {
+    if (s_pgFailed || !g_dev) return false;
+    if (s_pg[0].dis) return true;
+    for (PaceGpu &g : s_pg) {
+        D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        D3D11_QUERY_DESC t = {D3D11_QUERY_TIMESTAMP, 0};
+        if (FAILED(g_dev->CreateQuery(&d, &g.dis)) || FAILED(g_dev->CreateQuery(&t, &g.a)) ||
+            FAILED(g_dev->CreateQuery(&t, &g.b))) {
+            s_pgFailed = true;
+            logf("vr: no timestamps on the graphics card - half rate judges by the processor alone");
+            return false;
+        }
+    }
+    return true;
+}
+
+// before the wait: B for the frame now presented, and a frame three back read
+static void paceGpuEnd(ID3D11DeviceContext *ctx) {
+    PaceGpu &g = s_pg[s_pgN % 4];
+    if (g.open) {
+        ctx->End(g.b);
+        ctx->End(g.dis);
+        g.open = false, g.used = true;
+    }
+    PaceGpu &r = s_pg[(s_pgN + 2) % 4]; // (the next but one to be marked: three frames old)
+    if (r.used) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 a, b;
+        if (ctx->GetData(r.dis, &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+            ctx->GetData(r.a, &a, sizeof a, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+            ctx->GetData(r.b, &b, sizeof b, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+            r.used = false;
+            if (!dj.Disjoint && dj.Frequency && b >= a) s_paceGpu = (double)(b - a) * 1000 / dj.Frequency;
+        }
+    }
+}
+
+// after the wait: A for the frame the game makes now
+static void paceGpuBegin(ID3D11DeviceContext *ctx) {
+    PaceGpu &g = s_pg[++s_pgN % 4];
+    if (g.used) return; // (not read in three frames: this round goes without)
+    ctx->Begin(g.dis);
+    ctx->End(g.a);
+    g.open = true;
+}
+
+static XrResult paceWait(XrFrameState &fs) {
+    ID3D11DeviceContext *ctx = nullptr;
+    if (paceGpuMake()) g_dev->GetImmediateContext(&ctx);
+    if (ctx) paceGpuEnd(ctx);
+    LONGLONG t = perfNow();
+    s_paceWork = s_paceWaitEnd ? (double)(t - s_paceWaitEnd) * 1000 / perfFreq() : 0;
+    s_paceHeld = false;
+    s_paceSlept = 0;
+    if (s_pace.half && s_paceEndAt && s_pacePeriod > 0) {
+        const LONGLONG f = perfFreq(), per = (LONGLONG)((double)s_pacePeriod * f / 1e9);
+        LONGLONG due = mcPaceDue(s_paceEndAt, per, s_paceOwn);
+        if (due > t && due - t < 2 * per) { // (more: something is off - not kept back)
+            paceSleepUntil(due);
+            s_paceSlept = (double)(perfNow() - t) * 1000 / f;
+        }
+    }
+    XrResult r = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+    if (XR_SUCCEEDED(r) && s_pace.half && s_paceLast && fs.predictedDisplayPeriod > 0 &&
+        mcPaceStand(fs.predictedDisplayTime - s_paceLast, fs.predictedDisplayPeriod) < 2) {
+        // early at half rate: this period goes without a new frame
+        if (XR_SUCCEEDED(g_vr.BeginFrame(g_vr.session, nullptr))) {
+            r = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+            s_paceHeld = true;
+        }
+    }
+    s_paceWaitEnd = perfNow();
+    if (ctx) {
+        paceGpuBegin(ctx);
+        ctx->Release();
+    }
+    return r;
+}
+
+// counts in 2 ms classes, the last one 40 ms or more, as text: "20-22:35 22-24:199 ..."
+static void paceBuckets(const unsigned *c, char *out, size_t size) {
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < 21 && k < size; ++i)
+        if (c[i]) {
+            int w = i < 20 ? snprintf(out + k, size - k, "%d-%d:%u ", i * 2, i * 2 + 2, c[i])
+                           : snprintf(out + k, size - k, "40+:%u", c[i]);
+            if (w < 0) break;
+            k += (size_t)w;
+        }
+}
+
+static void paceLog() {
+    PaceStats &s = s_ps;
+    double secs = (double)(perfNow() - s.t0) / perfFreq(), per = s.period / 1e6;
+    char st[96], em[256], dm[256], row[61];
+    snprintf(st, sizeof st, "0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u", s.stood[0], s.stood[1], s.stood[2], s.stood[3],
+             s.stood[4], s.stood[5]);
+    paceBuckets(s.endMs, em, sizeof em);
+    paceBuckets(s.dispMs, dm, sizeof dm);
+    unsigned n = s.rowN < 60 ? s.rowN : 60;
+    for (unsigned i = 0; i < n; ++i) row[i] = s.row[(s.rowN - n + i) % 60]; // oldest first
+    row[n] = 0;
+    logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u, kept back %.1f ms a frame; "
+         "stood %s; "
+         "between xrEndFrame ms %s; between display times ms %s; work ms avg %.1f max %.1f; graphics card ms avg %.1f max %.1f; last %s",
+         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held,
+         s.frames ? s.slept / s.frames : 0, st, em, dm,
+         s.frames ? s.workSum / s.frames : 0, s.workMax, s.gpuN ? s.gpuSum / s.gpuN : 0, s.gpuMax, row);
+    XrDuration keep = s.period;
+    s = {};
+    s.period = keep;
+    s.t0 = perfNow();
+}
+
+// after xrEndFrame of a frame with layers: its display time and period
+static void paceEnded(const XrFrameState &fs) {
+    LONGLONG now = perfNow();
+    // the time since the last xrEndFrame, by the clock, and in periods
+    double gapMs = s_paceEndAt ? (double)(now - s_paceEndAt) * 1000 / perfFreq() : -1;
+    int stand = gapMs >= 0 ? mcPaceStand((long long)(gapMs * 1e6), fs.predictedDisplayPeriod) : -1;
+    s_pacePeriod = fs.predictedDisplayPeriod;
+    s_paceOwn = now - s_paceWaitEnd;
+    double perMs = fs.predictedDisplayPeriod / 1e6;
+    bool was = s_pace.half;
+    const double cost = s_paceWork > s_paceGpu ? s_paceWork : s_paceGpu; // (the longer of the two)
+    if (gapMs >= 0 && g_vr.halfRate) mcPaceStep(s_pace, gapMs, cost, perMs);
+    if (!g_vr.halfRate) s_pace = {};
+    if (s_pace.half != was) {
+        static unsigned n;
+        if (g_dbg || ++n <= 8)
+            logf("vr: half rate %s (a frame: processor %.1f ms, graphics card %.1f ms; period %.2f ms)",
+                 s_pace.half ? "on" : "off", s_paceWork, s_paceGpu, perMs);
+    }
+    if (g_dbg) {
+        PaceStats &s = s_ps;
+        if (!s.t0) s.t0 = now;
+        if (s.period != fs.predictedDisplayPeriod) {
+            if (s.period) logf("pace: the display period is %.2f ms now", perMs);
+            s.period = fs.predictedDisplayPeriod;
+        }
+        ++s.frames;
+        if (s_pace.half) ++s.half;
+        if (s_paceHeld) ++s.held;
+        s.slept += s_paceSlept;
+        if (s_paceGpu > 0) {
+            s.gpuSum += s_paceGpu, ++s.gpuN;
+            if (s_paceGpu > s.gpuMax) s.gpuMax = s_paceGpu;
+        }
+        if (stand >= 0) {
+            ++s.stood[stand < 5 ? stand : 5];
+            s.row[s.rowN++ % 60] = (char)('0' + (stand < 9 ? stand : 9));
+        }
+        if (s_paceLast) {
+            double ms = (fs.predictedDisplayTime - s_paceLast) / 1e6;
+            if (ms >= 0) ++s.dispMs[ms < 40 ? (int)(ms / 2) : 20];
+        }
+        if (s_paceEndAt) {
+            double ms = (double)(now - s_paceEndAt) * 1000 / perfFreq();
+            ++s.endMs[ms < 40 ? (int)(ms / 2) : 20];
+        }
+        s.workSum += s_paceWork;
+        if (s_paceWork > s.workMax) s.workMax = s_paceWork;
+        if (now - s.t0 >= 10 * perfFreq()) paceLog();
+    }
+    s_paceLast = fs.predictedDisplayTime;
+    s_paceEndAt = now;
 }
 
 void vrOnPresent(IDXGISwapChain *swap, int eye) {
@@ -1026,7 +1315,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     XrResult waited;
     {
         PerfScope perf(PF_WAIT);
-        waited = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+        waited = paceWait(fs);
     }
     g_presWait = GetTickCount() - waitT0;
     if (!vrCheck(waited, "xrWaitFrame")) return;
@@ -1067,10 +1356,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (!bothNow && eye >= 0 && e != eye) continue;
             uint32_t idx = 0;
             XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (XR_FAILED(g_vr.AcquireSwapchainImage(g_vr.sc[e], &ai, &idx))) continue;
+            if (XR_FAILED(vrAcquire(g_vr.sc[e], &ai, &idx))) continue;
             XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wi.timeout = XR_INFINITE_DURATION;
-            g_vr.WaitSwapchainImage(g_vr.sc[e], &wi);
+            vrWaitImage(g_vr.sc[e], &wi);
             if (bothNow) {
                 D3D11_BOX eb = {0, 0, 0, min(g_eyeTexW, g_vr.w), min(g_eyeTexH, g_vr.h), 1};
                 ID3D11Texture2D *black = g_holdA >= 1 ? vrHoldBlack(ctx, g_eyeTex[e]) : nullptr;
@@ -1091,7 +1380,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                 g_vr.layerOk[e] = true;
             }
             XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            g_vr.ReleaseSwapchainImage(g_vr.sc[e], &ri);
+            vrRelease(g_vr.sc[e], &ri);
             g_vr.have[e] = true;
         }
         // a test run's line for this frame (e2e.cpp); one flat picture (a menu's screen) has no pair of eyes
@@ -1115,10 +1404,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     if (ctx && show && g_hudLayerOn && g_hudTex && g_hudDrawnFrame == g_frame) {
         uint32_t idx = 0;
         XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        if (XR_SUCCEEDED(g_vr.AcquireSwapchainImage(g_vr.hudSc, &ai, &idx))) {
+        if (XR_SUCCEEDED(vrAcquire(g_vr.hudSc, &ai, &idx))) {
             XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wi.timeout = XR_INFINITE_DURATION;
-            g_vr.WaitSwapchainImage(g_vr.hudSc, &wi);
+            vrWaitImage(g_vr.hudSc, &wi);
             D3D11_BOX hb = {0, 0, 0, min(g_hudTexW, hudWideW(g_vr.w)), min(g_hudH, g_vr.h), 1};
             ctx->CopySubresourceRegion(g_vr.hudImg[idx].texture, 0, 0, 0, 0, g_hudTex, 0, &hb);
             // (not under a paused battle's menu: it lies where the cross-hair is, and would be taken apart with it)
@@ -1136,7 +1425,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (rec) recImage(g_vr.hudSc, ctx, g_vr.hudImg[idx].texture, false);
             recLight(ctx, g_vr.hudImg[idx].texture, min(g_hudW, g_vr.w), hb.bottom);
             XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            g_vr.ReleaseSwapchainImage(g_vr.hudSc, &ri);
+            vrRelease(g_vr.hudSc, &ri);
             if (!g_vr.hudHave)
                 logf("vr: HUD layer running (edge strips at %.1f m, the middle at %.1f m)", g_vr.hudNear,
                      g_vr.hudDistance);
@@ -1483,10 +1772,19 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     ei.layerCount = nl;
     ei.layers = layers;
     if (rec) recFrame(g_imm, layers, nl); // what the headset is about to show, into the video (rec.cpp)
-    vrCheck(g_vr.EndFrame(g_vr.session, &ei), "xrEndFrame");
-    // poses for the next frame (rendered now, shown one period later)
+    XrResult endR;
+    {
+        PerfScope perf(PF_END);
+        endR = g_vr.EndFrame(g_vr.session, &ei);
+    }
+    bool ended = vrCheck(endR, "xrEndFrame");
+    if (ended && nl > 0)
+        paceEnded(fs);
+    else
+        paceReset(); // nothing shown: the next frame begins anew
+    // poses for the next frame (rendered now, shown one period later - two at half rate)
     if (track)
-        vrLocate(fs.predictedDisplayTime + fs.predictedDisplayPeriod);
+        vrLocate(fs.predictedDisplayTime + fs.predictedDisplayPeriod * (s_pace.half ? 2 : 1));
     else
         g_vrPoseOk[0] = g_vrPoseOk[1] = false;
     if (++g_vr.frames == 1) logf("vr: first frame submitted");

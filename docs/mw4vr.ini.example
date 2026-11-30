@@ -24,8 +24,10 @@ fog_cull=1
 ; then it comes up; 0 = shown from the first frame, the old terrain first. Read at the start
 load_hold=1
 ; the game renders at this height whatever the size of its window (the width follows the window's shape);
-; 0 = at the window's size. More pixels = sharper and slower. Read at the start
-render_height=2600
+; auto = the height the VR runtime recommends (the resolution set in Virtual Desktop or SteamVR); 0 = at the
+; window's size. More pixels = sharper and slower: where the game falls below the headset's rate (72 or 90 a
+; second) the edges double as the mech turns - fewer pixels help most. Read at the start
+render_height=auto
 ; A video of both eyes (Ctrl+F5 begins and ends it; mw4vr_videos\, see the readme). Read when a video begins:
 ; pictures a second, by the clock on the wall (10 .. 120)
 rec_fps=60
@@ -183,8 +185,15 @@ cam_keep=0
 cam_local=0
 ; the older eye's picture is turned by what the mech turned since (only with double_draw=0)
 mech_reproject=1
+; 1 = where the game cannot keep up with the headset (72 or 90 Hz), every frame stands two of the headset's
+; periods (36 or 45 a second, evenly) and not one or two by turns, which jerks as the mech turns; back to the
+; full rate when the game is fast enough again for two seconds. Even, but every edge doubles as the mech turns,
+; and a game a little under the rate (68 of 72) is halved too - fewer pixels (render_height) help more.
+; 0 = every frame goes when it is ready
+half_rate=0
 
 [debug]
 ; 0 = the log (mw4vr.log) alone and short; 1 = everything: all log lines, every shader (mw4vr_shaders.txt,
-; mw4vr_shaders\), the audit, frame captures (Ctrl+Shift+F11) and the labels of a frame some seconds into a battle
+; mw4vr_shaders\), the audit, frame captures (Ctrl+Shift+F11), the labels of a frame some seconds into a battle
+; and every 10 s a line "pace:" (how many periods of the headset each frame stood)
 level=0

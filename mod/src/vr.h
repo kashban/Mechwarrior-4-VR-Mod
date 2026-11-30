@@ -37,6 +37,7 @@ struct VrState {
     float hudPanelScale = 0.6f;   // the edge strips' angular size against the game's image (drawn towards the middle)
     float cockpitScale = 1.0f;    // the cockpit's size: eye movement for the near CPU-path geometry, times this
     bool mechReproject = true;    // the older eye image turned by what the mech turned since
+    bool halfRate = false;        // [vr] half_rate: frames at half the headset's rate while the game is slower
     float panelX = 0, panelY = 0; // the near HUD frame moved right / up, metres
     // with the own cockpit's monitors: the torso mark (below the cross-hair, in the HUD image) is shown this much
     // higher, clear of the dashboard
@@ -112,6 +113,9 @@ extern unsigned g_vrWorldFrame; // the frame mw4hook last drew its complete worl
 extern bool g_fadeMenu;         // the sheet is a paused battle's (blue): its menu is up
 extern unsigned
     g_sheetCleanFrame; // the frame whose HUD image holds the sheet and the menu alone (draws.cpp: hudSheetPost)
+// the height in pixels the VR runtime recommends for an eye (0: none - no runtime, no headset); its instance
+// stays for the session
+int vrRecommendedHeight();
 void vrOnPresent(IDXGISwapChain *swap, int eye);
 // after buildK: the pose this frame is rendered with, for its layer at the next Present
 void vrAfterBuildK();
