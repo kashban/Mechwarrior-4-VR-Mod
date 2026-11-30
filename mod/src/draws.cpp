@@ -324,6 +324,52 @@ static void mw5Right(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ck) {
     g_camPassEye = 0;
 }
 
+// A pass of the main camera in which the game draws nothing of its cockpit - the pilot looks up out of a low one
+// (the Raven's is a dashboard), the whole of it lies outside the picture - has no draw to put ours at, and ours
+// was missing for as long as the look lasted. The game still hands its cockpit's shape on in such a frame
+// (sway.cpp), so the camera sits in the mech. Then ours is drawn here: before the pass's picture is tonemapped into
+// the frame (main.cpp, at that label), into the targets it was last drawn into, which the pass still holds.
+// Each eye's own: where the game draws both eyes itself their passes need not share them (ours for the right eye
+// went into the left eye's then, and the right eye's picture showed only scraps of a cockpit).
+void mw5Late(ID3D11DeviceContext *c) {
+    const int e = g_camPassEye;
+    if (!g_mw5On || e < 0 || e > 1 || !g_camInMain || (void *)c != (void *)g_imm || mw5Waiting()) return;
+    if (g_swayShapeWFrame != g_frame || g_m5DrawnFrame[e] == g_frame || !g_m5LateDraw || !g_m5LateRt[e][0]) return;
+    RpOwn own;
+    ID3D11RenderTargetView *rt[8] = {};
+    ID3D11DepthStencilView *ds = nullptr;
+    D3D11_VIEWPORT vp[1] = {};
+    UINT n = 1;
+    c->OMGetRenderTargets(8, rt, &ds);
+    c->RSGetViewports(&n, vp);
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, g_m5LateRt[e], g_m5LateDs[e]);
+    c->RSSetViewports(1, &g_m5LateVp[e]);
+    g_m5LateNow = true;
+    mw5Draw(c, g_m5LateDraw, 0);
+    const bool left = g_m5DrawnFrame[e] == g_frame;
+    bool right = false;
+    if (e == 0 && rpStereo(c) && rpRightBegin(c, 1)) { // the right eye's picture made with the left eye's draws
+        mw5Right(c, g_m5LateDraw, 0);
+        rpRightEnd(c);
+        right = g_m5DrawnFrame[1] == g_frame;
+    }
+    g_m5LateNow = false;
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, rt, ds);
+    if (n) c->RSSetViewports(n, vp);
+    for (auto &x : rt)
+        if (x) x->Release();
+    if (ds) ds->Release();
+    static unsigned told[2], count[2], since[2] = {~0u, ~0u};
+    ++count[e];
+    if (told[e] < 6 && (since[e] == ~0u || g_frame - since[e] > 900)) { // (now and then: a look up lasts many frames)
+        ++told[e], since[e] = g_frame;
+        logf("mw5: frame %u, eye %d: nothing of the game's cockpit is drawn in the pass - ours drawn before the "
+             "tonemap (%s%s; target %04x, depth %04x; %u such passes so far)",
+             g_frame, e, left ? "done" : "NOT DONE", right ? ", the right eye's copy too" : "",
+             (unsigned)((uintptr_t)g_m5LateRt[e][0] & 0xffff), (unsigned)((uintptr_t)g_m5LateDs[e] & 0xffff), count[e]);
+    }
+}
+
 // hpNested: Direct3D has more than one implementation of a draw method (the variants hooked here), and one of
 // them may call another at its beginning - where our hook sits. The mod's own draws (our cockpit) go straight to
 // an implementation, so a hook can be entered from inside a hook. Such a call is passed on and nothing else:

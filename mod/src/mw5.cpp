@@ -1288,6 +1288,12 @@ unsigned g_m5PassFrame[2] = {~0u, ~0u};
 int g_m5PassDraws[2], g_m5PassOrd[2], g_m5PassCk[2];
 unsigned g_m5AllDraws; // every Draw / DrawIndexed of the immediate context, counted on (which draw of the frame
                        // is this one?)
+ID3D11RenderTargetView *g_m5LateRt[2][8]; // (each eye's own: the game draws them into different targets)
+ID3D11DepthStencilView *g_m5LateDs[2];
+D3D11_VIEWPORT g_m5LateVp[2];
+Mw5PFN_DrawIdx g_m5LateDraw;
+unsigned g_m5DrawnFrame[2] = {~0u, ~0u};
+bool g_m5LateNow;
 struct M5Seq {
     unsigned at; // g_m5AllDraws
     int ck;      // the game's cockpit's triangles
@@ -1302,8 +1308,9 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     // head moves, and ours went with it.
     static unsigned ckFrame[2] = {~0u, ~0u}; // the frame the game's cockpit was last drawn in for this eye
     const bool expected = ckFrame[e] != ~0u && g_frame - ckFrame[e] <= 2;
-    // (or the game handed its cockpit's shape to its renderer in this frame, sway.cpp)
-    const bool gameCockpit = ckTris >= (expected || g_swayShapeWFrame == g_frame ? (int)MC_FEW_COCKPIT_TRIS : 10);
+    // (or the game handed its cockpit's shape to its renderer in this frame, sway.cpp: then any of it does)
+    const bool shapeNow = g_swayShapeWFrame == g_frame;
+    const bool gameCockpit = mcCockpitDraw(ckTris, expected, shapeNow);
     if (gameCockpit && e == 0) armsSeatFrame();
     // A pass that went by without our cockpit (one eye bright for a frame): told with what its draws were.
     static unsigned trFrame[2] = {~0u, ~0u};
@@ -1376,7 +1383,9 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
                      g_frame, e, ord[e]);
             }
             ckFrame[e] = g_frame;
-        } else if (expected) {
+        } else if (expected && !shapeNow) {
+            // (with the shape handed on and nothing of the cockpit in the picture - a look up out of a low cockpit -
+            // there is no draw of the game's to wait for: ours goes to the pass's first CPU-path draw)
             return;
         }
     }
@@ -1408,6 +1417,16 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
     if (g_mw5State != 1 || !g_vrPoseOk[e] || g_P00 <= 0 || g_P11 <= 0 || g_near <= 0) return;
     trDrew[e] = true;
+    g_m5DrawnFrame[e] = g_frame;
+    if (!g_m5LateNow) { // where: kept for a pass that has no draw of the game's to put ours at (mw5Late)
+        for (auto &x : g_m5LateRt[e])
+            if (x) x->Release(), x = nullptr;
+        if (g_m5LateDs[e]) g_m5LateDs[e]->Release(), g_m5LateDs[e] = nullptr;
+        c->OMGetRenderTargets(8, g_m5LateRt[e], &g_m5LateDs[e]);
+        UINT nLate = 1;
+        c->RSGetViewports(&nLate, &g_m5LateVp[e]);
+        g_m5LateDraw = draw;
+    }
     g_m5PassOrd[e] = trDraws[e], g_m5PassCk[e] = ckTris;
     if (trDraws[e] >= 1 && trDraws[e] <= 32) seq[e][trDraws[e] - 1].ours = 1;
 

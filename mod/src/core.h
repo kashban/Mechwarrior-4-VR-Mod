@@ -835,6 +835,18 @@ struct McSeat {
     int misses;   // frames in a row, looking ahead, without the game's cockpit
     bool outside; // the camera is not in the mech
 };
+// The game handed its cockpit's shape, at the camera, to its renderer in this frame (sway.cpp): the camera sits in
+// the mech, however little of the cockpit is in the picture - that counts as the whole cockpit. (Until v11.97 only
+// with three triangles or more of it: the Raven's cockpit is a low dashboard, a look up leaves two triangles of it
+// or none, and that was taken for the view from outside - ours went for as long as the pilot looked up.)
+static inline int mcSeatTris(int tris, bool shape) {
+    return shape && tris < MC_COCKPIT_TRIS ? (int)MC_COCKPIT_TRIS : tris;
+}
+// A draw of the game's cockpit, by its triangles: ten make one. A few do while its cockpit was seen in the frames
+// before (expected), and any at all in a frame the game handed its cockpit's shape on in.
+static inline bool mcCockpitDraw(int tris, bool expected, bool shape) {
+    return tris >= (shape ? 1 : expected ? (int)MC_FEW_COCKPIT_TRIS : 10);
+}
 // once for every frame of a battle. tris: triangles of the game's cockpit in the frame; ahead: the head looks ahead
 static inline void mcSeatStep(McSeat &s, int tris, bool ahead) {
     if (tris >= MC_COCKPIT_TRIS) {

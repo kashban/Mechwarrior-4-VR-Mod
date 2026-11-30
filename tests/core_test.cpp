@@ -1128,6 +1128,22 @@ static void testSeat() {
     CHECK(!s.outside && s.misses == 0);
     mcSeatStep(s, MC_NO_COCKPIT_TRIS - 1, true);
     CHECK(!s.outside && s.misses == 1);
+    // the game handed its cockpit's shape on: inside, however little of it is in the picture (a look up out of
+    // the Raven's low cockpit leaves two triangles or none)
+    McSeat r = {};
+    for (int i = 0; i < 200; ++i) mcSeatStep(r, mcSeatTris(i & 1 ? 2 : 0, true), true);
+    CHECK(!r.outside && r.misses == 0);
+    // without the shape the same frames are the view from outside
+    for (int i = 0; i < MC_OUTSIDE_FRAMES; ++i) mcSeatStep(r, mcSeatTris(i & 1 ? 2 : 0, false), true);
+    CHECK(r.outside);
+    // and the shape brings the seat back at once
+    mcSeatStep(r, mcSeatTris(0, true), true);
+    CHECK(!r.outside && r.misses == 0);
+    CHECK(mcSeatTris(200, false) == 200 && mcSeatTris(200, true) == 200 && mcSeatTris(5, false) == 5);
+    // which draw is the game's cockpit's
+    CHECK(mcCockpitDraw(10, false, false) && !mcCockpitDraw(9, false, false));
+    CHECK(mcCockpitDraw(MC_FEW_COCKPIT_TRIS, true, false) && !mcCockpitDraw(MC_FEW_COCKPIT_TRIS - 1, true, false));
+    CHECK(mcCockpitDraw(1, false, true) && mcCockpitDraw(2, true, true) && !mcCockpitDraw(0, true, true));
     mcSeatStep(s, MC_NO_COCKPIT_TRIS, true);
     CHECK(!s.outside && s.misses == 1);
     // ... so frames with nothing need not follow each other, as long as the cockpit is not seen in between
