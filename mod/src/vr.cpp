@@ -2349,7 +2349,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     XrTime nextShown; // when the frame the game renders now is shown first
     if (s_turnOn) {
         // the thread hands them over, from its next frame on
-        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_camBothFrame == g_frame &&
+        // (from the mech's seat alone: a mission's intro and the views from outside move the camera about the
+        // mech, which a turn about the pilot's head does not follow - the picture doubled there)
+        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_mechSeated && !g_mechSeat.outside &&
+                        g_camBothFrame == g_frame &&
                         g_camEyeFrame == g_frame && g_camEyeBaseOk[0];
         turnPublish(layers, nl, turnable, fs);
         // (the latest frame of the thread is about a period ahead of now; a frame of the game reaches the headset
