@@ -3,9 +3,12 @@
 // picture is turned on with the mech between the game's frames - and the cockpit, which turns with the mech and so
 // stands still before the pilot, must not go with it. The same picture is shown twice: turned (the world) and,
 // over it, not turned and only where this mask says so (the cockpit).
-// The mask is told by depth: the game's cockpit and the mech's own parts beside it are nearer than the cockpit's
-// range, and the mod's own cockpit (mw5.cpp) is pressed into the nearest part of the depth range. It goes into the
-// alpha of the eye's texture, which the world's layer does not look at.
+// The mask is told by depth. The mod's own cockpit (mw5.cpp) is pressed into the nearest part of the depth range,
+// where nothing of the world is: it is told exactly. Without it, the game's cockpit and the mech's own parts beside
+// it are what is nearer than the cockpit's range - and so is the ground beside the mech, which then stays with the
+// cockpit. The mask goes into the alpha of the eye's texture: 1 is the cockpit. Below a half it is the world, and
+// tells how far: MASK_NEAR over the distance, halved (0: far away; nearer than MASK_NEAR: as if there) - by that
+// the thread shifts the world as the mech walks (vr.cpp).
 // One triangle over the picture; the device context's state is put back. The calls that the mod hooks go to the
 // runtime's own functions, so the mod's book-keeping of the game's state stays as it is.
 
@@ -16,7 +19,9 @@ typedef void(STDMETHODCALLTYPE *MkPFN_Viewports)(ID3D11DeviceContext *, UINT, co
 static const char g_maskHlsl[] = R"HLSL(
 Texture2D<float> zt : register(t0);
 cbuffer C : register(b0) {
-    float4 k; // x: the depth the cockpit begins at; y: above 0.5 = nearer is larger; zw: depth texels a pixel
+    float4 k; // x: the near plane over the distance the cockpit ends at; y: above 0.5 = nearer is larger;
+              // zw: depth texels a pixel
+    float4 q; // x: the near plane over MASK_NEAR
 };
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 uv = float2((id << 1) & 2, id & 2);
@@ -24,8 +29,8 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 }
 float4 ps(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
-    bool cockpit = k.y > 0.5 ? d > k.x : d < k.x;
-    return float4(0, 0, 0, cockpit ? 1 : 0);
+    float nd = k.y > 0.5 ? d : 1 - d; // the near plane over the distance (the far plane is far away)
+    return float4(0, 0, 0, nd > k.x ? 1 : 0.498 * min(1, nd / q.x));
 }
 )HLSL";
 
@@ -76,7 +81,7 @@ static bool mkCreate() {
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = FALSE;
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 16, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 32, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(g_dev->CreateBlendState(&bd, &g_mkBlend)) &&
            SUCCEEDED(g_dev->CreateDepthStencilState(&dd, &g_mkDepth)) &&
@@ -143,6 +148,8 @@ static ID3D11View *mkView(ID3D11Texture2D *tex, bool depth) {
     return v;
 }
 
+float maskRange() { return g_cockpitRange * max(1.0f, g_vr.cockpitScale / 1.9f); }
+
 void maskNote(ID3D11DeviceContext *c) {
     const int e = g_camPassEye;
     if (!g_maskOn || !g_camInMain || e < 0 || e > 1 || (void *)c != (void *)g_imm || g_mkZFrame[e] == g_frame) return;
@@ -194,11 +201,13 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     eyeTex->GetDesc(&ed);
     // the cockpit's range in the depth buffer: n / distance where nearer is larger, 1 - n / distance where not (the
     // far plane is far away). A large cockpit reaches further than the range its near parts are told by (draws.cpp).
-    const float range = g_cockpitRange * max(1.0f, g_vr.cockpitScale / 1.9f), nd = g_near / range;
+    // (our own cockpit lies at 0.92 of the depth range and nearer, mw5.cpp; the world reaches 0.8 only nearer than
+    // the near plane)
+    const float nd = mw5Active() ? 0.8f : g_near / maskRange();
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    const float k[4] = {g_mkReversed[from] ? nd : 1 - nd, g_mkReversed[from] ? 1.0f : 0.0f,
-                        (float)zd.Width / (float)ed.Width, (float)zd.Height / (float)ed.Height};
+    const float k[8] = {nd, g_mkReversed[from] ? 1.0f : 0.0f, (float)zd.Width / (float)ed.Width,
+                        (float)zd.Height / (float)ed.Height, g_near / MASK_NEAR, 0, 0, 0};
     memcpy(m.pData, k, sizeof k);
     ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkCB, 0);
 

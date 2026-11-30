@@ -1125,3 +1125,13 @@ static inline void mcQuatRotVec(const float *q, float *v) {
     float k = s * 2 * atan2f(l, s * q[3]) * 57.29578f / l;
     v[0] = q[0] * k, v[1] = q[1] * k, v[2] = q[2] * k;
 }
+// The way of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world; the
+// fourth column the camera's place), in the view axes of Bn as the runtime has them (x right, y up, z back) and
+// in the world's units. A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcCamWay(const float *Bn, const float *Be, const float *A, float *out) {
+    const float dw[3] = {Bn[3] - Be[3], Bn[7] - Be[7], Bn[11] - Be[11]};
+    float loc[3];
+    for (int i = 0; i < 3; ++i) loc[i] = Bn[i] * dw[0] + Bn[4 + i] * dw[1] + Bn[8 + i] * dw[2];
+    for (int k = 0; k < 3; ++k) out[k] = A[k] * loc[0] + A[3 + k] * loc[1] + A[6 + k] * loc[2];
+    out[2] = -out[2];
+}

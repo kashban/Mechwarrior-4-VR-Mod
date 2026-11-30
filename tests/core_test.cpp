@@ -2308,6 +2308,23 @@ static void testTurn() {
     const float back[4] = {-0.09983342f, 0, 0, 0.99500417f};
     mcQuatRotVec(back, rv);
     NEAR(rv[0], -11.459156f), NEAR(rv[1], 0), NEAR(rv[2], 0);
+    // the camera's way between two frames, in the newer frame's view axes (z back)
+    float way[3];
+    const float W0[12] = {1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30}, W1[12] = {1, 0, 0, 11, 0, 1, 0, 22, 0, 0, 1, 33};
+    mcCamWay(W1, W0, I, way); // 1 to the right, 2 up, 3 forward
+    NEAR(way[0], 1), NEAR(way[1], 2), NEAR(way[2], -3);
+    mcCamWay(W0, W1, I, way);
+    NEAR(way[0], -1), NEAR(way[1], -2), NEAR(way[2], 3);
+    mcCamWay(W1, W1, I, way);
+    CHECK(way[0] == 0 && way[1] == 0 && way[2] == 0);
+    // a camera turned a quarter about y (its x axis along the world's -z, its z along the world's x) that went 5
+    // along the world's x: 5 forward
+    const float T0[12] = {0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0}, T1[12] = {0, 0, 1, 5, 0, 1, 0, 0, -1, 0, 0, 0};
+    mcCamWay(T1, T0, I, way);
+    NEAR(way[0], 0), NEAR(way[1], 0), NEAR(way[2], -5);
+    // the view's axes not the camera's (view x = camera z, view y = camera x, view z = camera y)
+    mcCamWay(W1, W0, A, way);
+    NEAR(way[0], 3), NEAR(way[1], 1), NEAR(way[2], -2);
     // how far on: the time ahead in parts of the frames' time
     NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
     CHECK(mcTurnFactor(25, 0) == 0);
