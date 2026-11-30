@@ -145,6 +145,7 @@ static void vrReadIni() {
     GetPrivateProfileStringW(L"vr", L"cockpit_range_m", L"8.0", b, 64, p.c_str());
     g_cockpitRange = (float)_wtof(b);
     g_vr.mechReproject = GetPrivateProfileIntW(L"vr", L"mech_reproject", 1, p.c_str()) != 0;
+    g_vr.halfRate = GetPrivateProfileIntW(L"vr", L"half_rate", 1, p.c_str()) != 0;
     {
         static int last = -1;
         int dd = GetPrivateProfileIntW(L"vr", L"double_draw", 1, p.c_str()) != 0;
@@ -860,6 +861,124 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
     return true;
 }
 
+// ---- frame pacing ----
+// Every frame goes to the headset when the game has it. Where the game is slower than the headset's rate, the
+// runtime shows each frame for one period or for two, unevenly (1-1-2-1-2...), and the world jerks as the mech
+// turns. At half rate (core.h, mcPaceStep) each frame stands two periods: a frame that is early - its display
+// time one period after the last frame's - is not taken; a frame is begun and never ended (the next
+// xrBeginFrame discards it: the runtime keeps showing the last frame) and the next period is waited for.
+// [vr] half_rate=0: never (the measurement below still runs).
+// [debug] level=1: every 10 s a line "pace:" in the log - the periods each frame stood, the time between two
+// xrEndFrame, the work of a frame and the last frames' periods in a row.
+static McPace s_pace;
+static XrTime s_paceLast;      // the display time of the last submitted frame (0: none)
+static LONGLONG s_paceWaitEnd; // when the last frame's wait for the headset ended (perfNow)
+static LONGLONG s_paceEndAt;   // when the last xrEndFrame was called
+static double s_paceWork;      // ms: this frame's work, the waits for the headset not counted
+static bool s_paceHeld;        // this frame was made to wait one more period (half rate)
+struct PaceStats {
+    LONGLONG t0;        // the window began (perfNow)
+    unsigned frames, half, held;
+    unsigned stood[6];  // the periods a frame stood: 0 (the same display time twice), 1, 2, 3, 4, 5 or more
+    unsigned endMs[21]; // the time between two xrEndFrame: 2 ms each, the last one 40 ms or more
+    double workSum, workMax;
+    char row[60]; // the last frames' periods, a ring
+    unsigned rowN;
+    XrDuration period;
+};
+static PaceStats s_ps;
+
+static void paceReset() {
+    s_pace = {};
+    s_paceLast = 0, s_paceWaitEnd = 0, s_paceEndAt = 0;
+}
+
+static XrResult paceWait(XrFrameState &fs) {
+    LONGLONG t = perfNow();
+    s_paceWork = s_paceWaitEnd ? (double)(t - s_paceWaitEnd) * 1000 / perfFreq() : 0;
+    s_paceHeld = false;
+    XrResult r = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+    if (XR_SUCCEEDED(r) && s_pace.half && s_paceLast && fs.predictedDisplayPeriod > 0 &&
+        mcPaceStand(fs.predictedDisplayTime - s_paceLast, fs.predictedDisplayPeriod) < 2) {
+        // early at half rate: this period goes without a new frame
+        if (XR_SUCCEEDED(g_vr.BeginFrame(g_vr.session, nullptr))) {
+            r = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+            s_paceHeld = true;
+        }
+    }
+    s_paceWaitEnd = perfNow();
+    return r;
+}
+
+static void paceLog() {
+    PaceStats &s = s_ps;
+    double secs = (double)(perfNow() - s.t0) / perfFreq(), per = s.period / 1e6;
+    char st[96], em[256], row[61];
+    snprintf(st, sizeof st, "0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u", s.stood[0], s.stood[1], s.stood[2], s.stood[3],
+             s.stood[4], s.stood[5]);
+    int k = 0;
+    em[0] = 0;
+    for (int i = 0; i < 21; ++i)
+        if (s.endMs[i]) {
+            if (i < 20)
+                k += snprintf(em + k, sizeof em - k, "%d-%d:%u ", i * 2, i * 2 + 2, s.endMs[i]);
+            else
+                k += snprintf(em + k, sizeof em - k, "40+:%u", s.endMs[i]);
+            if (k >= (int)sizeof em) break;
+        }
+    unsigned n = s.rowN < 60 ? s.rowN : 60;
+    for (unsigned i = 0; i < n; ++i) row[i] = s.row[(s.rowN - n + i) % 60]; // oldest first
+    row[n] = 0;
+    logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u; stood %s; "
+         "between xrEndFrame ms %s; work ms avg %.1f max %.1f; last %s",
+         secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held, st, em,
+         s.frames ? s.workSum / s.frames : 0, s.workMax, row);
+    XrDuration keep = s.period;
+    s = {};
+    s.period = keep;
+    s.t0 = perfNow();
+}
+
+// after xrEndFrame of a frame with layers: its display time and period
+static void paceEnded(const XrFrameState &fs) {
+    LONGLONG now = perfNow();
+    int stand = s_paceLast ? mcPaceStand(fs.predictedDisplayTime - s_paceLast, fs.predictedDisplayPeriod) : -1;
+    double perMs = fs.predictedDisplayPeriod / 1e6;
+    bool was = s_pace.half;
+    if (stand >= 0 && g_vr.halfRate) mcPaceStep(s_pace, stand, s_paceWork, perMs);
+    if (!g_vr.halfRate) s_pace = {};
+    if (s_pace.half != was) {
+        static unsigned n;
+        if (g_dbg || ++n <= 8)
+            logf("vr: half rate %s (frames %.1f ms of work, period %.2f ms)", s_pace.half ? "on" : "off", s_paceWork,
+                 perMs);
+    }
+    if (g_dbg) {
+        PaceStats &s = s_ps;
+        if (!s.t0) s.t0 = now;
+        if (s.period != fs.predictedDisplayPeriod) {
+            if (s.period) logf("pace: the display period is %.2f ms now", perMs);
+            s.period = fs.predictedDisplayPeriod;
+        }
+        ++s.frames;
+        if (s_pace.half) ++s.half;
+        if (s_paceHeld) ++s.held;
+        if (stand >= 0) {
+            ++s.stood[stand < 5 ? stand : 5];
+            s.row[s.rowN++ % 60] = (char)('0' + (stand < 9 ? stand : 9));
+        }
+        if (s_paceEndAt) {
+            double ms = (double)(now - s_paceEndAt) * 1000 / perfFreq();
+            ++s.endMs[ms < 40 ? (int)(ms / 2) : 20];
+        }
+        s.workSum += s_paceWork;
+        if (s_paceWork > s.workMax) s.workMax = s_paceWork;
+        if (now - s.t0 >= 10 * perfFreq()) paceLog();
+    }
+    s_paceLast = fs.predictedDisplayTime;
+    s_paceEndAt = now;
+}
+
 void vrOnPresent(IDXGISwapChain *swap, int eye) {
     if (!g_vr.tried) {
         g_vr.tried = true;
@@ -1026,7 +1145,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     XrResult waited;
     {
         PerfScope perf(PF_WAIT);
-        waited = g_vr.WaitFrame(g_vr.session, nullptr, &fs);
+        waited = paceWait(fs);
     }
     g_presWait = GetTickCount() - waitT0;
     if (!vrCheck(waited, "xrWaitFrame")) return;
@@ -1483,10 +1602,14 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     ei.layerCount = nl;
     ei.layers = layers;
     if (rec) recFrame(g_imm, layers, nl); // what the headset is about to show, into the video (rec.cpp)
-    vrCheck(g_vr.EndFrame(g_vr.session, &ei), "xrEndFrame");
-    // poses for the next frame (rendered now, shown one period later)
+    bool ended = vrCheck(g_vr.EndFrame(g_vr.session, &ei), "xrEndFrame");
+    if (ended && nl > 0)
+        paceEnded(fs);
+    else
+        paceReset(); // nothing shown: the next frame begins anew
+    // poses for the next frame (rendered now, shown one period later - two at half rate)
     if (track)
-        vrLocate(fs.predictedDisplayTime + fs.predictedDisplayPeriod);
+        vrLocate(fs.predictedDisplayTime + fs.predictedDisplayPeriod * (s_pace.half ? 2 : 1));
     else
         g_vrPoseOk[0] = g_vrPoseOk[1] = false;
     if (++g_vr.frames == 1) logf("vr: first frame submitted");

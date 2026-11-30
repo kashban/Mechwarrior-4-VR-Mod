@@ -2187,6 +2187,46 @@ static void testRec() {
     CHECK(o[2] == -1);
 }
 
+static void testPace() {
+    const long long P = 13888889; // 72 Hz in nanoseconds
+    CHECK(mcPaceStand(P, P) == 1 && mcPaceStand(2 * P, P) == 2 && mcPaceStand(0, P) == 0 && mcPaceStand(P, 0) == 0);
+    CHECK(mcPaceStand(P + P / 3, P) == 1 && mcPaceStand(P + P * 2 / 3, P) == 2 && mcPaceStand(-P, P) == 0);
+    const double ms = 13.888889;
+    // every frame in time: no half rate, however long
+    McPace p = {};
+    for (int i = 0; i < 1000; ++i) CHECK(!mcPaceStep(p, 1, 10, ms));
+    // two late frames in a second: still full rate (one hitch is not a frame rate)
+    p = {};
+    for (int i = 0; i < 70; ++i) mcPaceStep(p, i == 10 || i == 40 ? 2 : 1, 10, ms);
+    CHECK(!p.half);
+    // three late frames inside one window: half rate, from the frame that ends the window on
+    p = {};
+    bool any = false;
+    for (int i = 0; i < 65; ++i) any |= mcPaceStep(p, i % 20 == 5 ? 2 : 1, 13, ms);
+    CHECK(!any && p.periods == 68 && p.late == 3);
+    CHECK(!mcPaceStep(p, 1, 13, ms) && !mcPaceStep(p, 1, 13, ms) && !mcPaceStep(p, 1, 13, ms)); // 71 periods
+    CHECK(mcPaceStep(p, 1, 13, ms));                               // 72: the window ends
+    // an uneven 1-1-2 game: half rate after a second
+    p = {};
+    int n = 0;
+    while (!mcPaceStep(p, n % 3 == 2 ? 2 : 1, 16, ms) && n < 100) ++n;
+    CHECK(n > 40 && n < 60);
+    // at half rate: a game slower than 0.8 of a period stays there
+    for (int i = 0; i < 1000; ++i) CHECK(mcPaceStep(p, 2, 12, ms));
+    // a game fast again: back to full rate after two seconds (72 frames of two periods), not before
+    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2, 9, ms));
+    CHECK(!mcPaceStep(p, 2, 9, ms) && p.periods == 0 && p.late == 0);
+    // a single slow frame in between starts the two seconds again
+    p.half = true, p.fastMs = 0;
+    for (int i = 0; i < 60; ++i) mcPaceStep(p, 2, 9, ms);
+    CHECK(mcPaceStep(p, 2, 12, ms) && p.fastMs == 0);
+    for (int i = 0; i < 71; ++i) CHECK(mcPaceStep(p, 2, 9, ms));
+    CHECK(!mcPaceStep(p, 2, 9, ms));
+    // no period known: nothing changes
+    p = {};
+    for (int i = 0; i < 100; ++i) CHECK(!mcPaceStep(p, 3, 50, 0));
+}
+
 int main() {
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
@@ -2202,6 +2242,7 @@ int main() {
     testSeat();
     testSheet();
     testCockpitFile();
+    testPace();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
