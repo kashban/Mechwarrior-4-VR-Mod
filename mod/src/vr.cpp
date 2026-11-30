@@ -26,6 +26,20 @@ static bool vrCheck(XrResult r, const char *what) {
     return false;
 }
 
+// the runtime's swap chain calls, their time taken apart (perf.cpp: a frame's parts; Virtual Desktop may wait in them)
+static XrResult vrAcquire(XrSwapchain sc, const XrSwapchainImageAcquireInfo *ai, uint32_t *idx) {
+    PerfScope perf(PF_SCWAIT);
+    return g_vr.AcquireSwapchainImage(sc, ai, idx);
+}
+static XrResult vrWaitImage(XrSwapchain sc, const XrSwapchainImageWaitInfo *wi) {
+    PerfScope perf(PF_SCWAIT);
+    return g_vr.WaitSwapchainImage(sc, wi);
+}
+static XrResult vrRelease(XrSwapchain sc, const XrSwapchainImageReleaseInfo *ri) {
+    PerfScope perf(PF_SCREL);
+    return g_vr.ReleaseSwapchainImage(sc, ri);
+}
+
 template <class F> static bool vrGet(F &fn, const char *name) {
     PFN_xrVoidFunction f = nullptr;
     if (XR_FAILED(g_vr.gipa(g_vr.instance, name, &f)) || !f) {
@@ -865,10 +879,10 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
     }
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (XR_FAILED(g_vr.AcquireSwapchainImage(g_crossSc, &ai, &idx))) return false;
+    if (XR_FAILED(vrAcquire(g_crossSc, &ai, &idx))) return false;
     XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wi.timeout = XR_INFINITE_DURATION;
-    g_vr.WaitSwapchainImage(g_crossSc, &wi);
+    vrWaitImage(g_crossSc, &wi);
     D3D11_BOX part = {x0, y0, 0, x1, y1, 1};
     bool split = false;
     if (partSrv) { // by colour: the cross-hair into its image, a target's mark stays in the HUD's
@@ -881,7 +895,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
     }
     recImage(g_crossSc, ctx, g_crossImg[idx].texture, false); // (for a video, rec.cpp: while a picture is due)
     XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    g_vr.ReleaseSwapchainImage(g_crossSc, &ri);
+    vrRelease(g_crossSc, &ri);
     g_crossX = x0, g_crossY = y0;
     return true;
 }
@@ -1342,10 +1356,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (!bothNow && eye >= 0 && e != eye) continue;
             uint32_t idx = 0;
             XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if (XR_FAILED(g_vr.AcquireSwapchainImage(g_vr.sc[e], &ai, &idx))) continue;
+            if (XR_FAILED(vrAcquire(g_vr.sc[e], &ai, &idx))) continue;
             XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wi.timeout = XR_INFINITE_DURATION;
-            g_vr.WaitSwapchainImage(g_vr.sc[e], &wi);
+            vrWaitImage(g_vr.sc[e], &wi);
             if (bothNow) {
                 D3D11_BOX eb = {0, 0, 0, min(g_eyeTexW, g_vr.w), min(g_eyeTexH, g_vr.h), 1};
                 ID3D11Texture2D *black = g_holdA >= 1 ? vrHoldBlack(ctx, g_eyeTex[e]) : nullptr;
@@ -1366,7 +1380,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                 g_vr.layerOk[e] = true;
             }
             XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            g_vr.ReleaseSwapchainImage(g_vr.sc[e], &ri);
+            vrRelease(g_vr.sc[e], &ri);
             g_vr.have[e] = true;
         }
         // a test run's line for this frame (e2e.cpp); one flat picture (a menu's screen) has no pair of eyes
@@ -1390,10 +1404,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     if (ctx && show && g_hudLayerOn && g_hudTex && g_hudDrawnFrame == g_frame) {
         uint32_t idx = 0;
         XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        if (XR_SUCCEEDED(g_vr.AcquireSwapchainImage(g_vr.hudSc, &ai, &idx))) {
+        if (XR_SUCCEEDED(vrAcquire(g_vr.hudSc, &ai, &idx))) {
             XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
             wi.timeout = XR_INFINITE_DURATION;
-            g_vr.WaitSwapchainImage(g_vr.hudSc, &wi);
+            vrWaitImage(g_vr.hudSc, &wi);
             D3D11_BOX hb = {0, 0, 0, min(g_hudTexW, hudWideW(g_vr.w)), min(g_hudH, g_vr.h), 1};
             ctx->CopySubresourceRegion(g_vr.hudImg[idx].texture, 0, 0, 0, 0, g_hudTex, 0, &hb);
             // (not under a paused battle's menu: it lies where the cross-hair is, and would be taken apart with it)
@@ -1411,7 +1425,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (rec) recImage(g_vr.hudSc, ctx, g_vr.hudImg[idx].texture, false);
             recLight(ctx, g_vr.hudImg[idx].texture, min(g_hudW, g_vr.w), hb.bottom);
             XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            g_vr.ReleaseSwapchainImage(g_vr.hudSc, &ri);
+            vrRelease(g_vr.hudSc, &ri);
             if (!g_vr.hudHave)
                 logf("vr: HUD layer running (edge strips at %.1f m, the middle at %.1f m)", g_vr.hudNear,
                      g_vr.hudDistance);
@@ -1758,7 +1772,12 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     ei.layerCount = nl;
     ei.layers = layers;
     if (rec) recFrame(g_imm, layers, nl); // what the headset is about to show, into the video (rec.cpp)
-    bool ended = vrCheck(g_vr.EndFrame(g_vr.session, &ei), "xrEndFrame");
+    XrResult endR;
+    {
+        PerfScope perf(PF_END);
+        endR = g_vr.EndFrame(g_vr.session, &ei);
+    }
+    bool ended = vrCheck(endR, "xrEndFrame");
     if (ended && nl > 0)
         paceEnded(fs);
     else
