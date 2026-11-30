@@ -26,16 +26,150 @@ static bool vrCheck(XrResult r, const char *what) {
     return false;
 }
 
-// the runtime's swap chain calls, their time taken apart (perf.cpp: a frame's parts; Virtual Desktop may wait in them)
+// ---- [vr] world_turn: the device of the thread that hands the frames over ----
+// (What it is for: "the world turned on between the game's frames" below.) The runtime waits in xrBeginFrame and
+// xrEndFrame until the graphics card is done with what the session's device has asked of it. On the game's device
+// that is the game's whole frame: a thread that ended a frame every display period came to 65 of 72 a second,
+// unevenly. So the session gets a device of its own, with the highest priority on the graphics card, and the
+// runtime's images belong to it. The game's thread fills textures of its own device in their place - TURN_SETS of
+// them for every swap chain, taken in turn, shared with the thread's device - and the thread copies a filled set
+// into the runtime's images when the graphics card is done with it (an event query of the game's device says so).
+enum { TURN_SETS = 3 };
+struct TurnChain {
+    XrSwapchain sc;
+    std::vector<ID3D11Texture2D *> real; // the runtime's images (the thread's device)
+    ID3D11Texture2D *stage[TURN_SETS];   // what the game's thread fills (the game's device)
+    ID3D11Texture2D *open[TURN_SETS];    // the same textures, opened on the thread's device
+    int pend;                            // the set filled last and not yet copied to a runtime's image (-1: none)
+};
+static ID3D11Device *s_tdDev;
+static ID3D11DeviceContext *s_tdCtx;
+static TurnChain s_tc[8];
+static int s_tset;                   // the set the game's thread fills in the frame it makes now
+static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
+
+static TurnChain *turnChainOf(XrSwapchain sc) {
+    if (sc != XR_NULL_HANDLE)
+        for (TurnChain &c : s_tc)
+            if (c.sc == sc) return &c;
+    return nullptr;
+}
+
+static void turnChainDrop(XrSwapchain sc) {
+    TurnChain *c = turnChainOf(sc);
+    if (!c) return;
+    for (int i = 0; i < TURN_SETS; ++i) {
+        if (c->open[i]) c->open[i]->Release();
+        if (c->stage[i]) c->stage[i]->Release();
+    }
+    *c = {};
+}
+
+// a swap chain just made: img holds the runtime's images; afterwards the textures the game's thread fills
+static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img) {
+    TurnChain *c = nullptr;
+    for (TurnChain &f : s_tc)
+        if (!c && f.sc == XR_NULL_HANDLE) c = &f;
+    if (!c || img.empty() || !img[0].texture) return false;
+    D3D11_TEXTURE2D_DESC rd, d = {};
+    img[0].texture->GetDesc(&rd);
+    d.Width = rd.Width, d.Height = rd.Height, d.MipLevels = 1, d.ArraySize = 1, d.Format = rd.Format;
+    d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    *c = {};
+    c->pend = -1;
+    bool ok = rd.MipLevels == 1 && rd.ArraySize == 1 && rd.SampleDesc.Count == 1;
+    for (int i = 0; i < TURN_SETS && ok; ++i) {
+        IDXGIResource *res = nullptr;
+        HANDLE h = nullptr;
+        ok = SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &c->stage[i])) && c->stage[i] &&
+             SUCCEEDED(c->stage[i]->QueryInterface(__uuidof(IDXGIResource), (void **)&res)) && res &&
+             SUCCEEDED(res->GetSharedHandle(&h)) && h &&
+             SUCCEEDED(s_tdDev->OpenSharedResource(h, __uuidof(ID3D11Texture2D), (void **)&c->open[i])) &&
+             c->open[i];
+        if (res) res->Release();
+    }
+    if (!ok) {
+        logf("vr: world_turn - no shared texture for a swap chain (%ux%u, format %d, %u mips)", rd.Width, rd.Height,
+             (int)rd.Format, rd.MipLevels);
+        for (int i = 0; i < TURN_SETS; ++i) {
+            if (c->open[i]) c->open[i]->Release();
+            if (c->stage[i]) c->stage[i]->Release();
+        }
+        *c = {};
+        return false;
+    }
+    for (const XrSwapchainImageD3D11KHR &im : img) c->real.push_back(im.texture);
+    img.assign(TURN_SETS, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+    for (int i = 0; i < TURN_SETS; ++i) img[i].texture = c->stage[i];
+    c->sc = sc;
+    return true;
+}
+
+// before the session is made: the thread's device, on the game's graphics card
+static bool turnDevice() {
+    IDXGIDevice *xd = nullptr;
+    IDXGIAdapter *ad = nullptr;
+    const D3D_FEATURE_LEVEL fl[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    bool ok = SUCCEEDED(g_dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&xd)) && xd &&
+              SUCCEEDED(xd->GetAdapter(&ad)) && ad &&
+              SUCCEEDED(r_CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 2,
+                                       D3D11_SDK_VERSION, &s_tdDev, nullptr, &s_tdCtx)) &&
+              s_tdDev && s_tdCtx;
+    if (ad) ad->Release();
+    if (xd) xd->Release();
+    for (int i = 0; i < TURN_SETS && ok; ++i) {
+        D3D11_QUERY_DESC q = {D3D11_QUERY_EVENT, 0};
+        ok = SUCCEEDED(g_dev->CreateQuery(&q, &s_tq[i])) && s_tq[i];
+    }
+    if (!ok) {
+        logf("vr: world_turn - no device for the thread, the frames go at the game's Present as before");
+        if (s_tdCtx) s_tdCtx->Release();
+        if (s_tdDev) s_tdDev->Release();
+        s_tdCtx = nullptr, s_tdDev = nullptr;
+        return false;
+    }
+    // it shares its functions with the game's device: the mod's hooks leave it alone, as they do the runtime's
+    g_turnDev = s_tdDev;
+    ctxOf(s_tdCtx)->foreign = true;
+    // two threads use each of the two devices: the game's thread and the one that hands the frames over
+    ID3D11Device *both[2] = {s_tdDev, g_dev};
+    for (ID3D11Device *dv : both) {
+        ID3D10Multithread *mt = nullptr;
+        if (SUCCEEDED(dv->QueryInterface(__uuidof(ID3D10Multithread), (void **)&mt)) && mt) {
+            mt->SetMultithreadProtected(TRUE);
+            mt->Release();
+        }
+    }
+    IDXGIDevice *td = nullptr;
+    if (SUCCEEDED(s_tdDev->QueryInterface(__uuidof(IDXGIDevice), (void **)&td)) && td) {
+        td->SetGPUThreadPriority(7); // before the game's work on the graphics card
+        td->Release();
+    }
+    return true;
+}
+
+// the runtime's swap chain calls, their time taken apart (perf.cpp: a frame's parts; Virtual Desktop may wait in them).
+// With the thread's device the game's thread fills its own textures: the set of the frame it makes.
 static XrResult vrAcquire(XrSwapchain sc, const XrSwapchainImageAcquireInfo *ai, uint32_t *idx) {
+    if (s_tdDev) {
+        TurnChain *c = turnChainOf(sc);
+        if (!c) return XR_ERROR_HANDLE_INVALID;
+        *idx = (uint32_t)s_tset;
+        c->pend = s_tset;
+        return XR_SUCCESS;
+    }
     PerfScope perf(PF_SCWAIT);
     return g_vr.AcquireSwapchainImage(sc, ai, idx);
 }
 static XrResult vrWaitImage(XrSwapchain sc, const XrSwapchainImageWaitInfo *wi) {
+    if (s_tdDev) return XR_SUCCESS;
     PerfScope perf(PF_SCWAIT);
     return g_vr.WaitSwapchainImage(sc, wi);
 }
 static XrResult vrRelease(XrSwapchain sc, const XrSwapchainImageReleaseInfo *ri) {
+    if (s_tdDev) return XR_SUCCESS;
     PerfScope perf(PF_SCREL);
     return g_vr.ReleaseSwapchainImage(sc, ri);
 }
@@ -338,7 +472,9 @@ static bool vrInit(IDXGISwapChain *swap) {
         return false;
 
     XrGraphicsBindingD3D11KHR gb = {XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
-    gb.device = g_dev;
+    // ([vr] world_turn, read at the start: the session on a device of the mod's own)
+    if (GetPrivateProfileIntW(L"vr", L"world_turn", 0, (g_dir + L"mw4vr.ini").c_str())) turnDevice();
+    gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
     sci.next = &gb;
     sci.systemId = g_vr.system;
@@ -385,6 +521,7 @@ static bool vrInit(IDXGISwapChain *swap) {
                 g_vr.EnumerateSwapchainImages(g_vr.sc[e], ni, &ni, (XrSwapchainImageBaseHeader *)g_vr.img[e].data()),
                 "xrEnumerateSwapchainImages"))
             return false;
+        if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e])) return false;
     }
     { // the HUD layer
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -402,7 +539,8 @@ static bool vrInit(IDXGISwapChain *swap) {
             g_vr.EnumerateSwapchainImages(g_vr.hudSc, 0, &ni, nullptr);
             g_vr.hudImg.assign(ni, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
             if (XR_FAILED(g_vr.EnumerateSwapchainImages(g_vr.hudSc, ni, &ni,
-                                                        (XrSwapchainImageBaseHeader *)g_vr.hudImg.data())))
+                                                        (XrSwapchainImageBaseHeader *)g_vr.hudImg.data())) ||
+                (s_tdDev && !turnChain(g_vr.hudSc, g_vr.hudImg)))
                 g_vr.hudSc = XR_NULL_HANDLE;
         } else {
             g_vr.hudSc = XR_NULL_HANDLE;
@@ -819,6 +957,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
     pending = true, copyFrame = g_frame;
 }
 
+static void turnForget(XrSwapchain sc); // (world_turn: no layer of the thread's shows this swap chain any more)
 static XrSwapchain g_crossSc = XR_NULL_HANDLE;
 static std::vector<XrSwapchainImageD3D11KHR> g_crossImg;
 static UINT g_crossW, g_crossH, g_crossX, g_crossY;
@@ -849,6 +988,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
         if (partSrv) partSrv->Release();
         if (partTex) partTex->Release();
         empty = nullptr, partSrv = nullptr, partTex = nullptr;
+        turnForget(g_crossSc);
         if (g_crossSc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(g_crossSc);
         g_crossSc = XR_NULL_HANDLE;
         g_crossW = w, g_crossH = h, fmt = sd.Format;
@@ -864,6 +1004,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
             ok = XR_SUCCEEDED(
                 g_vr.EnumerateSwapchainImages(g_crossSc, ni, &ni, (XrSwapchainImageBaseHeader *)g_crossImg.data()));
         }
+        if (ok && s_tdDev) ok = turnChain(g_crossSc, g_crossImg);
         if (ok) {
             std::vector<uint8_t> zero((size_t)w * h * 4);
             D3D11_SUBRESOURCE_DATA init = {zero.data(), w * 4, 0};
@@ -878,6 +1019,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
         }
         failed = !ok;
         if (failed) {
+            turnForget(g_crossSc);
             if (g_crossSc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(g_crossSc);
             g_crossSc = XR_NULL_HANDLE;
             logf("hud: the cross-hair stays at full size - no image for its own layer (%ux%u, format %d)", w, h,
@@ -1175,6 +1317,7 @@ struct TurnSet {
     XrCompositionLayerProjectionView pv[2];
     XrCompositionLayerQuad quad[40];
     const XrCompositionLayerBaseHeader *layers[40];
+    int8_t at[40]; // what layers[i] is: -1 the projection, else the quad of this number
     uint32_t nl;
     bool hasProj;
     XrPosef pose[2]; // the eyes' poses as the picture was drawn
@@ -1188,17 +1331,52 @@ struct TurnSet {
 struct TurnStats {
     LONGLONG t0, lastEnd;
     unsigned frames, submits, turned;
+    unsigned notReady; // periods in which the graphics card was not done with the game's latest frame
+    unsigned dropped;  // frames of the game that another took the place of before they were shown
     unsigned shown[6];  // the periods a picture was shown: 0, 1, 2, 3, 4, 5 or more
     unsigned endMs[21]; // the time between two xrEndFrame of the thread: 2 ms each, the last one 40 ms or more
     double degSum, degMax; // the angle a picture was turned on by, a period
+    // where the thread's time goes, ms: in xrWaitFrame, waiting for the lock, in xrBeginFrame, in xrEndFrame
+    double waitSum, waitMax, lockSum, lockMax, beginSum, beginMax, endSum, endMax;
 };
-static TurnSet s_turn;          // (under the lock)
+static TurnSet s_turn;          // what the thread hands over (under the lock)
+static TurnSet s_pend;          // the game's latest frame, its textures not yet copied (under the lock)
+static bool s_pendOk;           // there is one
+static int s_pendSet;           // the set of textures it filled
 static TurnStats s_turnStats;   // (under the lock)
 static XrFrameState s_turnFs;   // the thread's latest frame state (under the lock)
 static double s_turnLag;        // ms from a frame's beginning to its first period, smoothed (under the lock)
 static volatile LONG s_turnSubmits;
 static HANDLE s_turnTick;      // set after every frame of the thread
 static LONGLONG s_turnFrameT0; // when the game began the frame it presents next (the end of the last Present)
+
+// after a set was copied or layers taken out: its pointers
+static void turnFix(TurnSet &s) {
+    s.proj.views = s.pv;
+    for (uint32_t i = 0; i < s.nl; ++i)
+        s.layers[i] = s.at[i] < 0 ? (const XrCompositionLayerBaseHeader *)&s.proj
+                                  : (const XrCompositionLayerBaseHeader *)&s.quad[s.at[i]];
+}
+
+// under the lock, before a swap chain goes: no layer shows it any more, its textures go
+static void turnForget(XrSwapchain sc) {
+    if (!s_tdDev || sc == XR_NULL_HANDLE) return;
+    for (TurnSet *s : {&s_turn, &s_pend}) {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < s->nl; ++i) {
+            bool uses = s->at[i] < 0 ? (s->pv[0].subImage.swapchain == sc || s->pv[1].subImage.swapchain == sc)
+                                     : s->quad[s->at[i]].subImage.swapchain == sc;
+            if (uses) {
+                if (s->at[i] < 0) s->hasProj = false;
+                continue;
+            }
+            s->at[n++] = s->at[i];
+        }
+        s->nl = n;
+        turnFix(*s);
+    }
+    turnChainDrop(sc);
+}
 
 static XrPosef turnPose(const XrPosef &p, const XrPosef &ref, const float *dq) {
     XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
@@ -1217,14 +1395,40 @@ static DWORD WINAPI turnThread(void *) {
             continue;
         }
         XrFrameState fs = {XR_TYPE_FRAME_STATE};
+        const LONGLONG t0 = perfNow();
         if (XR_FAILED(g_vr.WaitFrame(g_vr.session, nullptr, &fs))) {
             Sleep(5);
             continue;
         }
+        const LONGLONG t1 = perfNow();
         {
             std::lock_guard<std::mutex> lock(s_turnM);
             if (!s_turnRun) continue; // (the session ended meanwhile)
+            const LONGLONG t2 = perfNow();
             if (XR_FAILED(g_vr.BeginFrame(g_vr.session, nullptr))) continue;
+            if (s_pendOk) {
+                BOOL done = FALSE;
+                if (g_imm->GetData(s_tq[s_pendSet], &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+                    for (TurnChain &c : s_tc) {
+                        if (c.sc == XR_NULL_HANDLE || c.pend < 0) continue;
+                        uint32_t idx = 0;
+                        XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+                        if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx)) || idx >= c.real.size()) continue;
+                        XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+                        wi.timeout = XR_INFINITE_DURATION;
+                        g_vr.WaitSwapchainImage(c.sc, &wi);
+                        s_tdCtx->CopyResource(c.real[idx], c.open[c.pend]);
+                        XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                        g_vr.ReleaseSwapchainImage(c.sc, &ri);
+                        c.pend = -1;
+                    }
+                    s_turn = s_pend;
+                    turnFix(s_turn);
+                    s_pendOk = false;
+                } else {
+                    ++s_turnStats.notReady;
+                }
+            }
             TurnSet &s = s_turn;
             LONGLONG now = perfNow();
             double deg = 0;
@@ -1248,11 +1452,20 @@ static DWORD WINAPI turnThread(void *) {
             ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
             ei.layerCount = fs.shouldRender || recRunning() ? s.nl : 0;
             ei.layers = s.layers;
+            const LONGLONG t3 = perfNow();
             XrResult r = g_vr.EndFrame(g_vr.session, &ei);
             if (XR_FAILED(r) && ++failed <= 5) logf("vr: xrEndFrame failed in the thread (XrResult %d)", (int)r);
             s_turnFs = fs;
             TurnStats &st = s_turnStats;
             LONGLONG end = perfNow();
+            const double k = 1000.0 / perfFreq();
+            const double part[4] = {(t1 - t0) * k, (t2 - t1) * k, (now - t2) * k, (end - t3) * k};
+            double *sum[4] = {&st.waitSum, &st.lockSum, &st.beginSum, &st.endSum};
+            double *mx[4] = {&st.waitMax, &st.lockMax, &st.beginMax, &st.endMax};
+            for (int i = 0; i < 4; ++i) {
+                *sum[i] += part[i];
+                if (part[i] > *mx[i]) *mx[i] = part[i];
+            }
             if (st.lastEnd) {
                 double ms = (double)(end - st.lastEnd) * 1000 / perfFreq();
                 ++st.endMs[ms < 40 ? (int)(ms / 2) : 20];
@@ -1269,18 +1482,12 @@ static DWORD WINAPI turnThread(void *) {
     }
 }
 
-// at the start (vrInit): the thread, and the game's device made safe for a second thread - the runtime may use
-// the device's context from the thread that ends the frame
+// at the start, the session made on the thread's device (turnDevice): the thread
 static void turnStart() {
-    ID3D10Multithread *mt = nullptr;
-    if (SUCCEEDED(g_dev->QueryInterface(__uuidof(ID3D10Multithread), (void **)&mt)) && mt) {
-        mt->SetMultithreadProtected(TRUE);
-        mt->Release();
-    }
     s_turnTick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE th = s_turnTick ? CreateThread(nullptr, 0, turnThread, nullptr, 0, nullptr) : nullptr;
     if (!th) {
-        logf("vr: world_turn - no thread, the frames go at the game's Present as before");
+        logf("vr: world_turn - no thread: nothing reaches the headset");
         return;
     }
     CloseHandle(th);
@@ -1301,12 +1508,17 @@ static void turnLog(const XrFrameState &fs) {
     double secs = (double)(perfNow() - s.t0) / perfFreq(), per = fs.predictedDisplayPeriod / 1e6;
     char em[256];
     paceBuckets(s.endMs, em, sizeof em);
+    const double n = s.submits ? s.submits : 1;
     logf("turn: %.1f s, period %.2f ms, %u frames of the game (%.1f a second), %u of the thread (%.1f a second); "
          "a picture shown for periods 0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u; between the thread's xrEndFrame ms %s; "
-         "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset",
+         "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset; "
+         "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
+         "xrEndFrame %.1f (%.1f); the graphics card not done with the game's frame in %u periods, %u frames of "
+         "the game never shown",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
-         s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag);
+         s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
+         s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped);
     LONGLONG keep = s.lastEnd;
     s = {};
     s.lastEnd = keep;
@@ -1320,11 +1532,14 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     static float prevBase[12];
     static unsigned prevFrame = ~0u;
     static LONGLONG prevT;
-    TurnSet &s = s_turn;
+    TurnSet &s = s_pend;
     TurnStats &st = s_turnStats;
     if (!st.t0) st.t0 = perfNow();
     ++st.frames;
-    ++st.shown[s.shown < 5 ? s.shown : 5]; // the picture this one takes the place of
+    if (s_pendOk)
+        ++st.dropped; // (the frame before never reached the headset)
+    else
+        ++st.shown[s_turn.shown < 5 ? s_turn.shown : 5]; // the picture this one will take the place of
     uint32_t nq = 0;
     s.nl = 0, s.hasProj = false, s.turn = false, s.shown = 0;
     for (uint32_t i = 0; i < nl; ++i) {
@@ -1335,12 +1550,18 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             s.proj.views = s.pv;
             s.pose[0] = s.pv[0].pose, s.pose[1] = s.pv[1].pose;
             s.hasProj = true;
-            s.layers[s.nl++] = (const XrCompositionLayerBaseHeader *)&s.proj;
+            s.at[s.nl++] = -1;
         } else if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD && nq < 40) {
             s.quad[nq] = *(const XrCompositionLayerQuad *)layers[i];
-            s.layers[s.nl++] = (const XrCompositionLayerBaseHeader *)&s.quad[nq++];
+            s.at[s.nl++] = (int8_t)nq++;
         }
     }
+    turnFix(s);
+    // the graphics card is done with this frame's textures when this query says so
+    g_imm->End(s_tq[s_tset]);
+    g_imm->Flush();
+    s_pendSet = s_tset, s_pendOk = true;
+    s_tset = (s_tset + 1) % TURN_SETS;
     s.t = s_turnFrameT0;
     if (turnable && s.hasProj && g_vr.haveRef) {
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
@@ -1368,7 +1589,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         if (g_vr.ok) {
             g_vrActive = true;
             g_eyeMode = 3; // alternate the eyes from now on
-            if (GetPrivateProfileIntW(L"vr", L"world_turn", 0, p.c_str())) turnStart();
+            if (s_tdDev) turnStart();
         } else {
             logf("vr: not started");
         }
