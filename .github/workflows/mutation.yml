@@ -53,4 +53,6 @@ jobs:
           arch: x86
       - name: Mutation tests (fails below the floor)
         if: steps.news.outputs.run == 'yes'
-        run: python tests/mutate.py
+        # (--check: 100 of the mutants that share one build are also run each in a build of its own; a different
+        # verdict fails the run)
+        run: python tests/mutate.py --check 100
