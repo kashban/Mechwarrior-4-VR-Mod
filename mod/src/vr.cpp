@@ -49,6 +49,7 @@ static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
+static bool s_tHead;                 // [vr] world_head, as it was at the start: the head's own turn drawn in too
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
@@ -504,6 +505,7 @@ static bool vrInit(IDXGISwapChain *swap) {
     // the cockpit not turned with the world: told from it by a mask in the eyes' pictures (mask.cpp)
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_layer", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
+    s_tHead = GetPrivateProfileIntW(L"vr", L"world_head", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
@@ -684,19 +686,18 @@ static void vrPoseToGame(const XrPosef &pose, float *R, float *t, float *raw) {
 }
 
 // the eye poses for the frame after this one; the reference is the head's (between the eyes)
-static void vrLocate(XrTime when) {
+// the eyes' views at a time, as the runtime tells them (and a test run turns them, e2e.cpp); false: none
+static bool vrViewsAt(XrTime when, XrView *views) {
     XrViewLocateInfo li = {XR_TYPE_VIEW_LOCATE_INFO};
     li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     li.displayTime = when;
     li.space = g_vr.space;
     XrViewState vs = {XR_TYPE_VIEW_STATE};
-    XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    views[0] = {XR_TYPE_VIEW}, views[1] = {XR_TYPE_VIEW};
     uint32_t n = 0;
     if (XR_FAILED(g_vr.LocateViews(g_vr.session, &li, &vs, 2, &n, views)) || n != 2 ||
-        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
-        g_vrPoseOk[0] = g_vrPoseOk[1] = false;
-        return;
-    }
+        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT))
+        return false;
     const float deg = e2eYawNow(), down = e2ePitchNow();
     if (deg != 0 || down != 0) { // a test run turns the head (e2e.cpp): both eyes about the point between them
         const float a = -deg * 0.0174532925f;  // (about +y a positive angle turns to the left)
@@ -711,6 +712,15 @@ static void vrLocate(XrTime when) {
             p = {mid.x + d.x, mid.y + d.y, mid.z + d.z};
             views[e].pose.orientation = qmul(q, views[e].pose.orientation);
         }
+    }
+    return true;
+}
+
+static void vrLocate(XrTime when) {
+    XrView views[2];
+    if (!vrViewsAt(when, views)) {
+        g_vrPoseOk[0] = g_vrPoseOk[1] = false;
+        return;
     }
     if (g_vr.spaceChange && when >= g_vr.spaceChangeAt) g_vr.spaceChange = false, g_vr.recenter = true;
     if (!g_vr.haveRef || g_vr.recenter) {
@@ -1721,12 +1731,17 @@ static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
     s_tmaskIn[e] = true;
 }
 
-// the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at Q - a ray d of
-// the picture as drawn is seen at conj(Q) * wq * Q applied to d, and the other way round the shader looks it up
-static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, float *rows) {
+// the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at N, the head's
+// orientation now - a ray d of the picture as drawn is seen at conj(N) * wq * Q applied to d, and the other way
+// round the shader looks it up.
+// The head's own turn is in it because Virtual Desktop takes every image for one drawn for the pose it told for
+// that frame: a picture of the game's handed over again as it was stood still before the eyes while the head
+// turned, and jumped with the next - a recording of the headset showed the whole view moving with the game's
+// frames alone, and the water's reflections flickered at the least move of the head.
+static void turnRows(const XrPosef &now, const XrPosef &pose, const XrPosef &ref, const float *dq, float *rows) {
     XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
     XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
-    XrQuaternionf back = qconj(qmul(qmul(qconj(pose.orientation), wq), pose.orientation));
+    XrQuaternionf back = qconj(qmul(qmul(qconj(now.orientation), wq), pose.orientation));
     const XrVector3f cx = qrot(back, {1, 0, 0}), cy = qrot(back, {0, 1, 0}), cz = qrot(back, {0, 0, 1});
     const float v[12] = {cx.x, cy.x, cz.x, 0, cx.y, cy.y, cz.y, 0, cx.z, cy.z, cz.z, 0};
     memcpy(rows, v, sizeof v);
@@ -1736,8 +1751,9 @@ static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, f
 // turned by dq about the reference (the turn in the runtime's view axes, as turnPose took it); mask: the
 // picture's alpha is the cockpit's, which stays - or goes on by dqc, its own step (nullptr: none); way: the
 // camera's way since the picture was drawn, in the reference's axes and the world's units (nullptr: none)
-static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
-                     const float *dq, bool mask, const float *dqc, const float *way) {
+// now: the eye's pose at the time the image is shown
+static bool turnDraw(TurnChain &c, int set, const XrPosef &now, const XrPosef &pose, const XrFovf &fov,
+                     const XrPosef &ref, const float *dq, bool mask, const float *dqc, const float *way) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -1765,8 +1781,8 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
             v[32] = inEye.x, v[33] = inEye.y, v[34] = inEye.z, v[35] = 0.9f * MASK_NEAR;
         }
         const float still[4] = {0, 0, 0, 1};
-        turnRows(pose, ref, dq, v);
-        turnRows(pose, ref, dqc ? dqc : still, v + 12);
+        turnRows(now, pose, ref, dq, v);
+        turnRows(now, pose, ref, dqc ? dqc : still, v + 12);
         v[24] = tanf(fov.angleLeft), v[25] = tanf(fov.angleRight), v[26] = tanf(fov.angleUp);
         v[27] = tanf(fov.angleDown);
         v[28] = mask ? 1.0f : 0.0f, v[29] = mask && dqc ? 1.0f : 0.0f;
@@ -1886,14 +1902,21 @@ static DWORD WINAPI turnThread(void *) {
             }
             // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
             static bool wasTurned;
-            const bool draw = (deg > 0 || swayNow || walkNow) && s.hasProj;
+            // the eyes where they are when this frame is shown: every picture is drawn for that
+            XrView nowV[2];
+            const bool nowOk = s.hasProj && !s_tnoTurn && s_tHead && vrViewsAt(fs.predictedDisplayTime, nowV);
+            const bool draw = (nowOk || deg > 0 || swayNow || walkNow) && s.hasProj;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
                     TurnChain *c = turnChainOf(g_vr.sc[e]);
                     if (!c || c->last < 0) continue;
-                    if (!(draw && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit,
-                                           swayNow ? dqc : nullptr, walkNow ? way : nullptr)))
+                    s.pv[e].pose = s.pose[e];
+                    if (draw && turnDraw(*c, c->last, nowOk ? nowV[e].pose : s.pose[e], s.pose[e], s.pv[e].fov, s.ref,
+                                         dq, s.cockpit, swayNow ? dqc : nullptr, walkNow ? way : nullptr)) {
+                        if (nowOk) s.pv[e].pose = nowV[e].pose; // (for a runtime that does look at it)
+                    } else {
                         turnCommit(*c, c->last);
+                    }
                 }
             wasTurned = draw;
             ++s.shown;
@@ -2796,9 +2819,14 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         nextShown = fs.predictedDisplayTime + fs.predictedDisplayPeriod * (s_pace.half ? 2 : 1);
     }
     // poses for the next frame (rendered now)
-    if (track && fs.predictedDisplayTime > 0)
+    if (track && fs.predictedDisplayTime > 0) {
+        // (With the thread: not between its own asking for the eyes' poses and its xrEndFrame. Virtual Desktop
+        // seems to take an image for one drawn for the poses asked for last; with this thread's asking in between,
+        // for another time, the cockpit trembled with the pilot's pulse.)
+        std::unique_lock<std::mutex> poseLock(s_turnM, std::defer_lock);
+        if (s_turnOn) poseLock.lock();
         vrLocate(nextShown);
-    else
+    } else
         g_vrPoseOk[0] = g_vrPoseOk[1] = false;
     s_turnFrameT0 = perfNow();
     if (++g_vr.frames == 1) logf("vr: first frame submitted");
