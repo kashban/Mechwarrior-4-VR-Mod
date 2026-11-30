@@ -40,12 +40,12 @@ struct TurnChain {
     std::vector<ID3D11Texture2D *> real; // the runtime's images (the thread's device)
     ID3D11Texture2D *stage[TURN_SETS];   // what the game's thread fills (the game's device)
     ID3D11Texture2D *open[TURN_SETS];    // the same textures, opened on the thread's device
-    int pend;                            // the set filled last and not yet copied to a runtime's image (-1: none)
 };
 static ID3D11Device *s_tdDev;
 static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
+static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
 
 static TurnChain *turnChainOf(XrSwapchain sc) {
@@ -78,7 +78,6 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
     *c = {};
-    c->pend = -1;
     bool ok = rd.MipLevels == 1 && rd.ArraySize == 1 && rd.SampleDesc.Count == 1;
     for (int i = 0; i < TURN_SETS && ok; ++i) {
         IDXGIResource *res = nullptr;
@@ -157,7 +156,7 @@ static XrResult vrAcquire(XrSwapchain sc, const XrSwapchainImageAcquireInfo *ai,
         TurnChain *c = turnChainOf(sc);
         if (!c) return XR_ERROR_HANDLE_INVALID;
         *idx = (uint32_t)s_tset;
-        c->pend = s_tset;
+        s_twrote |= 1u << (c - s_tc);
         return XR_SUCCESS;
     }
     PerfScope perf(PF_SCWAIT);
@@ -1340,9 +1339,19 @@ struct TurnStats {
     double waitSum, waitMax, lockSum, lockMax, beginSum, beginMax, endSum, endMax;
 };
 static TurnSet s_turn;          // what the thread hands over (under the lock)
-static TurnSet s_pend;          // the game's latest frame, its textures not yet copied (under the lock)
-static bool s_pendOk;           // there is one
-static int s_pendSet;           // the set of textures it filled
+// The game's frames whose textures the graphics card is not done with yet, the oldest first (under the lock).
+// The graphics card is about a frame behind the game: a thread that waited for the newest frame alone never saw
+// one done before the next took its place. Two wait at most; a third takes the place of the second (and fills
+// the same textures again), so the first always gets through.
+struct TurnFrame {
+    TurnSet set;
+    int tex;        // the set of textures it filled
+    unsigned wrote; // the swap chains it filled (bits, places in s_tc)
+};
+static TurnFrame s_pq[2];
+static int s_pqN;
+static bool s_tover;       // the frame in the making fills the textures of the newest frame in waiting again
+static int s_tlive = -1;   // the set whose textures were copied to the runtime's images last
 static TurnStats s_turnStats;   // (under the lock)
 static XrFrameState s_turnFs;   // the thread's latest frame state (under the lock)
 static double s_turnLag;        // ms from a frame's beginning to its first period, smoothed (under the lock)
@@ -1361,7 +1370,7 @@ static void turnFix(TurnSet &s) {
 // under the lock, before a swap chain goes: no layer shows it any more, its textures go
 static void turnForget(XrSwapchain sc) {
     if (!s_tdDev || sc == XR_NULL_HANDLE) return;
-    for (TurnSet *s : {&s_turn, &s_pend}) {
+    for (TurnSet *s : {&s_turn, &s_pq[0].set, &s_pq[1].set}) {
         uint32_t n = 0;
         for (uint32_t i = 0; i < s->nl; ++i) {
             bool uses = s->at[i] < 0 ? (s->pv[0].subImage.swapchain == sc || s->pv[1].subImage.swapchain == sc)
@@ -1375,6 +1384,9 @@ static void turnForget(XrSwapchain sc) {
         s->nl = n;
         turnFix(*s);
     }
+    TurnChain *c = turnChainOf(sc);
+    if (c)
+        for (TurnFrame &f : s_pq) f.wrote &= ~(1u << (c - s_tc));
     turnChainDrop(sc);
 }
 
@@ -1406,28 +1418,45 @@ static DWORD WINAPI turnThread(void *) {
             if (!s_turnRun) continue; // (the session ended meanwhile)
             const LONGLONG t2 = perfNow();
             if (XR_FAILED(g_vr.BeginFrame(g_vr.session, nullptr))) continue;
-            if (s_pendOk) {
+            // the frames in waiting that the graphics card is done with: the newest of them is shown from now on
+            int ready = 0;
+            for (; ready < s_pqN; ++ready) {
                 BOOL done = FALSE;
-                if (g_imm->GetData(s_tq[s_pendSet], &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
-                    for (TurnChain &c : s_tc) {
-                        if (c.sc == XR_NULL_HANDLE || c.pend < 0) continue;
-                        uint32_t idx = 0;
-                        XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-                        if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx)) || idx >= c.real.size()) continue;
-                        XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-                        wi.timeout = XR_INFINITE_DURATION;
-                        g_vr.WaitSwapchainImage(c.sc, &wi);
-                        s_tdCtx->CopyResource(c.real[idx], c.open[c.pend]);
-                        XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-                        g_vr.ReleaseSwapchainImage(c.sc, &ri);
-                        c.pend = -1;
-                    }
-                    s_turn = s_pend;
-                    turnFix(s_turn);
-                    s_pendOk = false;
-                } else {
-                    ++s_turnStats.notReady;
+                if (g_imm->GetData(s_tq[s_pq[ready].tex], &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+                    break;
+            }
+            if (ready) {
+                int from[8]; // for every swap chain: the set that holds its newest picture (-1: none new)
+                for (int &v : from) v = -1;
+                for (int k = 0; k < ready; ++k)
+                    for (int i = 0; i < 8; ++i)
+                        if (s_pq[k].wrote & (1u << i)) from[i] = s_pq[k].tex;
+                for (int i = 0; i < 8; ++i) {
+                    TurnChain &c = s_tc[i];
+                    if (c.sc == XR_NULL_HANDLE || from[i] < 0) continue;
+                    uint32_t idx = 0;
+                    XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+                    if (XR_FAILED(g_vr.AcquireSwapchainImage(c.sc, &ai, &idx))) continue;
+                    XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+                    wi.timeout = XR_INFINITE_DURATION;
+                    g_vr.WaitSwapchainImage(c.sc, &wi);
+                    if (idx < c.real.size()) s_tdCtx->CopyResource(c.real[idx], c.open[from[i]]);
+                    XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                    g_vr.ReleaseSwapchainImage(c.sc, &ri);
                 }
+                TurnStats &ts = s_turnStats;
+                ++ts.shown[s_turn.shown < 5 ? s_turn.shown : 5]; // the picture that goes
+                ts.dropped += ready - 1;
+                s_turn = s_pq[ready - 1].set;
+                turnFix(s_turn);
+                s_tlive = s_pq[ready - 1].tex;
+                for (int k = ready; k < s_pqN; ++k) {
+                    s_pq[k - ready] = s_pq[k];
+                    turnFix(s_pq[k - ready].set);
+                }
+                s_pqN -= ready;
+            } else if (s_pqN) {
+                ++s_turnStats.notReady;
             }
             TurnSet &s = s_turn;
             LONGLONG now = perfNow();
@@ -1513,8 +1542,8 @@ static void turnLog(const XrFrameState &fs) {
          "a picture shown for periods 0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u; between the thread's xrEndFrame ms %s; "
          "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset; "
          "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
-         "xrEndFrame %.1f (%.1f); the graphics card not done with the game's frame in %u periods, %u frames of "
-         "the game never shown",
+         "xrEndFrame %.1f (%.1f); no new frame of the game ready in %u periods, %u frames of the game never "
+         "shown",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
          s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
@@ -1525,6 +1554,25 @@ static void turnLog(const XrFrameState &fs) {
     s.t0 = perfNow();
 }
 
+// under the lock: the textures the game's next frame fills - a set no frame in waiting holds and, if there is a
+// choice, not the one copied last (the graphics card may still read it); with two in waiting the newest one's
+static void turnNextSet() {
+    s_twrote = 0;
+    s_tover = s_pqN >= 2;
+    if (s_tover) {
+        s_tset = s_pq[s_pqN - 1].tex;
+        return;
+    }
+    int best = -1;
+    for (int i = 0; i < TURN_SETS; ++i) {
+        bool held = false;
+        for (int k = 0; k < s_pqN; ++k) held = held || s_pq[k].tex == i;
+        if (held) continue;
+        if (best < 0 || best == s_tlive) best = i;
+    }
+    s_tset = best < 0 ? 0 : best;
+}
+
 // the game's thread, under the lock: this frame's layers for the thread. turnable: both eyes' pictures are of
 // this frame, drawn from the mech's seat with the game's camera
 static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint32_t nl, bool turnable,
@@ -1532,14 +1580,25 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     static float prevBase[12];
     static unsigned prevFrame = ~0u;
     static LONGLONG prevT;
-    TurnSet &s = s_pend;
+    // this frame's place among the frames in waiting: a new one, or - it filled the newest one's textures again -
+    // that one's (if the thread has not taken it meanwhile: then a new one after all, with the same textures)
+    TurnFrame *fr = nullptr;
     TurnStats &st = s_turnStats;
     if (!st.t0) st.t0 = perfNow();
     ++st.frames;
-    if (s_pendOk)
-        ++st.dropped; // (the frame before never reached the headset)
-    else
-        ++st.shown[s_turn.shown < 5 ? s_turn.shown : 5]; // the picture this one will take the place of
+    if (s_tover && s_pqN && s_pq[s_pqN - 1].tex == s_tset) {
+        fr = &s_pq[s_pqN - 1];
+        fr->wrote |= s_twrote; // (what the frame it takes the place of filled and this one did not is still there)
+        ++st.dropped;
+    } else if (s_pqN < 2) {
+        fr = &s_pq[s_pqN++];
+        fr->wrote = s_twrote, fr->tex = s_tset;
+    } else { // (cannot be: two wait and this frame filled other textures) - not shown
+        ++st.dropped;
+        s_twrote = 0;
+        return;
+    }
+    TurnSet &s = fr->set;
     uint32_t nq = 0;
     s.nl = 0, s.hasProj = false, s.turn = false, s.shown = 0;
     for (uint32_t i = 0; i < nl; ++i) {
@@ -1560,8 +1619,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     // the graphics card is done with this frame's textures when this query says so
     g_imm->End(s_tq[s_tset]);
     g_imm->Flush();
-    s_pendSet = s_tset, s_pendOk = true;
-    s_tset = (s_tset + 1) % TURN_SETS;
+    turnNextSet();
     s.t = s_turnFrameT0;
     if (turnable && s.hasProj && g_vr.haveRef) {
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
