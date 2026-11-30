@@ -209,7 +209,8 @@ bool eyeGrab(int e, bool twin) {
             n.MipLevels = 1;
             n.ArraySize = 1;
             n.Usage = D3D11_USAGE_DEFAULT;
-            n.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            // (drawn into for the cockpit's mask, mask.cpp)
+            n.BindFlags = D3D11_BIND_SHADER_RESOURCE | (g_maskOn ? D3D11_BIND_RENDER_TARGET : 0);
             n.CPUAccessFlags = 0;
             n.MiscFlags = 0;
             g_dev->CreateTexture2D(&n, nullptr, &g_eyeTex[i]);
@@ -224,6 +225,7 @@ bool eyeGrab(int e, bool twin) {
     if (ok) {
         g_imm->CopyResource(g_eyeTex[e], from);
         g_eyeTexFrame[e] = g_frame;
+        maskWrite(g_imm, e, twin, g_eyeTex[e]);
     }
     t->Release();
     return ok;

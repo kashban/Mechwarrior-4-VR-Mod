@@ -66,6 +66,7 @@ static bool eyeTlPre(ID3D11DeviceContext *c) {
     if (s->foreign) return false;
     ShaderInfo *sh = s->st[ST_VS].sh;
     if (!sh || sh->hash != HK_VS_TL) return false;
+    maskNote(c); // (the pass's depth buffer, for the cockpit's mask)
     static unsigned cbFrame = ~0u;
     if (cbFrame != g_tlEpoch) {
         D3D11_MAPPED_SUBRESOURCE m;
@@ -344,6 +345,7 @@ void mw5Late(ID3D11DeviceContext *c) {
     c->RSGetViewports(&n, vp);
     ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, g_m5LateRt[e], g_m5LateDs[e]);
     c->RSSetViewports(1, &g_m5LateVp[e]);
+    maskNote(c); // (no draw of the game's cockpit told the mask the pass's depth buffer)
     g_m5LateNow = true;
     mw5Draw(c, g_m5LateDraw, 0);
     const bool left = g_m5DrawnFrame[e] == g_frame;

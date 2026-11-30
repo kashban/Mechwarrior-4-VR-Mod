@@ -203,7 +203,7 @@ static ID3D11RenderTargetView *crView(ID3D11Texture2D *tex, bool *lin) {
 }
 
 // The runtime's own Draw: the mod's hook sits in its code, and looks at the game's shaders the mod remembers.
-static void crDraw3(ID3D11DeviceContext *c, UINT first) {
+void crDraw3(ID3D11DeviceContext *c, UINT first) {
     void *fn = (*(void ***)c)[13]; // ID3D11DeviceContext::Draw
     for (int v = 0; v < HP_VARS; ++v)
         if (g_hpAddr[SL_DRAW][v] == fn && g_tr[SL_DRAW][v]) {

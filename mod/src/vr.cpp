@@ -480,6 +480,8 @@ static bool vrInit(IDXGISwapChain *swap) {
     int wt = GetPrivateProfileIntW(L"vr", L"world_turn", 0, (g_dir + L"mw4vr.ini").c_str());
     if (wt) turnDevice();
     s_tnoTurn = wt == 2;
+    // the cockpit not turned with the world: a layer of its own, cut out of the eyes' pictures by a mask (mask.cpp)
+    g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_layer", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
     sci.next = &gb;
@@ -1328,6 +1330,7 @@ struct TurnSet {
     uint32_t nl;
     bool hasProj;
     XrPosef pose[2]; // the eyes' poses as the picture was drawn
+    bool cockpit;    // the pictures' alpha holds the cockpit's mask: shown once more, not turned, over the world
     bool turn;       // the mech's turn between the last two frames is known
     float step[4];   // that turn (core.h: mcTurnQuat)
     double dtMs;     // the time between the two frames
@@ -1338,6 +1341,7 @@ struct TurnSet {
 struct TurnStats {
     LONGLONG t0, lastEnd;
     unsigned frames, submits, turned;
+    unsigned masked; // frames of the game with the cockpit's mask
     unsigned notReady; // periods in which the graphics card was not done with the game's latest frame
     unsigned dropped;  // frames of the game that another took the place of before they were shown
     unsigned shown[6];  // the periods a picture was shown: 0, 1, 2, 3, 4, 5 or more
@@ -1483,11 +1487,26 @@ static DWORD WINAPI turnThread(void *) {
                 }
             }
             ++s.shown;
+            // the cockpit: the same pictures once more, where their alpha says so, as they were drawn (not turned)
+            XrCompositionLayerProjection cock = s.proj;
+            XrCompositionLayerProjectionView cv[2] = {s.pv[0], s.pv[1]};
+            const XrCompositionLayerBaseHeader *all[41];
+            uint32_t na = 0;
+            for (uint32_t i = 0; i < s.nl; ++i) {
+                all[na++] = s.layers[i];
+                if (s.at[i] < 0 && s.cockpit && deg > 0) {
+                    cv[0].pose = s.pose[0], cv[1].pose = s.pose[1];
+                    cock.views = cv;
+                    cock.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                                      XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+                    all[na++] = (const XrCompositionLayerBaseHeader *)&cock;
+                }
+            }
             XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
             ei.displayTime = fs.predictedDisplayTime;
             ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-            ei.layerCount = fs.shouldRender || recRunning() ? s.nl : 0;
-            ei.layers = s.layers;
+            ei.layerCount = fs.shouldRender || recRunning() ? na : 0;
+            ei.layers = all;
             const LONGLONG t3 = perfNow();
             XrResult r = g_vr.EndFrame(g_vr.session, &ei);
             if (XR_FAILED(r) && ++failed <= 5) logf("vr: xrEndFrame failed in the thread (XrResult %d)", (int)r);
@@ -1562,13 +1581,14 @@ static void turnLog(const XrFrameState &fs) {
     const double n = s.submits ? s.submits : 1;
     logf("turn: %.1f s, period %.2f ms, %u frames of the game (%.1f a second), %u of the thread (%.1f a second); "
          "a picture shown for periods 0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u; between the thread's xrEndFrame ms %s; "
-         "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset; "
+         "turned on in %u periods, %.2f degrees a period (max %.2f), the cockpit's mask in %u frames; %.1f ms from a "
+         "frame's start to the headset; "
          "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
          "xrEndFrame %.1f (%.1f); no new frame of the game ready in %u periods, %u frames of the game never "
          "shown",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
-         s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
+         s.turned ? s.degSum / s.turned : 0, s.degMax, s.masked, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
          s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped);
     LONGLONG keep = s.lastEnd;
     s = {};
@@ -1643,6 +1663,8 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     g_imm->End(s_tq[s_tset]);
     g_imm->Flush();
     s.t = s_turnFrameT0;
+    s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame;
+    if (s.cockpit) ++st.masked;
     if (turnable && s.hasProj && g_vr.haveRef) {
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
             mcTurnQuat(g_camEyeBase[0], prevBase, g_camA, s.step);
@@ -2179,7 +2201,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             if (rc[i][4] != 5 && (u1 - u0 < 0.005f || v1 - v0 < 0.005f)) continue;
             // what every runtime shows at least (Virtual Desktop: no more); with more, xrEndFrame fails and the picture
             // stands still. One is kept for the cross-hair.
-            if (nl >= VR_LAYERS - (crossNow ? 1u : 0u)) {
+            if (nl >= VR_LAYERS - (crossNow ? 1u : 0u) - (g_maskOn ? 1u : 0u)) {
                 static bool told;
                 if (!told) logf("vr: more than %u layers - %d parts of the HUD left out", (unsigned)VR_LAYERS, nr - i);
                 told = true;
