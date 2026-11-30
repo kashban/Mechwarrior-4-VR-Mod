@@ -414,6 +414,11 @@ static bool vrInit(IDXGISwapChain *swap) {
     return true;
 }
 
+// the thread that hands the frames over with [vr] world_turn (see "the world turned on" below)
+static std::mutex s_turnM;
+static bool s_turnOn;           // [vr] world_turn, as it was at the start
+static volatile bool s_turnRun; // the session runs: the thread hands frames over
+
 static void vrPollEvents() {
     XrEventDataBuffer ev = {XR_TYPE_EVENT_DATA_BUFFER};
     while (g_vr.PollEvent(g_vr.instance, &ev) == XR_SUCCESS) {
@@ -424,10 +429,15 @@ static void vrPollEvents() {
                 XrSessionBeginInfo bi = {XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 g_vr.running = vrCheck(g_vr.BeginSession(g_vr.session, &bi), "xrBeginSession");
+                s_turnRun = s_turnOn && g_vr.running;
             } else if (sc->state == XR_SESSION_STATE_STOPPING) {
+                std::lock_guard<std::mutex> lock(s_turnM); // (the thread is not between xrBeginFrame and xrEndFrame)
+                s_turnRun = false;
                 g_vr.EndSession(g_vr.session);
                 g_vr.running = false;
             } else if (sc->state == XR_SESSION_STATE_EXITING || sc->state == XR_SESSION_STATE_LOSS_PENDING) {
+                std::lock_guard<std::mutex> lock(s_turnM);
+                s_turnRun = false;
                 g_vr.running = false;
             }
         } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
@@ -1149,6 +1159,204 @@ static void paceEnded(const XrFrameState &fs) {
     s_paceEndAt = now;
 }
 
+// ---- the world turned on between the game's frames ([vr] world_turn=1) ----
+// Below the headset's rate every picture of the game stands two display periods or more, and while the mech turns
+// the eye, which follows the world, sees each edge twice. The runtime turns a picture on by itself for the head's
+// movement alone. So with world_turn a thread of the mod's own hands the frames to the runtime, one every display
+// period (xrWaitFrame, xrBeginFrame, xrEndFrame), and the game's thread only fills the images and tells the
+// layers at its Present. For every period the thread turns the eyes' layer on about the reference pose by what
+// the mech has turned since the picture was drawn - the turn between the game's last two frames, carried on by
+// the time (core.h: mcTurnQuat, mcQuatPow, mcTurnFactor).
+// The cockpit is in the same picture and turns with it (for now); the HUD's layers stand as they are.
+// One lock: the game's thread holds it while it fills the images and tells the layers, the thread from
+// xrBeginFrame to xrEndFrame - the runtime never sees half of a frame. Read at the start.
+struct TurnSet {
+    XrCompositionLayerProjection proj;
+    XrCompositionLayerProjectionView pv[2];
+    XrCompositionLayerQuad quad[40];
+    const XrCompositionLayerBaseHeader *layers[40];
+    uint32_t nl;
+    bool hasProj;
+    XrPosef pose[2]; // the eyes' poses as the picture was drawn
+    bool turn;       // the mech's turn between the last two frames is known
+    float step[4];   // that turn (core.h: mcTurnQuat)
+    double dtMs;     // the time between the two frames
+    LONGLONG t;      // when the game began the frame of this picture (perfNow)
+    XrPosef ref;     // the reference pose the picture is turned about
+    unsigned shown;  // display periods this picture has been handed over for
+};
+struct TurnStats {
+    LONGLONG t0, lastEnd;
+    unsigned frames, submits, turned;
+    unsigned shown[6];  // the periods a picture was shown: 0, 1, 2, 3, 4, 5 or more
+    unsigned endMs[21]; // the time between two xrEndFrame of the thread: 2 ms each, the last one 40 ms or more
+    double degSum, degMax; // the angle a picture was turned on by, a period
+};
+static TurnSet s_turn;          // (under the lock)
+static TurnStats s_turnStats;   // (under the lock)
+static XrFrameState s_turnFs;   // the thread's latest frame state (under the lock)
+static double s_turnLag;        // ms from a frame's beginning to its first period, smoothed (under the lock)
+static volatile LONG s_turnSubmits;
+static HANDLE s_turnTick;      // set after every frame of the thread
+static LONGLONG s_turnFrameT0; // when the game began the frame it presents next (the end of the last Present)
+
+static XrPosef turnPose(const XrPosef &p, const XrPosef &ref, const float *dq) {
+    XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
+    XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
+    XrVector3f np = qrot(wq, {p.position.x - ref.position.x, p.position.y - ref.position.y,
+                             p.position.z - ref.position.z});
+    return {qmul(wq, p.orientation), {ref.position.x + np.x, ref.position.y + np.y, ref.position.z + np.z}};
+}
+
+static DWORD WINAPI turnThread(void *) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    unsigned failed = 0;
+    for (;;) {
+        if (!s_turnRun) {
+            Sleep(5);
+            continue;
+        }
+        XrFrameState fs = {XR_TYPE_FRAME_STATE};
+        if (XR_FAILED(g_vr.WaitFrame(g_vr.session, nullptr, &fs))) {
+            Sleep(5);
+            continue;
+        }
+        {
+            std::lock_guard<std::mutex> lock(s_turnM);
+            if (!s_turnRun) continue; // (the session ended meanwhile)
+            if (XR_FAILED(g_vr.BeginFrame(g_vr.session, nullptr))) continue;
+            TurnSet &s = s_turn;
+            LONGLONG now = perfNow();
+            double deg = 0;
+            if (s.hasProj) {
+                s.pv[0].pose = s.pose[0], s.pv[1].pose = s.pose[1];
+                double since = (double)(now - s.t) * 1000 / perfFreq();
+                if (s.turn && !s.shown && since < 200)
+                    s_turnLag = s_turnLag <= 0 ? since : s_turnLag + 0.05 * (since - s_turnLag);
+                float f = s.turn ? mcTurnFactor(s.dtMs, since - s_turnLag) : 0;
+                if (f != 0) {
+                    float dq[4];
+                    mcQuatPow(s.step, f, dq);
+                    s.pv[0].pose = turnPose(s.pose[0], s.ref, dq);
+                    s.pv[1].pose = turnPose(s.pose[1], s.ref, dq);
+                    deg = 2 * acos(min(1.0, fabs((double)dq[3]))) * 57.29578;
+                }
+            }
+            ++s.shown;
+            XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
+            ei.displayTime = fs.predictedDisplayTime;
+            ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+            ei.layerCount = fs.shouldRender || recRunning() ? s.nl : 0;
+            ei.layers = s.layers;
+            XrResult r = g_vr.EndFrame(g_vr.session, &ei);
+            if (XR_FAILED(r) && ++failed <= 5) logf("vr: xrEndFrame failed in the thread (XrResult %d)", (int)r);
+            s_turnFs = fs;
+            TurnStats &st = s_turnStats;
+            LONGLONG end = perfNow();
+            if (st.lastEnd) {
+                double ms = (double)(end - st.lastEnd) * 1000 / perfFreq();
+                ++st.endMs[ms < 40 ? (int)(ms / 2) : 20];
+            }
+            st.lastEnd = end;
+            ++st.submits;
+            if (deg > 0) {
+                ++st.turned, st.degSum += deg;
+                if (deg > st.degMax) st.degMax = deg;
+            }
+        }
+        InterlockedIncrement(&s_turnSubmits);
+        SetEvent(s_turnTick);
+    }
+}
+
+// at the start (vrInit): the thread, and the game's device made safe for a second thread - the runtime may use
+// the device's context from the thread that ends the frame
+static void turnStart() {
+    ID3D10Multithread *mt = nullptr;
+    if (SUCCEEDED(g_dev->QueryInterface(__uuidof(ID3D10Multithread), (void **)&mt)) && mt) {
+        mt->SetMultithreadProtected(TRUE);
+        mt->Release();
+    }
+    s_turnTick = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE th = s_turnTick ? CreateThread(nullptr, 0, turnThread, nullptr, 0, nullptr) : nullptr;
+    if (!th) {
+        logf("vr: world_turn - no thread, the frames go at the game's Present as before");
+        return;
+    }
+    CloseHandle(th);
+    s_turnOn = true;
+    logf("vr: world_turn - a thread of its own hands the frames to the headset, the world turned on with the mech");
+}
+
+// the game's thread at its Present: waits for the thread's next frame where none came since the last Present (a
+// game faster than the headset is kept to its rate, as xrWaitFrame kept it)
+static void turnWait() {
+    static LONG seen;
+    for (int i = 0; i < 10 && s_turnRun && s_turnSubmits == seen; ++i) WaitForSingleObject(s_turnTick, 5);
+    seen = s_turnSubmits;
+}
+
+static void turnLog(const XrFrameState &fs) {
+    TurnStats &s = s_turnStats;
+    double secs = (double)(perfNow() - s.t0) / perfFreq(), per = fs.predictedDisplayPeriod / 1e6;
+    char em[256];
+    paceBuckets(s.endMs, em, sizeof em);
+    logf("turn: %.1f s, period %.2f ms, %u frames of the game (%.1f a second), %u of the thread (%.1f a second); "
+         "a picture shown for periods 0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u; between the thread's xrEndFrame ms %s; "
+         "turned on in %u periods, %.2f degrees a period (max %.2f); %.1f ms from a frame's start to the headset",
+         secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
+         s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
+         s.turned ? s.degSum / s.turned : 0, s.degMax, s_turnLag);
+    LONGLONG keep = s.lastEnd;
+    s = {};
+    s.lastEnd = keep;
+    s.t0 = perfNow();
+}
+
+// the game's thread, under the lock: this frame's layers for the thread. turnable: both eyes' pictures are of
+// this frame, drawn from the mech's seat with the game's camera
+static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint32_t nl, bool turnable,
+                        const XrFrameState &fs) {
+    static float prevBase[12];
+    static unsigned prevFrame = ~0u;
+    static LONGLONG prevT;
+    TurnSet &s = s_turn;
+    TurnStats &st = s_turnStats;
+    if (!st.t0) st.t0 = perfNow();
+    ++st.frames;
+    ++st.shown[s.shown < 5 ? s.shown : 5]; // the picture this one takes the place of
+    uint32_t nq = 0;
+    s.nl = 0, s.hasProj = false, s.turn = false, s.shown = 0;
+    for (uint32_t i = 0; i < nl; ++i) {
+        if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION && !s.hasProj) {
+            s.proj = *(const XrCompositionLayerProjection *)layers[i];
+            if (s.proj.viewCount != 2) continue;
+            s.pv[0] = s.proj.views[0], s.pv[1] = s.proj.views[1];
+            s.proj.views = s.pv;
+            s.pose[0] = s.pv[0].pose, s.pose[1] = s.pv[1].pose;
+            s.hasProj = true;
+            s.layers[s.nl++] = (const XrCompositionLayerBaseHeader *)&s.proj;
+        } else if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD && nq < 40) {
+            s.quad[nq] = *(const XrCompositionLayerQuad *)layers[i];
+            s.layers[s.nl++] = (const XrCompositionLayerBaseHeader *)&s.quad[nq++];
+        }
+    }
+    s.t = s_turnFrameT0;
+    if (turnable && s.hasProj && g_vr.haveRef) {
+        if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
+            mcTurnQuat(g_camEyeBase[0], prevBase, g_camA, s.step);
+            s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
+            s.ref = g_vr.ref;
+            // (more than 20 degrees in a frame: a cut to another view, not a turn)
+            s.turn = (s.step[3] > 0.985f || s.step[3] < -0.985f) && s.dtMs >= MC_TURN_DT_MIN &&
+                     s.dtMs <= MC_TURN_DT_MAX;
+        }
+        memcpy(prevBase, g_camEyeBase[0], sizeof prevBase);
+        prevFrame = g_frame, prevT = s.t;
+    }
+    if (g_dbg && perfNow() - st.t0 >= 10 * perfFreq()) turnLog(fs);
+}
+
 void vrOnPresent(IDXGISwapChain *swap, int eye) {
     if (!g_vr.tried) {
         g_vr.tried = true;
@@ -1160,6 +1368,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         if (g_vr.ok) {
             g_vrActive = true;
             g_eyeMode = 3; // alternate the eyes from now on
+            if (GetPrivateProfileIntW(L"vr", L"world_turn", 0, p.c_str())) turnStart();
         } else {
             logf("vr: not started");
         }
@@ -1312,14 +1521,27 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
 
     XrFrameState fs = {XR_TYPE_FRAME_STATE};
     DWORD waitT0 = GetTickCount();
-    XrResult waited;
-    {
-        PerfScope perf(PF_WAIT);
-        waited = paceWait(fs);
+    // (with world_turn the thread waits for the headset and begins and ends its frames; from here to the layers
+    // told, this thread holds the lock)
+    std::unique_lock<std::mutex> turnLock(s_turnM, std::defer_lock);
+    if (s_turnOn) {
+        {
+            PerfScope perf(PF_WAIT);
+            turnWait();
+        }
+        g_presWait = GetTickCount() - waitT0;
+        turnLock.lock();
+        fs = s_turnFs;
+    } else {
+        XrResult waited;
+        {
+            PerfScope perf(PF_WAIT);
+            waited = paceWait(fs);
+        }
+        g_presWait = GetTickCount() - waitT0;
+        if (!vrCheck(waited, "xrWaitFrame")) return;
+        if (!vrCheck(g_vr.BeginFrame(g_vr.session, nullptr), "xrBeginFrame")) return;
     }
-    g_presWait = GetTickCount() - waitT0;
-    if (!vrCheck(waited, "xrWaitFrame")) return;
-    if (!vrCheck(g_vr.BeginFrame(g_vr.session, nullptr), "xrBeginFrame")) return;
     // the layers are made while the runtime shows them - and while a video runs (rec.cpp), which is made of them:
     // a headset that nobody wears asks for no pictures
     const bool show = fs.shouldRender || recRunning();
@@ -1766,27 +1988,46 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&cq;
         }
     }
-    XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
-    ei.displayTime = fs.predictedDisplayTime;
-    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    ei.layerCount = nl;
-    ei.layers = layers;
     if (rec) recFrame(g_imm, layers, nl); // what the headset is about to show, into the video (rec.cpp)
-    XrResult endR;
-    {
-        PerfScope perf(PF_END);
-        endR = g_vr.EndFrame(g_vr.session, &ei);
+    XrTime nextShown; // when the frame the game renders now is shown first
+    if (s_turnOn) {
+        // the thread hands them over, from its next frame on
+        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_camBothFrame == g_frame &&
+                        g_camEyeFrame == g_frame && g_camEyeBaseOk[0];
+        turnPublish(layers, nl, turnable, fs);
+        // (the latest frame of the thread is about a period ahead of now; a frame of the game reaches the headset
+        // s_turnLag after it began)
+        XrDuration lag = (XrDuration)(s_turnLag * 1e6);
+        if (lag < fs.predictedDisplayPeriod) lag = fs.predictedDisplayPeriod;
+        if (lag > 4 * fs.predictedDisplayPeriod) lag = 4 * fs.predictedDisplayPeriod;
+        nextShown = fs.predictedDisplayTime + lag;
+        turnLock.unlock();
+        paceReset();
+    } else {
+        XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
+        ei.displayTime = fs.predictedDisplayTime;
+        ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        ei.layerCount = nl;
+        ei.layers = layers;
+        XrResult endR;
+        {
+            PerfScope perf(PF_END);
+            endR = g_vr.EndFrame(g_vr.session, &ei);
+        }
+        bool ended = vrCheck(endR, "xrEndFrame");
+        if (ended && nl > 0)
+            paceEnded(fs);
+        else
+            paceReset(); // nothing shown: the next frame begins anew
+        // (shown one period later - two at half rate)
+        nextShown = fs.predictedDisplayTime + fs.predictedDisplayPeriod * (s_pace.half ? 2 : 1);
     }
-    bool ended = vrCheck(endR, "xrEndFrame");
-    if (ended && nl > 0)
-        paceEnded(fs);
-    else
-        paceReset(); // nothing shown: the next frame begins anew
-    // poses for the next frame (rendered now, shown one period later - two at half rate)
-    if (track)
-        vrLocate(fs.predictedDisplayTime + fs.predictedDisplayPeriod * (s_pace.half ? 2 : 1));
+    // poses for the next frame (rendered now)
+    if (track && fs.predictedDisplayTime > 0)
+        vrLocate(nextShown);
     else
         g_vrPoseOk[0] = g_vrPoseOk[1] = false;
+    s_turnFrameT0 = perfNow();
     if (++g_vr.frames == 1) logf("vr: first frame submitted");
 }
 

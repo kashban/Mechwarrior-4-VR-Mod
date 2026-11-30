@@ -2238,6 +2238,73 @@ static void testPace() {
     CHECK(mcPaceDue(1000, 100, -5) == 1200 && mcPaceDue(1000, 100, 80) == 1150);
 }
 
+static void testTurn() {
+    float q[4], o[4];
+    const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    mcQuatFromM(I, q);
+    CHECK(q[0] == 0 && q[1] == 0 && q[2] == 0 && q[3] == 1);
+    // 90 degrees about y, about x, about z (row-major, column vectors); and half a turn about each axis
+    const float Ry[9] = {0, 0, 1, 0, 1, 0, -1, 0, 0}, Rx[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0},
+                Rz[9] = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    mcQuatFromM(Ry, q);
+    NEAR(q[0], 0), NEAR(q[1], 0.70710678f), NEAR(q[2], 0), NEAR(q[3], 0.70710678f);
+    mcQuatFromM(Rx, q);
+    NEAR(q[0], 0.70710678f), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0.70710678f);
+    mcQuatFromM(Rz, q);
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 0.70710678f), NEAR(q[3], 0.70710678f);
+    const float Hx[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1}, Hy[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1},
+                Hz[9] = {-1, 0, 0, 0, -1, 0, 0, 0, 1};
+    mcQuatFromM(Hx, q);
+    NEAR(q[0], 1), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0);
+    mcQuatFromM(Hy, q);
+    NEAR(q[0], 0), NEAR(q[1], 1), NEAR(q[2], 0), NEAR(q[3], 0);
+    mcQuatFromM(Hz, q);
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 1), NEAR(q[3], 0);
+    // the camera turned by 0.2 rad about its y between two frames, the view's axes the camera's own
+    const float c = cosf(0.2f), sn = sinf(0.2f);
+    const float B0[12] = {1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7}, B1[12] = {c, 0, sn, 9, 0, 1, 0, 8, -sn, 0, c, 7};
+    mcTurnQuat(B1, B0, I, q);
+    NEAR(q[0], 0), NEAR(q[1], 0.09983342f), NEAR(q[2], 0), NEAR(q[3], 0.99500417f);
+    mcTurnQuat(B0, B1, I, q); // and back
+    NEAR(q[1], -0.09983342f), NEAR(q[3], 0.99500417f);
+    mcTurnQuat(B1, B1, I, q); // no turn
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 1);
+    // about the camera's x (a nod): the view's z is the other way round, the turn about x too
+    const float B2[12] = {1, 0, 0, 0, 0, c, -sn, 0, 0, sn, c, 0};
+    mcTurnQuat(B2, B0, I, q);
+    NEAR(q[0], 0.09983342f), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0.99500417f);
+    // the view's axes not the camera's: view x = camera z, view y = camera x, view z = camera y (a column each)
+    const float A[9] = {0, 1, 0, 0, 0, 1, 1, 0, 0};
+    mcTurnQuat(B1, B0, A, q); // the camera's y is the view's z
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], -0.09983342f), NEAR(q[3], 0.99500417f);
+    // a part of a turn, more of it, back
+    const float t[4] = {0, 0.09983342f, 0, 0.99500417f};
+    mcQuatPow(t, 0.5f, o);
+    NEAR(o[0], 0), NEAR(o[1], 0.04997917f), NEAR(o[2], 0), NEAR(o[3], 0.99875026f);
+    mcQuatPow(t, 2, o);
+    NEAR(o[1], 0.19866933f), NEAR(o[3], 0.98006658f);
+    mcQuatPow(t, -1, o);
+    NEAR(o[1], -0.09983342f), NEAR(o[3], 0.99500417f);
+    mcQuatPow(t, 0, o);
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1);
+    const float neg[4] = {0, -0.09983342f, 0, -0.99500417f}; // the same turn, the quaternion's other sign
+    mcQuatPow(neg, 0.5f, o);
+    NEAR(o[1], 0.04997917f), NEAR(o[3], 0.99875026f);
+    const float none[4] = {0, 0, 0, 1}, x3[4] = {0.6f, 0, 0.8f, 0};
+    mcQuatPow(none, 3, o);
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1);
+    mcQuatPow(x3, 0.5f, o); // half of a half turn about (0.6, 0, 0.8)
+    NEAR(o[0], 0.6f * 0.70710678f), NEAR(o[1], 0), NEAR(o[2], 0.8f * 0.70710678f), NEAR(o[3], 0.70710678f);
+    // how far on: the time ahead in parts of the frames' time
+    NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
+    CHECK(mcTurnFactor(25, 0) == 0);
+    CHECK(mcTurnFactor(25, 80) == 2 && mcTurnFactor(25, 50) == 2 && mcTurnFactor(25, -50) == -0.5f);
+    NEAR(mcTurnFactor(25, 49), 1.96f), NEAR(mcTurnFactor(25, -12), -0.48f);
+    // no rate to go by: a pause, a hitch, no time
+    CHECK(mcTurnFactor(0, 10) == 0 && mcTurnFactor(-5, 10) == 0 && mcTurnFactor(101, 10) == 0);
+    CHECK(mcTurnFactor(1.9, 1) == 0 && mcTurnFactor(2, 1) == 0.5f && mcTurnFactor(100, 50) == 0.5f);
+}
+
 int main() {
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
@@ -2254,6 +2321,7 @@ int main() {
     testSheet();
     testCockpitFile();
     testPace();
+    testTurn();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

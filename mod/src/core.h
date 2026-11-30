@@ -1052,3 +1052,64 @@ static inline bool mcPaceStep(McPace &p, double gapMs, double workMs, double per
     }
     return p.half;
 }
+
+// ---- the world turned on between two of the game's frames (vr.cpp) ----
+// A rotation matrix (3x3, row-major, on column vectors) as a quaternion x y z w
+static inline void mcQuatFromM(const float *m, float *q) {
+    float tr = m[0] + m[4] + m[8];
+    if (tr > 0) {
+        float s = sqrtf(tr + 1) * 2;
+        q[0] = (m[7] - m[5]) / s, q[1] = (m[2] - m[6]) / s, q[2] = (m[3] - m[1]) / s, q[3] = 0.25f * s;
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        float s = sqrtf(1 + m[0] - m[4] - m[8]) * 2;
+        q[0] = 0.25f * s, q[1] = (m[1] + m[3]) / s, q[2] = (m[2] + m[6]) / s, q[3] = (m[7] - m[5]) / s;
+    } else if (m[4] > m[8]) {
+        float s = sqrtf(1 + m[4] - m[0] - m[8]) * 2;
+        q[0] = (m[1] + m[3]) / s, q[1] = 0.25f * s, q[2] = (m[5] + m[7]) / s, q[3] = (m[2] - m[6]) / s;
+    } else {
+        float s = sqrtf(1 + m[8] - m[0] - m[4]) * 2;
+        q[0] = (m[2] + m[6]) / s, q[1] = (m[5] + m[7]) / s, q[2] = 0.25f * s, q[3] = (m[3] - m[1]) / s;
+    }
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (l > 1e-6f)
+        q[0] /= l, q[1] /= l, q[2] /= l, q[3] /= l;
+    else
+        q[0] = q[1] = q[2] = 0, q[3] = 1;
+}
+// The turn of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world), as
+// the quaternion a picture drawn at Be is turned by to lie where the world is at Bn - in the runtime's view axes
+// (x right, y up, z back). A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcTurnQuat(const float *Bn, const float *Be, const float *A, float *q) {
+    float Dl[9], T1[9], Dx[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) Dl[i * 3 + j] = Bn[i] * Be[j] + Bn[4 + i] * Be[4 + j] + Bn[8 + i] * Be[8 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) T1[i * 3 + j] = A[i] * Dl[j] + A[3 + i] * Dl[3 + j] + A[6 + i] * Dl[6 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float v = T1[i * 3] * A[j] + T1[i * 3 + 1] * A[3 + j] + T1[i * 3 + 2] * A[6 + j];
+            Dx[i * 3 + j] = ((i == 2) != (j == 2)) ? -v : v; // z forward -> z back
+        }
+    mcQuatFromM(Dx, q);
+}
+// The same turn f times as far (f = 0.5: half of it, 2: twice, below 0: back)
+static inline void mcQuatPow(const float *q, float f, float *out) {
+    float s = q[3] < 0 ? -1.0f : 1.0f; // the short way round
+    float v = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (v < 1e-9f) {
+        out[0] = out[1] = out[2] = 0, out[3] = 1;
+        return;
+    }
+    float half = atan2f(v, s * q[3]) * f, k = s * sinf(half) / v;
+    out[0] = q[0] * k, out[1] = q[1] * k, out[2] = q[2] * k, out[3] = cosf(half);
+}
+// How far the world is turned on for a picture shown aheadMs after the time its frame stands for: in parts of
+// the turn between the last two frames, dtMs apart. 0 where the game's rate tells nothing (a hitch, a pause);
+// at most MC_TURN_MAX frames on and MC_TURN_BACK back.
+static const double MC_TURN_DT_MIN = 2, MC_TURN_DT_MAX = 100;
+static const float MC_TURN_MAX = 2.0f, MC_TURN_BACK = -0.5f;
+static inline float mcTurnFactor(double dtMs, double aheadMs) {
+    if (!(dtMs >= MC_TURN_DT_MIN && dtMs <= MC_TURN_DT_MAX)) return 0;
+    double f = aheadMs / dtMs;
+    return f > MC_TURN_MAX ? MC_TURN_MAX : f < MC_TURN_BACK ? MC_TURN_BACK : (float)f;
+}

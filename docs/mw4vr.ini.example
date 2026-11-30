@@ -191,6 +191,10 @@ mech_reproject=1
 ; and a game a little under the rate (68 of 72) is halved too - fewer pixels (render_height) help more.
 ; 0 = every frame goes when it is ready
 half_rate=0
+; 1 = a trial: where the game is slower than the headset, the world's picture is turned on with the mech for
+; every period of the headset between the game's frames (as the headset does for the head's movement) - no
+; doubled edges as the mech turns. The cockpit still turns with it (it jerks instead). Read at the start
+world_turn=0
 
 [debug]
 ; 0 = the log (mw4vr.log) alone and short; 1 = everything: all log lines, every shader (mw4vr_shaders.txt,
