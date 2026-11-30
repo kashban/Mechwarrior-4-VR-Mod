@@ -1333,7 +1333,9 @@ struct TurnSet {
     uint32_t nl;
     bool hasProj;
     XrPosef pose[2]; // the eyes' poses as the picture was drawn
-    bool cockpit;    // the pictures' alpha holds the cockpit's mask: shown once more, not turned, over the world
+    bool cockpit;    // the pictures' alpha holds the cockpit's mask: the cockpit is not turned with the world
+    bool sway;       // the cockpit's step against the camera between the last two frames is known
+    float swayQ[4];  // that step, as a turn about the pilot's eye (sway.cpp; the runtime's view axes)
     bool turn;       // the mech's turn between the last two frames is known
     float step[4];   // that turn (core.h: mcTurnQuat)
     double dtMs;     // the time between the two frames
@@ -1358,6 +1360,7 @@ struct TurnStats {
     // where the thread's time goes, ms: in xrWaitFrame, waiting for the lock, in xrBeginFrame, in xrEndFrame
     double waitSum, waitMax, lockSum, lockMax, beginSum, beginMax, endSum, endMax;
 };
+static const float TURN_COCKPIT_M = 0.7f; // the distance of the cockpit's instruments from the pilot's eye
 static TurnSet s_turn;          // what the thread hands over (under the lock)
 // The game's frames whose textures the graphics card is not done with yet, the oldest first (under the lock).
 // The graphics card is about a frame behind the game: a thread that waited for the newest frame alone never saw
@@ -1535,8 +1538,9 @@ Texture2D t : register(t0);
 SamplerState sm : register(s0);
 cbuffer C : register(b0) {
     float4 m0, m1, m2; // the turn's rows: a ray of the picture shown -> the ray of the picture as it was drawn
+    float4 n0, n1, n2; // the same for the cockpit: its own step against the camera, carried on
     float4 tn;         // the tangents of the view's edges: left, right, up, down
-    float4 k;          // x above 0.5: the picture's alpha is the cockpit's mask
+    float4 k;          // x above 0.5: the picture's alpha is the cockpit's mask; y above 0.5: the cockpit moves
 };
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
@@ -1545,16 +1549,23 @@ V vs(uint id : SV_VertexID) {
     o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
     return o;
 }
+// where a ray of the picture shown lies in the picture as it was drawn (a, b, c: the rows of the turn back)
+float2 from(float4 a, float4 b, float4 c, float3 d, float2 uv) {
+    float3 r = float3(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
+    if (r.z > -0.01) return uv;
+    return saturate(float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z)));
+}
 float4 ps(V i) : SV_Target {
     float4 here = t.SampleLevel(sm, i.uv, 0);
-    if (k.x > 0.5 && here.a > 0.5) return float4(here.rgb, 1);
     float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
-    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
-    if (r.z > -0.01) return float4(here.rgb, 1);
-    float2 uv = float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z));
-    float4 c = t.SampleLevel(sm, saturate(uv), 0);
-    if (k.x > 0.5 && c.a > 0.5) return float4(here.rgb, 1);
-    return float4(c.rgb, 1);
+    if (k.x > 0.5) { // the cockpit: where it is now
+        float4 c = k.y > 0.5 ? t.SampleLevel(sm, from(n0, n1, n2, d, i.uv), 0) : here;
+        if (c.a > 0.5) return float4(c.rgb, 1);
+    }
+    float4 w = t.SampleLevel(sm, from(m0, m1, m2, d, i.uv), 0);
+    // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
+    if (k.x > 0.5 && w.a > 0.5) return float4(here.rgb, 1);
+    return float4(w.rgb, 1);
 }
 )HLSL";
 static ID3D11VertexShader *s_tdVS;
@@ -1599,7 +1610,7 @@ static bool turnDrawMake() {
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE;
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 80, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 128, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(s_tdDev->CreateSamplerState(&sd, &s_tdSm)) &&
            SUCCEEDED(s_tdDev->CreateRasterizerState(&rd, &s_tdRaster)) &&
@@ -1643,10 +1654,22 @@ static ID3D11View *turnView(ID3D11Texture2D *tex, bool target) {
     return v;
 }
 
-// the thread, under the lock: an eye's picture (the set given) into a new image of the runtime's, turned by dq
-// about the reference (the turn in the runtime's view axes, as turnPose took it); mask: its alpha is the cockpit's
+// the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at Q - a ray d of
+// the picture as drawn is seen at conj(Q) * wq * Q applied to d, and the other way round the shader looks it up
+static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, float *rows) {
+    XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
+    XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
+    XrQuaternionf back = qconj(qmul(qmul(qconj(pose.orientation), wq), pose.orientation));
+    const XrVector3f cx = qrot(back, {1, 0, 0}), cy = qrot(back, {0, 1, 0}), cz = qrot(back, {0, 0, 1});
+    const float v[12] = {cx.x, cy.x, cz.x, 0, cx.y, cy.y, cz.y, 0, cx.z, cy.z, cz.z, 0};
+    memcpy(rows, v, sizeof v);
+}
+
+// the thread, under the lock: an eye's picture (the set given) into a new image of the runtime's - the world
+// turned by dq about the reference (the turn in the runtime's view axes, as turnPose took it); mask: the
+// picture's alpha is the cockpit's, which stays - or goes on by dqc, its own step (nullptr: none)
 static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
-                     const float *dq, bool mask) {
+                     const float *dq, bool mask, const float *dqc) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -1665,15 +1688,13 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     ID3D11RenderTargetView *rt = idx < c.real.size() ? (ID3D11RenderTargetView *)turnView(c.real[idx], true) : nullptr;
     D3D11_MAPPED_SUBRESOURCE m;
     if (rt && SUCCEEDED(s_tdCtx->Map(s_tdCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        // a picture drawn at the orientation wq * Q and seen at Q: a ray d of the picture as drawn is seen at
-        // conj(Q) * wq * Q applied to d - and the other way round the thread looks it up
-        XrQuaternionf d = {dq[0], dq[1], dq[2], dq[3]};
-        XrQuaternionf wq = qmul(qmul(ref.orientation, d), qconj(ref.orientation));
-        XrQuaternionf back = qconj(qmul(qmul(qconj(pose.orientation), wq), pose.orientation));
-        const XrVector3f cx = qrot(back, {1, 0, 0}), cy = qrot(back, {0, 1, 0}), cz = qrot(back, {0, 0, 1});
-        const float v[20] = {cx.x,           cy.x,            cz.x,         0, cx.y,           cy.y, cz.y,
-                             0,              cx.z,            cy.z,         cz.z,              0,    tanf(fov.angleLeft),
-                             tanf(fov.angleRight), tanf(fov.angleUp), tanf(fov.angleDown), mask ? 1.0f : 0.0f, 0, 0, 0};
+        float v[32] = {};
+        const float still[4] = {0, 0, 0, 1};
+        turnRows(pose, ref, dq, v);
+        turnRows(pose, ref, dqc ? dqc : still, v + 12);
+        v[24] = tanf(fov.angleLeft), v[25] = tanf(fov.angleRight), v[26] = tanf(fov.angleUp);
+        v[27] = tanf(fov.angleDown);
+        v[28] = mask ? 1.0f : 0.0f, v[29] = mask && dqc ? 1.0f : 0.0f;
         memcpy(m.pData, v, sizeof v);
         s_tdCtx->Unmap(s_tdCB, 0);
         D3D11_TEXTURE2D_DESC td;
@@ -1762,7 +1783,8 @@ static DWORD WINAPI turnThread(void *) {
             TurnSet &s = s_turn;
             LONGLONG now = perfNow();
             double deg = 0;
-            float dq[4] = {0, 0, 0, 1};
+            float dq[4] = {0, 0, 0, 1}, dqc[4] = {0, 0, 0, 1};
+            bool swayNow = false;
             if (s.hasProj) {
                 double since = (double)(now - s.t) * 1000 / perfFreq();
                 if (s.turn && !s.shown && since < 200)
@@ -1773,17 +1795,25 @@ static DWORD WINAPI turnThread(void *) {
                     mcQuatPow(s.step, f, dq);
                     deg = 2 * acos(min(1.0, fabs((double)dq[3]))) * 57.29578;
                 }
+                // the cockpit goes on as far in its own step (a frame without a turn has a time all the same)
+                const float fc = s.cockpit && s.sway && !s_tnoTurn ? mcTurnFactor(s.dtMs, since - s_turnLag) : 0;
+                if (fc != 0) {
+                    mcQuatPow(s.swayQ, fc, dqc);
+                    swayNow = true;
+                }
             }
             // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
             static bool wasTurned;
-            if (eyeNew || deg > 0 || wasTurned)
+            const bool draw = (deg > 0 || swayNow) && s.hasProj;
+            if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
                     TurnChain *c = turnChainOf(g_vr.sc[e]);
                     if (!c || c->last < 0) continue;
-                    if (!(deg > 0 && s.hasProj && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit)))
+                    if (!(draw && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit,
+                                           swayNow ? dqc : nullptr)))
                         turnCommit(*c, c->last);
                 }
-            wasTurned = deg > 0;
+            wasTurned = draw;
             ++s.shown;
             XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
             ei.displayTime = fs.predictedDisplayTime;
@@ -1964,13 +1994,31 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             if (mm > st.swayMmMax) st.swayMmMax = mm;
         }
     }
+    // The cockpit's own step (it sways with the mech's steps): its turn, and its way as the turn that moves a point
+    // TURN_COCKPIT_M before the pilot by as much - the instruments' distance; nearer and farther parts keep a
+    // little of their jump. View space has z forward, the runtime's axes z back: a turn's vector changes sign in
+    // x and y.
+    s.sway = false;
+    if (turnable && s.hasProj && g_maskOn && g_swayValid) {
+        float w[3], d[3];
+        if (swayStep(w, d) == 1) {
+            const float D = TURN_COCKPIT_M * g_vr.cockpitScale / (g_swayGain > 0.01f ? g_swayGain : 1.0f);
+            const float rv[3] = {-(w[0] - d[1] / D), -(w[1] + d[0] / D), w[2]};
+            const float a = sqrtf(mcDot3(rv, rv));
+            if (a > 1e-6f && a < 0.05f) {
+                const float k2 = sinf(a / 2) / a;
+                s.swayQ[0] = rv[0] * k2, s.swayQ[1] = rv[1] * k2, s.swayQ[2] = rv[2] * k2, s.swayQ[3] = cosf(a / 2);
+                s.sway = true;
+            }
+        }
+    }
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame;
     if (s.cockpit) ++st.masked;
+    s.ref = g_vr.ref;
     if (turnable && s.hasProj && g_vr.haveRef) {
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
             mcTurnQuat(g_camEyeBase[0], prevBase, g_camA, s.step);
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
-            s.ref = g_vr.ref;
             // (more than 20 degrees in a frame: a cut to another view, not a turn)
             s.turn = (s.step[3] > 0.985f || s.step[3] < -0.985f) && s.dtMs >= MC_TURN_DT_MIN &&
                      s.dtMs <= MC_TURN_DT_MAX;
@@ -2619,10 +2667,9 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     XrTime nextShown; // when the frame the game renders now is shown first
     if (s_turnOn) {
         // the thread hands them over, from its next frame on
-        // (from the mech's seat alone: a mission's intro and the views from outside move the camera about the
-        // mech, which a turn about the pilot's head does not follow - the picture doubled there)
-        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_mechSeated && !g_mechSeat.outside &&
-                        g_camBothFrame == g_frame &&
+        // (a mission's intro and the views from outside too: the camera's own turn is taken out there as well; what
+        // its way about the mech does to the picture stays)
+        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_camBothFrame == g_frame &&
                         g_camEyeFrame == g_frame && g_camEyeBaseOk[0];
         turnPublish(layers, nl, turnable, fs);
         // (the latest frame of the thread is about a period ahead of now; a frame of the game reaches the headset
