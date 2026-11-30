@@ -3,10 +3,13 @@
 #define MW4VR_MASK_H
 
 extern bool g_maskOn;           // the eyes' pictures get the cockpit's mask (vr.cpp: [vr] world_turn with cockpit_layer)
-extern unsigned g_maskFrame[2]; // the frame whose picture of this eye has the mask in its alpha
+extern unsigned g_maskFrame[2]; // the frame this eye's mask was made in
+// each eye's mask, as large as its picture, 16 bits: 1 is the cockpit; below 0.95 it is the world and tells how
+// far - 0.9 * MASK_NEAR over the distance (0: far away; nearer than MASK_NEAR: as if there)
+extern ID3D11Texture2D *g_maskZ[2];
 // the distance the cockpit ends at for the mask where the game's own cockpit is drawn, in the world's units
 float maskRange();
-// the world's distance in the mask: the alpha is 0.498 * MASK_NEAR over the distance (what is nearer: as if there)
+// the nearest distance the mask tells, in the world's units
 static const float MASK_NEAR = 6.0f;
 // at a draw of the CPU path in the main camera's pass: the pass's depth buffer is looked up, once a pass
 void maskNote(ID3D11DeviceContext *c);
@@ -14,7 +17,7 @@ void maskNote(ID3D11DeviceContext *c);
 // large as the picture is the pass's depth buffer - also where no cockpit is drawn (a mission's intro, the views
 // from outside)
 void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv);
-// after an eye's picture was copied to its texture (hud.cpp, eyeGrab): the mask into the texture's alpha
+// after an eye's picture was copied to its texture (hud.cpp, eyeGrab): that eye's mask is made
 void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex);
 
 #endif // MW4VR_MASK_H

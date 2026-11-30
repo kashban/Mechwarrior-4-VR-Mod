@@ -41,6 +41,8 @@ struct TurnChain {
     ID3D11Texture2D *stage[TURN_SETS];   // what the game's thread fills (the game's device)
     ID3D11Texture2D *open[TURN_SETS];    // the same textures, opened on the thread's device
     int last;                            // the set copied into the runtime's image last (-1: none)
+    // an eye's: the mask of its picture (mask.h) beside it, the same way (the runtime gets none of it)
+    ID3D11Texture2D *zstage[TURN_SETS], *zopen[TURN_SETS];
 };
 static ID3D11Device *s_tdDev;
 static ID3D11DeviceContext *s_tdCtx;
@@ -69,7 +71,7 @@ static void turnChainDrop(XrSwapchain sc) {
 }
 
 // a swap chain just made: img holds the runtime's images; afterwards the textures the game's thread fills
-static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img) {
+static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img, bool eye = false) {
     TurnChain *c = nullptr;
     for (TurnChain &f : s_tc)
         if (!c && f.sc == XR_NULL_HANDLE) c = &f;
@@ -96,6 +98,22 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
              SUCCEEDED(s_tdDev->OpenSharedResource(h, __uuidof(ID3D11Texture2D), (void **)&c->open[i])) &&
              c->open[i];
         if (res) res->Release();
+        if (ok && eye && g_maskOn) { // (16 bits: mask.h)
+            D3D11_TEXTURE2D_DESC zd = d;
+            zd.Format = DXGI_FORMAT_R16_UNORM;
+            IDXGIResource *zr = nullptr;
+            HANDLE zh = nullptr;
+            bool zok = SUCCEEDED(g_dev->CreateTexture2D(&zd, nullptr, &c->zstage[i])) && c->zstage[i] &&
+                       SUCCEEDED(c->zstage[i]->QueryInterface(__uuidof(IDXGIResource), (void **)&zr)) && zr &&
+                       SUCCEEDED(zr->GetSharedHandle(&zh)) && zh &&
+                       SUCCEEDED(s_tdDev->OpenSharedResource(zh, __uuidof(ID3D11Texture2D), (void **)&c->zopen[i])) &&
+                       c->zopen[i];
+            if (zr) zr->Release();
+            if (!zok) {
+                logf("vr: world_turn - no shared texture for the cockpit's mask: the cockpit turns with the world");
+                g_maskOn = false;
+            }
+        }
     }
     if (!ok) {
         logf("vr: world_turn - no shared texture for a swap chain (%ux%u, format %d, %u mips)", rd.Width, rd.Height,
@@ -534,7 +552,7 @@ static bool vrInit(IDXGISwapChain *swap) {
                 g_vr.EnumerateSwapchainImages(g_vr.sc[e], ni, &ni, (XrSwapchainImageBaseHeader *)g_vr.img[e].data()),
                 "xrEnumerateSwapchainImages"))
             return false;
-        if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e])) return false;
+        if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e], true)) return false;
     }
     { // the HUD layer
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -971,6 +989,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
 }
 
 static void turnNextSet();
+static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set);
 static void turnForget(XrSwapchain sc); // (world_turn: no layer of the thread's shows this swap chain any more)
 static XrSwapchain g_crossSc = XR_NULL_HANDLE;
 static std::vector<XrSwapchainImageD3D11KHR> g_crossImg;
@@ -1542,14 +1561,15 @@ static XrPosef turnPose(const XrPosef &p, const XrPosef &ref, const float *dq) {
 // is; and where the turn would bring up what lay behind the cockpit (nothing was drawn there) the world stays too.
 static const char g_turnHlsl[] = R"HLSL(
 Texture2D t : register(t0);
+Texture2D<float> zt : register(t1); // the picture's mask (mask.h): 1 the cockpit, else 0.9 * MASK_NEAR over the distance
 SamplerState sm : register(s0);
 cbuffer C : register(b0) {
     float4 m0, m1, m2; // the turn's rows: a ray of the picture shown -> the ray of the picture as it was drawn
     float4 n0, n1, n2; // the same for the cockpit: its own step against the camera, carried on
     float4 tn;         // the tangents of the view's edges: left, right, up, down
-    float4 k;          // x above 0.5: the picture's alpha is the cockpit's mask; y above 0.5: the cockpit moves
+    float4 k;          // x above 0.5: the picture has a mask; y above 0.5: the cockpit moves
     float4 tr;         // xyz: the camera's way since the picture was drawn (the eye's axes); w: the distance times
-                       // the alpha, for the world (mask.h; 0: the world is not shifted)
+                       // the mask's value, for the world (mask.h; 0: the world is not shifted)
 };
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
@@ -1558,13 +1578,13 @@ V vs(uint id : SV_VertexID) {
     o.p = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
     return o;
 }
-// The picture's alpha - the cockpit's mask, the world's distance - at a place, of the one pixel there: mixed with
-// its neighbours' across the cockpit's edge it told a distance that is nobody's, and the world beside a strut
-// was shifted wrongly (the struts' edges blurred).
+// The picture's mask - the cockpit, the world's distance - at a place, of the one pixel there: mixed with its
+// neighbours' across the cockpit's edge it told a distance that is nobody's, and the world beside a strut was
+// shifted wrongly (the struts' edges blurred).
 float mask(float2 uv) {
     uint w, h;
-    t.GetDimensions(w, h);
-    return t.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0)).a;
+    zt.GetDimensions(w, h);
+    return zt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
 }
 // where a ray of the picture shown lies in the picture as it was drawn (a, b, c: the rows of the turn back)
 float2 from(float4 a, float4 b, float4 c, float3 d, float2 uv) {
@@ -1577,7 +1597,7 @@ float4 ps(V i) : SV_Target {
     float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
     if (k.x > 0.5) { // the cockpit: where it is now
         float2 uc = k.y > 0.5 ? from(n0, n1, n2, d, i.uv) : i.uv;
-        if (mask(uc) > 0.5) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
+        if (mask(uc) > 0.95) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
     }
     // The world: turned - and, the mech walking, shifted by how near it is. Which pixel of the picture as drawn
     // comes to lie here depends on that pixel's own distance: looked for in three steps from the turn alone.
@@ -1589,7 +1609,7 @@ float4 ps(V i) : SV_Target {
         if (tr.w > 0) {
             for (int n = 0; n < 3; ++n) {
                 float a = mask(uv);
-                if (a >= 0.5 || a < 0.004) break; // the cockpit, or far away
+                if (a > 0.95 || a < 0.0001) break; // the cockpit, or far away
                 float3 x = tr.xyz + r * (tr.w / a);
                 if (x.z > -0.01) break;
                 uv = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
@@ -1597,7 +1617,7 @@ float4 ps(V i) : SV_Target {
         }
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
-    if (k.x > 0.5 && mask(uv) > 0.5) return float4(here.rgb, 1);
+    if (k.x > 0.5 && mask(uv) > 0.95) return float4(here.rgb, 1);
     return float4(t.SampleLevel(sm, uv, 0).rgb, 1);
 }
 )HLSL";
@@ -1687,6 +1707,20 @@ static ID3D11View *turnView(ID3D11Texture2D *tex, bool target) {
     return v;
 }
 
+// the game's thread, under the lock: an eye's mask of this frame beside the picture it just filled (set)
+static bool s_tmaskIn[2]; // done for this frame's picture
+static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
+    s_tmaskIn[e] = false;
+    TurnChain *c = s_tdDev ? turnChainOf(g_vr.sc[e]) : nullptr;
+    if (!c || !g_maskOn || set >= TURN_SETS || !c->zstage[set] || !g_maskZ[e] || g_maskFrame[e] != g_frame) return;
+    D3D11_TEXTURE2D_DESC a, b;
+    g_maskZ[e]->GetDesc(&a);
+    c->zstage[set]->GetDesc(&b);
+    if (a.Width != b.Width || a.Height != b.Height) return; // (the picture is not the layer's size: no mask)
+    ctx->CopyResource(c->zstage[set], g_maskZ[e]);
+    s_tmaskIn[e] = true;
+}
+
 // the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at Q - a ray d of
 // the picture as drawn is seen at conj(Q) * wq * Q applied to d, and the other way round the shader looks it up
 static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, float *rows) {
@@ -1712,6 +1746,8 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     if (s_tdState != 1) return false;
     ID3D11ShaderResourceView *src = (ID3D11ShaderResourceView *)turnView(c.open[set], false);
     if (!src) return false;
+    ID3D11ShaderResourceView *zsrc = mask && c.zopen[set] ? (ID3D11ShaderResourceView *)turnView(c.zopen[set], false) : nullptr;
+    if (!zsrc) mask = false;
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
@@ -1726,7 +1762,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         if (mask && way) { // into the eye's axes
             const XrVector3f inWorld = qrot(ref.orientation, {way[0], way[1], way[2]});
             const XrVector3f inEye = qrot(qconj(pose.orientation), inWorld);
-            v[32] = inEye.x, v[33] = inEye.y, v[34] = inEye.z, v[35] = 0.498f * MASK_NEAR;
+            v[32] = inEye.x, v[33] = inEye.y, v[34] = inEye.z, v[35] = 0.9f * MASK_NEAR;
         }
         const float still[4] = {0, 0, 0, 1};
         turnRows(pose, ref, dq, v);
@@ -1750,6 +1786,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->VSSetShader(s_tdVS, nullptr, 0);
         s_tdCtx->PSSetShader(s_tdPS, nullptr, 0);
         s_tdCtx->PSSetShaderResources(0, 1, &src);
+        s_tdCtx->PSSetShaderResources(1, 1, &zsrc);
         s_tdCtx->PSSetSamplers(0, 1, &s_tdSm);
         s_tdCtx->PSSetConstantBuffers(0, 1, &s_tdCB);
         s_tdCtx->Draw(3, 0);
@@ -1757,6 +1794,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         ID3D11ShaderResourceView *noSrv = nullptr;
         s_tdCtx->OMSetRenderTargets(1, &none, nullptr); // (the runtime reads the image next)
         s_tdCtx->PSSetShaderResources(0, 1, &noSrv);
+        s_tdCtx->PSSetShaderResources(1, 1, &noSrv);
     } else if (idx < c.real.size()) {
         s_tdCtx->CopyResource(c.real[idx], c.open[set]);
     }
@@ -2057,7 +2095,8 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             }
         }
     }
-    s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame;
+    s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame &&
+                s_tmaskIn[0] && s_tmaskIn[1];
     if (s.cockpit) ++st.masked;
     s.ref = g_vr.ref;
     if (turnable && s.hasProj && g_vr.haveRef) {
@@ -2315,6 +2354,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                 D3D11_BOX eb = {0, 0, 0, min(g_eyeTexW, g_vr.w), min(g_eyeTexH, g_vr.h), 1};
                 ID3D11Texture2D *black = g_holdA >= 1 ? vrHoldBlack(ctx, g_eyeTex[e]) : nullptr;
                 ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, black ? black : g_eyeTex[e], 0, &eb);
+                turnMaskCopy(ctx, e, idx);
                 if (rec) recImage(g_vr.sc[e], ctx, black ? black : g_eyeTex[e], true);
                 if (track && g_vr.usedOk[e]) {
                     g_vr.layerPose[e] = g_vr.used[e];

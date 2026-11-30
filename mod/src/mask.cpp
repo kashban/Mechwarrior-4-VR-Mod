@@ -6,9 +6,11 @@
 // The mask is told by depth. The mod's own cockpit (mw5.cpp) is pressed into the nearest part of the depth range,
 // where nothing of the world is: it is told exactly. Without it, the game's cockpit and the mech's own parts beside
 // it are what is nearer than the cockpit's range - and so is the ground beside the mech, which then stays with the
-// cockpit. The mask goes into the alpha of the eye's texture: 1 is the cockpit. Below a half it is the world, and
-// tells how far: MASK_NEAR over the distance, halved (0: far away; nearer than MASK_NEAR: as if there) - by that
-// the thread shifts the world as the mech walks (vr.cpp).
+// cockpit. The mask is a texture of its own for each eye, 16 bits: 1 is the cockpit. Below 0.95 it is the world, and
+// tells how far: 0.9 * MASK_NEAR over the distance (0: far away; nearer than MASK_NEAR: as if there) - by that the
+// thread shifts the world as the mech walks (vr.cpp). (It was the alpha of the eye's picture first: 8 bits, with
+// two to four steps left for water far away - bands of it shifted by different amounts, and the water's glitter
+// flickered along their edges.)
 // One triangle over the picture; the device context's state is put back. The calls that the mod hooks go to the
 // runtime's own functions, so the mod's book-keeping of the game's state stays as it is.
 
@@ -30,11 +32,13 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 float4 ps(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
     float nd = k.y > 0.5 ? d : 1 - d; // the near plane over the distance (the far plane is far away)
-    return float4(0, 0, 0, nd > k.x ? 1 : 0.498 * min(1, nd / q.x));
+    float v = nd > k.x ? 1 : 0.9 * min(1, nd / q.x);
+    return float4(v, v, v, v);
 }
 )HLSL";
 
 bool g_maskOn;
+ID3D11Texture2D *g_maskZ[2];
 unsigned g_maskFrame[2] = {~0u, ~0u};
 
 static ID3D11VertexShader *g_mkVS;
@@ -76,7 +80,7 @@ static bool mkCreate() {
         if (b) b->Release();
     if (!ok) return false;
     D3D11_BLEND_DESC bd = {};
-    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALPHA; // the picture's colours stay
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = FALSE;
@@ -238,7 +242,20 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     }
     if (g_mkState != 1) return;
     ID3D11ShaderResourceView *zv = (ID3D11ShaderResourceView *)mkView(z, true);
-    ID3D11RenderTargetView *rt = (ID3D11RenderTargetView *)mkView(eyeTex, false);
+    D3D11_TEXTURE2D_DESC want, have = {};
+    eyeTex->GetDesc(&want);
+    if (g_maskZ[e]) g_maskZ[e]->GetDesc(&have);
+    if (!g_maskZ[e] || have.Width != want.Width || have.Height != want.Height) {
+        // (the old one stays: its view is kept, and its address must not become another texture's)
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = want.Width, d.Height = want.Height, d.MipLevels = 1, d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R16_UNORM, d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        g_maskZ[e] = nullptr;
+        if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_maskZ[e]))) g_maskZ[e] = nullptr;
+    }
+    if (!g_maskZ[e]) return;
+    ID3D11RenderTargetView *rt = (ID3D11RenderTargetView *)mkView(g_maskZ[e], false);
     if (!zv || !rt) return;
     D3D11_TEXTURE2D_DESC zd, ed;
     z->GetDesc(&zd);
