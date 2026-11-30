@@ -257,23 +257,53 @@ static void vrReadIni() {
     if (g_hudLayerOn) g_hudPx = 0; // the HUD is its own layer: no shift inside the eye images
 }
 
+// the runtime loaded, its instance made and the headset found: early for the size the game renders at
+// (vrRecommendedHeight, before the game has its device), else at the first Present (vrInit)
+static bool vrInstance() {
+    if (!g_vr.instance) {
+        if (!vrLoadRuntime()) return false;
+        if (!vrGet(g_vr.CreateInstance, "xrCreateInstance")) return false;
+        const char *exts[] = {"XR_KHR_D3D11_enable"};
+        XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
+        strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
+        ici.applicationInfo.applicationVersion = 1;
+        strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
+        ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+        ici.enabledExtensionCount = 1;
+        ici.enabledExtensionNames = exts;
+        if (!vrCheck(g_vr.CreateInstance(&ici, &g_vr.instance), "xrCreateInstance")) return false;
+    }
+    if (g_vr.system == XR_NULL_SYSTEM_ID) {
+        if (!vrGet(g_vr.GetSystem, "xrGetSystem")) return false;
+        XrSystemGetInfo sgi = {XR_TYPE_SYSTEM_GET_INFO};
+        sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        if (!vrCheck(g_vr.GetSystem(g_vr.instance, &sgi, &g_vr.system), "xrGetSystem (is the headset connected?)"))
+            return false;
+    }
+    return true;
+}
+
+int vrRecommendedHeight() {
+    if (!vrInstance()) return 0;
+    PFN_xrEnumerateViewConfigurationViews enumViews = nullptr;
+    if (!vrGet(enumViews, "xrEnumerateViewConfigurationViews")) return 0;
+    XrViewConfigurationView v[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+    uint32_t n = 0;
+    if (!vrCheck(enumViews(g_vr.instance, g_vr.system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &n, v),
+                 "xrEnumerateViewConfigurationViews") ||
+        n < 1)
+        return 0;
+    uint32_t h = v[0].recommendedImageRectHeight;
+    if (n > 1 && v[1].recommendedImageRectHeight > h) h = v[1].recommendedImageRectHeight;
+    logf("vr: the runtime recommends %u x %u pixels an eye", v[0].recommendedImageRectWidth, h);
+    return (int)h;
+}
+
 static bool vrInit(IDXGISwapChain *swap) {
     if (!g_dev) return false;
     vrReadIni();
-    if (!vrLoadRuntime()) return false;
-    PFN_xrEnumerateInstanceExtensionProperties enumExt = nullptr;
-    if (!vrGet(g_vr.CreateInstance, "xrCreateInstance")) return false;
-    vrGet(enumExt, "xrEnumerateInstanceExtensionProperties");
-    const char *exts[] = {"XR_KHR_D3D11_enable"};
-    XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
-    strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
-    ici.applicationInfo.applicationVersion = 1;
-    strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
-    ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ici.enabledExtensionCount = 1;
-    ici.enabledExtensionNames = exts;
-    if (!vrCheck(g_vr.CreateInstance(&ici, &g_vr.instance), "xrCreateInstance")) return false;
-    if (!(vrGet(g_vr.GetSystem, "xrGetSystem") && vrGet(g_vr.CreateSession, "xrCreateSession") &&
+    if (!vrInstance()) return false;
+    if (!(vrGet(g_vr.CreateSession, "xrCreateSession") &&
           vrGet(g_vr.CreateReferenceSpace, "xrCreateReferenceSpace") &&
           vrGet(g_vr.EnumerateSwapchainFormats, "xrEnumerateSwapchainFormats") &&
           vrGet(g_vr.CreateSwapchain, "xrCreateSwapchain") &&
@@ -286,11 +316,6 @@ static bool vrInit(IDXGISwapChain *swap) {
           vrGet(g_vr.EndFrame, "xrEndFrame") && vrGet(g_vr.LocateViews, "xrLocateViews") &&
           vrGet(g_vr.RequestExitSession, "xrRequestExitSession") &&
           vrGet(g_vr.GetD3D11GraphicsRequirementsKHR, "xrGetD3D11GraphicsRequirementsKHR")))
-        return false;
-
-    XrSystemGetInfo sgi = {XR_TYPE_SYSTEM_GET_INFO};
-    sgi.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-    if (!vrCheck(g_vr.GetSystem(g_vr.instance, &sgi, &g_vr.system), "xrGetSystem (is the headset connected?)"))
         return false;
     vrGet(g_vr.DestroySwapchain, "xrDestroySwapchain");
     XrGraphicsRequirementsD3D11KHR req = {XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};

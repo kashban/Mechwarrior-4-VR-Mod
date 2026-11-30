@@ -113,6 +113,9 @@ extern unsigned g_vrWorldFrame; // the frame mw4hook last drew its complete worl
 extern bool g_fadeMenu;         // the sheet is a paused battle's (blue): its menu is up
 extern unsigned
     g_sheetCleanFrame; // the frame whose HUD image holds the sheet and the menu alone (draws.cpp: hudSheetPost)
+// the height in pixels the VR runtime recommends for an eye (0: none - no runtime, no headset); its instance
+// stays for the session
+int vrRecommendedHeight();
 void vrOnPresent(IDXGISwapChain *swap, int eye);
 // after buildK: the pose this frame is rendered with, for its layer at the next Present
 void vrAfterBuildK();

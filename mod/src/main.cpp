@@ -612,11 +612,28 @@ static void renderSizeSet(int want) {
     }
 }
 
+// [vr] render_height: a height in pixels, 0 = the window's, auto (or none given) = what the VR runtime recommends -
+// the resolution set in Virtual Desktop or SteamVR. The game's graphics card time grows with it: on a heavy map
+// 2600 lines made 43 frames a second where 1824 made 68 (72 Hz), and below the headset's rate the edges double.
 static void renderSizeApply() {
     std::wstring ini = g_dir + L"mw4vr.ini";
-    int want = GetPrivateProfileIntW(L"vr", L"render_height", 0, ini.c_str());
+    wchar_t b[32];
+    GetPrivateProfileStringW(L"vr", L"render_height", L"auto", b, 32, ini.c_str());
     if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str())) return;
     if (GetPrivateProfileIntW(L"vr", L"mouse_capture", 1, ini.c_str())) mouseInstall();
+    int want;
+    if (_wcsicmp(b, L"auto") == 0) {
+        g_vrInitRunning = true; // a device the runtime makes now is its own (and does not come back here)
+        want = vrRecommendedHeight();
+        g_vrInitRunning = false;
+        if (want < 400) {
+            logf("render: render_height=auto - no size from the VR runtime, the game renders at its window's size");
+            return;
+        }
+        logf("render: render_height=auto - %d lines, as the VR runtime recommends", want);
+    } else {
+        want = _wtoi(b);
+    }
     if (want <= 0) return;
     renderSizeSet(want);
 }
