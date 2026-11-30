@@ -2057,11 +2057,11 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
             mcTurnQuat(g_camEyeBase[0], prevBase, g_camA, s.step);
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
-            // (the mech's seat alone: from outside the camera goes about the mech, and no depth tells the mask.
-            // More than 3 of the world's units in a frame: a cut, not a walk)
+            // (from the seat and from outside - a mission's intro, a flight over the field. More than 3 of the
+            // world's units in a frame: a cut, not a way)
             mcCamWay(g_camEyeBase[0], prevBase, g_camA, s.way);
-            s.walk = g_mechSeated && !g_mechSeat.outside && mcDot3(s.way, s.way) < 9.0f;
-            if (g_dbg && g_mechSeated && !g_mechSeat.outside) {
+            s.walk = mcDot3(s.way, s.way) < 9.0f;
+            if (g_dbg) {
                 const double l = sqrt((double)mcDot3(s.way, s.way));
                 ++st.wayN, st.waySum += l;
                 if (l > st.wayMax) st.wayMax = l;

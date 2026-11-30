@@ -775,6 +775,7 @@ void STDMETHODCALLTYPE H_OMSetRenderTargets(ID3D11DeviceContext *c, UINT n, ID3D
                                             ID3D11DepthStencilView *dsv) {
     if (g_cap) setRTs(ctxOf(c), n, rtv, dsv);
     if ((void *)c == (void *)g_imm) rpOmUavs(0, 0);
+    maskTarget(c, dsv); // (the main camera's depth buffer, for the cockpit's mask and the world's distance)
     if (n >= 1 && n <= 8 && rtv && hudSwap(rtv[0]) != rtv[0]) { // inside the HUD pass: our layer texture
         ID3D11RenderTargetView *v[8];
         memcpy(v, rtv, n * sizeof *v);

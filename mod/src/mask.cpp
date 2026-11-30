@@ -150,10 +150,54 @@ static ID3D11View *mkView(ID3D11Texture2D *tex, bool depth) {
 
 float maskRange() { return g_cockpitRange * max(1.0f, g_vr.cockpitScale / 1.9f); }
 
+static unsigned g_mkNoteFrame[2] = {~0u, ~0u}; // the frame a draw of the cockpit told the depth buffer in
+
+void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv) {
+    const int e = g_camPassEye;
+    if (!g_maskOn || !dsv || !g_camInMain || e < 0 || e > 1 || (void *)c != (void *)g_imm || g_mkZFrame[e] == g_frame)
+        return;
+    // (a view's texture and size: looked up once for a view)
+    struct Seen {
+        ID3D11DepthStencilView *dsv;
+        ID3D11Texture2D *tex;
+        UINT w, h;
+    };
+    static Seen seen[8];
+    static unsigned n;
+    const Seen *s = nullptr;
+    for (const Seen &x : seen)
+        if (x.dsv == dsv) s = &x;
+    if (!s) {
+        Seen &x = seen[n++ % 8];
+        if (x.tex) x.tex->Release();
+        x = {dsv, nullptr, 0, 0};
+        ID3D11Resource *res = nullptr;
+        dsv->GetResource(&res);
+        if (res) {
+            res->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&x.tex);
+            res->Release();
+        }
+        if (x.tex) {
+            D3D11_TEXTURE2D_DESC d;
+            x.tex->GetDesc(&d);
+            x.w = d.Width, x.h = d.Height;
+        }
+        s = &x;
+    }
+    if (!s->tex || !g_eyeTexW || s->w != g_eyeTexW || s->h != g_eyeTexH) return;
+    if (g_mkZ[e]) g_mkZ[e]->Release();
+    g_mkZ[e] = s->tex;
+    g_mkZ[e]->AddRef();
+    g_mkZFrame[e] = g_frame;
+    g_mkReversed[e] = true; // (as the game has it; a draw of the cockpit tells for certain, maskNote)
+}
+
 void maskNote(ID3D11DeviceContext *c) {
     const int e = g_camPassEye;
-    if (!g_maskOn || !g_camInMain || e < 0 || e > 1 || (void *)c != (void *)g_imm || g_mkZFrame[e] == g_frame) return;
-    g_mkZFrame[e] = g_frame; // (once a pass, found or not)
+    if (!g_maskOn || !g_camInMain || e < 0 || e > 1 || (void *)c != (void *)g_imm || g_mkNoteFrame[e] == g_frame)
+        return;
+    g_mkNoteFrame[e] = g_frame; // (once a pass, found or not)
+    g_mkZFrame[e] = g_frame;
     ID3D11DepthStencilView *dsv = nullptr;
     c->OMGetRenderTargets(0, nullptr, &dsv);
     if (!dsv) return;
@@ -203,7 +247,9 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     // far plane is far away). A large cockpit reaches further than the range its near parts are told by (draws.cpp).
     // (our own cockpit lies at 0.92 of the depth range and nearer, mw5.cpp; the world reaches 0.8 only nearer than
     // the near plane)
-    const float nd = mw5Active() ? 0.8f : g_near / maskRange();
+    // From outside the mech (a mission's intro, the views from outside) nothing is the cockpit.
+    const bool seated = g_mechSeated && !g_mechSeat.outside;
+    const float nd = !seated ? 2.0f : mw5Active() ? 0.8f : g_near / maskRange();
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
     const float k[8] = {nd, g_mkReversed[from] ? 1.0f : 0.0f, (float)zd.Width / (float)ed.Width,
