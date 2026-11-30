@@ -72,7 +72,7 @@ DX11 and name MekTek MekPak 3.1c without a link. Fill in the addresses once the 
 > panes with depth, optionally the cockpits of MechWarrior 5 for those who own it. Single player only, free,
 > source included.
 > GitHub: https://github.com/kashban/Mechwarrior-4-VR-Mod
-> Nexus Mods: <address>
+> Nexus Mods: https://www.nexusmods.com/mechwarrior4/mods/18
 > ModDB: <address>
 > It reaches into this build's memory in a few places, so a new build of MW4Engine needs an update on my side;
 > if you ever add a hook for a per-eye camera I will gladly switch to it.
@@ -82,5 +82,5 @@ DX11 and name MekTek MekPak 3.1c without a link. Fill in the addresses once the 
 > For VR players: MW4VR plays MekPak 3.1c in a VR headset (needs the MW4Engine DX11 mod, v1.0.8). Real stereo,
 > head tracking in the cockpit, a HUD with depth. Single player only, free.
 > GitHub: https://github.com/kashban/Mechwarrior-4-VR-Mod
-> Nexus Mods: <address>
+> Nexus Mods: https://www.nexusmods.com/mechwarrior4/mods/18
 > ModDB: <address>

@@ -4,6 +4,9 @@ Plays MechWarrior 4: Mercenaries (MekTek MekPak 3.1c) in a VR headset: stereo wi
 tracking inside the cockpit, the HUD on the cockpit's monitors, and - if you own MechWarrior 5: Mercenaries -
 its cockpits in place of the old ones.
 
+Pictures, videos and the download: [the mod's page](https://kashban.github.io/Mechwarrior-4-VR-Mod/). Also on
+[Nexus Mods](https://www.nexusmods.com/mechwarrior4/mods/18).
+
 **Single player only.** The mod needs MekTek's AntiHack switched off (`antihack=0` in `mw4hook.ini`). Do not
 use it online.
 

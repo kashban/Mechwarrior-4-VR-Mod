@@ -88,7 +88,8 @@ up as `build-data-trees-3` and name that in `release.yml`.
 Nexus Mods has an upload API and an action for it (`Nexus-Mods/upload-action`). It adds a version to a file that
 exists: the mod's page and its first file are made by hand on the site. Then, in the repository's settings:
 
-- secret `NEXUSMODS_API_KEY` - a key from nexusmods.com, Settings, API keys
+- secret `NEXUSMODS_API_KEY` - the **personal API key** from nexusmods.com, Settings, API keys (at the foot of that
+  page; the keys listed above it are made for Vortex and other programs)
 - variables `NEXUS_FILE_ID` and `NEXUS_MOD_ID` - from the mod page's Files tab ("Advanced"), or the Manage Files page
 
 Without `NEXUS_FILE_ID` Publish leaves Nexus Mods out and says so.
