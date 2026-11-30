@@ -48,6 +48,11 @@ static int s_tset;                   // the set the game's thread fills in the f
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
+// The cockpit's layer (mask.cpp) shows the eyes' pictures once more - from swap chains of its own: Virtual Desktop
+// works on a layer's image by the layer's flags (here: colour times alpha), and with one image for both layers
+// the world's layer showed that too - black wherever the cockpit was not.
+static XrSwapchain s_cockSc[2];
+static std::vector<ID3D11Texture2D *> s_cockReal[2];
 
 static TurnChain *turnChainOf(XrSwapchain sc) {
     if (sc != XR_NULL_HANDLE)
@@ -530,6 +535,22 @@ static bool vrInit(IDXGISwapChain *swap) {
                 "xrEnumerateSwapchainImages"))
             return false;
         if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e])) return false;
+        if (g_maskOn) { // the cockpit's layer: the same again, the runtime's images alone (the thread fills them)
+            std::vector<XrSwapchainImageD3D11KHR> im;
+            uint32_t n2 = 0;
+            bool ok = XR_SUCCEEDED(g_vr.CreateSwapchain(g_vr.session, &ci, &s_cockSc[e])) &&
+                      XR_SUCCEEDED(g_vr.EnumerateSwapchainImages(s_cockSc[e], 0, &n2, nullptr)) && n2 > 0;
+            if (ok) {
+                im.assign(n2, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+                ok = XR_SUCCEEDED(
+                    g_vr.EnumerateSwapchainImages(s_cockSc[e], n2, &n2, (XrSwapchainImageBaseHeader *)im.data()));
+            }
+            for (const XrSwapchainImageD3D11KHR &x : im) s_cockReal[e].push_back(x.texture);
+            if (!ok) {
+                logf("vr: no swap chain for the cockpit's layer - the cockpit turns with the world");
+                g_maskOn = false;
+            }
+        }
     }
     { // the HUD layer
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -1454,6 +1475,15 @@ static DWORD WINAPI turnThread(void *) {
                     if (idx < c.real.size()) s_tdCtx->CopyResource(c.real[idx], c.open[from[i]]);
                     XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                     g_vr.ReleaseSwapchainImage(c.sc, &ri);
+                    // an eye's picture: into the cockpit's layer's image too
+                    for (int e = 0; e < 2 && g_maskOn; ++e) {
+                        if (c.sc != g_vr.sc[e] || s_cockSc[e] == XR_NULL_HANDLE) continue;
+                        uint32_t ci = 0;
+                        if (XR_FAILED(g_vr.AcquireSwapchainImage(s_cockSc[e], &ai, &ci))) continue;
+                        g_vr.WaitSwapchainImage(s_cockSc[e], &wi);
+                        if (ci < s_cockReal[e].size()) s_tdCtx->CopyResource(s_cockReal[e][ci], c.open[from[i]]);
+                        g_vr.ReleaseSwapchainImage(s_cockSc[e], &ri);
+                    }
                 }
                 TurnStats &ts = s_turnStats;
                 ++ts.shown[s_turn.shown < 5 ? s_turn.shown : 5]; // the picture that goes
@@ -1496,6 +1526,7 @@ static DWORD WINAPI turnThread(void *) {
                 all[na++] = s.layers[i];
                 if (s.at[i] < 0 && s.cockpit && deg > 0) {
                     cv[0].pose = s.pose[0], cv[1].pose = s.pose[1];
+                    cv[0].subImage.swapchain = s_cockSc[0], cv[1].subImage.swapchain = s_cockSc[1];
                     cock.views = cv;
                     cock.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
                                       XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
