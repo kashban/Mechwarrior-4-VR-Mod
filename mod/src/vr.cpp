@@ -870,6 +870,10 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
 // one period after the last frame's, the frame is begun and never ended (the next xrBeginFrame discards it: the
 // runtime keeps showing the last frame) and the next period is waited for.
 // Whether a frame was late is measured by the time between two xrEndFrame, the runtime's times not trusted.
+// What a frame costs is the longer of the processor's work (the waits not counted) and the graphics card's
+// (timestamps from the end of the wait to the next Present): at half rate a game held back by the graphics card
+// has the card free while it waits, its Present no longer waits - the processor's work alone looked small enough
+// for the full rate (7 to 11 ms of a 24 ms frame), and half rate went off and on every second or two.
 // [vr] half_rate=0: never (the measurement below still runs).
 // [debug] level=1: every 10 s a line "pace:" in the log - the periods each frame stood, the time between two
 // xrEndFrame, the work of a frame and the last frames' periods in a row.
@@ -882,10 +886,13 @@ static bool s_paceHeld;        // this frame was made to wait one more period (h
 static XrDuration s_pacePeriod; // ns: the display period the runtime told last
 static LONGLONG s_paceOwn;      // the mod's work of the last frame between its wait and xrEndFrame (ticks)
 static double s_paceSlept;      // ms: how long this frame was kept back (half rate)
+static double s_paceGpu;        // ms: the graphics card's time of the newest frame measured (0: none)
 struct PaceStats {
     LONGLONG t0;        // the window began (perfNow)
     unsigned frames, half, held;
     double slept; // ms, all frames together
+    double gpuSum, gpuMax;
+    unsigned gpuN;
     unsigned stood[6];  // periods between two xrEndFrame, rounded: 0, 1, 2, 3, 4, 5 or more
     unsigned endMs[21]; // the time between two xrEndFrame: 2 ms each, the last one 40 ms or more
     unsigned dispMs[21]; // the time between two frames' display times, the same way (is the period the runtime
@@ -921,7 +928,68 @@ static void paceSleepUntil(LONGLONG t) {
     while (perfNow() < t) YieldProcessor();
 }
 
+// The graphics card's time of a frame: a timestamp when the wait for the headset has ended (A) and one when the
+// game presents its next frame (B), inside a disjoint query (the timestamps' frequency). Four frames in turn: a
+// frame's results are read three frames later, without waiting for them.
+struct PaceGpu {
+    ID3D11Query *dis, *a, *b;
+    bool open; // A was written and B not yet
+    bool used; // A and B written, not read yet
+};
+static PaceGpu s_pg[4];
+static unsigned s_pgN; // frames marked
+static bool s_pgFailed;
+
+static bool paceGpuMake() {
+    if (s_pgFailed || !g_dev) return false;
+    if (s_pg[0].dis) return true;
+    for (PaceGpu &g : s_pg) {
+        D3D11_QUERY_DESC d = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        D3D11_QUERY_DESC t = {D3D11_QUERY_TIMESTAMP, 0};
+        if (FAILED(g_dev->CreateQuery(&d, &g.dis)) || FAILED(g_dev->CreateQuery(&t, &g.a)) ||
+            FAILED(g_dev->CreateQuery(&t, &g.b))) {
+            s_pgFailed = true;
+            logf("vr: no timestamps on the graphics card - half rate judges by the processor alone");
+            return false;
+        }
+    }
+    return true;
+}
+
+// before the wait: B for the frame now presented, and a frame three back read
+static void paceGpuEnd(ID3D11DeviceContext *ctx) {
+    PaceGpu &g = s_pg[s_pgN % 4];
+    if (g.open) {
+        ctx->End(g.b);
+        ctx->End(g.dis);
+        g.open = false, g.used = true;
+    }
+    PaceGpu &r = s_pg[(s_pgN + 2) % 4]; // (the next but one to be marked: three frames old)
+    if (r.used) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj;
+        UINT64 a, b;
+        if (ctx->GetData(r.dis, &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+            ctx->GetData(r.a, &a, sizeof a, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK &&
+            ctx->GetData(r.b, &b, sizeof b, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+            r.used = false;
+            if (!dj.Disjoint && dj.Frequency && b >= a) s_paceGpu = (double)(b - a) * 1000 / dj.Frequency;
+        }
+    }
+}
+
+// after the wait: A for the frame the game makes now
+static void paceGpuBegin(ID3D11DeviceContext *ctx) {
+    PaceGpu &g = s_pg[++s_pgN % 4];
+    if (g.used) return; // (not read in three frames: this round goes without)
+    ctx->Begin(g.dis);
+    ctx->End(g.a);
+    g.open = true;
+}
+
 static XrResult paceWait(XrFrameState &fs) {
+    ID3D11DeviceContext *ctx = nullptr;
+    if (paceGpuMake()) g_dev->GetImmediateContext(&ctx);
+    if (ctx) paceGpuEnd(ctx);
     LONGLONG t = perfNow();
     s_paceWork = s_paceWaitEnd ? (double)(t - s_paceWaitEnd) * 1000 / perfFreq() : 0;
     s_paceHeld = false;
@@ -944,6 +1012,10 @@ static XrResult paceWait(XrFrameState &fs) {
         }
     }
     s_paceWaitEnd = perfNow();
+    if (ctx) {
+        paceGpuBegin(ctx);
+        ctx->Release();
+    }
     return r;
 }
 
@@ -973,10 +1045,10 @@ static void paceLog() {
     row[n] = 0;
     logf("pace: %.1f s, period %.2f ms (%.1f Hz), %u frames (%.1f a second), at half rate %u, held %u, kept back %.1f ms a frame; "
          "stood %s; "
-         "between xrEndFrame ms %s; between display times ms %s; work ms avg %.1f max %.1f; last %s",
+         "between xrEndFrame ms %s; between display times ms %s; work ms avg %.1f max %.1f; graphics card ms avg %.1f max %.1f; last %s",
          secs, per, per > 0 ? 1000 / per : 0, s.frames, secs > 0 ? s.frames / secs : 0, s.half, s.held,
          s.frames ? s.slept / s.frames : 0, st, em, dm,
-         s.frames ? s.workSum / s.frames : 0, s.workMax, row);
+         s.frames ? s.workSum / s.frames : 0, s.workMax, s.gpuN ? s.gpuSum / s.gpuN : 0, s.gpuMax, row);
     XrDuration keep = s.period;
     s = {};
     s.period = keep;
@@ -993,13 +1065,14 @@ static void paceEnded(const XrFrameState &fs) {
     s_paceOwn = now - s_paceWaitEnd;
     double perMs = fs.predictedDisplayPeriod / 1e6;
     bool was = s_pace.half;
-    if (gapMs >= 0 && g_vr.halfRate) mcPaceStep(s_pace, gapMs, s_paceWork, perMs);
+    const double cost = s_paceWork > s_paceGpu ? s_paceWork : s_paceGpu; // (the longer of the two)
+    if (gapMs >= 0 && g_vr.halfRate) mcPaceStep(s_pace, gapMs, cost, perMs);
     if (!g_vr.halfRate) s_pace = {};
     if (s_pace.half != was) {
         static unsigned n;
         if (g_dbg || ++n <= 8)
-            logf("vr: half rate %s (frames %.1f ms of work, period %.2f ms)", s_pace.half ? "on" : "off", s_paceWork,
-                 perMs);
+            logf("vr: half rate %s (a frame: processor %.1f ms, graphics card %.1f ms; period %.2f ms)",
+                 s_pace.half ? "on" : "off", s_paceWork, s_paceGpu, perMs);
     }
     if (g_dbg) {
         PaceStats &s = s_ps;
@@ -1012,6 +1085,10 @@ static void paceEnded(const XrFrameState &fs) {
         if (s_pace.half) ++s.half;
         if (s_paceHeld) ++s.held;
         s.slept += s_paceSlept;
+        if (s_paceGpu > 0) {
+            s.gpuSum += s_paceGpu, ++s.gpuN;
+            if (s_paceGpu > s.gpuMax) s.gpuMax = s_paceGpu;
+        }
         if (stand >= 0) {
             ++s.stood[stand < 5 ? stand : 5];
             s.row[s.rowN++ % 60] = (char)('0' + (stand < 9 ? stand : 9));
