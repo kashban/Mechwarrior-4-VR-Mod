@@ -1358,6 +1358,7 @@ struct TurnSet {
     LONGLONG t;      // when the game began the frame of this picture (perfNow)
     XrPosef ref;     // the reference pose the picture is turned about
     unsigned shown;  // display periods this picture has been handed over for
+    unsigned frame;  // the game's frame (g_frame)
 };
 struct TurnStats {
     LONGLONG t0, lastEnd;
@@ -1422,6 +1423,96 @@ static void turnForget(XrSwapchain sc) {
     if (c)
         for (TurnFrame &f : s_pq) f.wrote &= ~(1u << (c - s_tc));
     turnChainDrop(sc);
+}
+
+// ---- how well the turn fits ([debug] level=1, in the "turn:" line) ----
+// A picture handed over at a time T stands for the world as it was at T less the lag. Where the mech really was
+// then is known a frame or two later: between the two frames of the game about that time. What is left between
+// that and the turn the thread gave the picture is what the eye sees as a doubled edge - not the amount itself (a
+// steady one is only a small delay) but its change from one display period to the next. Reckoned for the picture
+// as it was shown and, to compare, as it would have been without the turn. Small turns: their vectors add.
+struct JudgeFrame {
+    unsigned n;    // the game's frame
+    LONGLONG t;    // when the game began it
+    float base[12];
+};
+struct JudgeShown {
+    unsigned n;  // the frame whose picture it was
+    LONGLONG at; // the time the picture stands for (the time handed over, less the lag)
+    float f;     // how far it was turned on, in parts of its frame's step
+};
+static JudgeFrame s_jf[32];
+static unsigned s_jfN;
+static JudgeShown s_js[256];
+static unsigned s_jsN, s_jsDone;
+static bool s_jPrevOk;
+static float s_jPrev[2][3]; // what was left a period before: with the turn, without
+struct JudgeStats {
+    unsigned n;
+    double sum[2], mx[2]; // the change of what is left, a period, in degrees: with the turn, without
+};
+static JudgeStats s_jStats;
+
+static const JudgeFrame *judgeFrame(unsigned n) {
+    for (unsigned i = 0; i < 32 && i < s_jfN; ++i) {
+        const JudgeFrame &f = s_jf[(s_jfN - 1 - i) % 32];
+        if (f.n == n) return &f;
+    }
+    return nullptr;
+}
+
+// the thread, under the lock: a picture handed over
+static void judgeShown(unsigned n, LONGLONG at, float f) { s_js[s_jsN++ % 256] = {n, at, f}; }
+
+// the game's thread, under the lock: a frame that could be turned (or one that could not: base = nullptr)
+static void judgeFrameIn(unsigned n, LONGLONG t, const float *base) {
+    if (!base) {
+        s_jfN = 0, s_jPrevOk = false;
+        s_jsDone = s_jsN;
+        return;
+    }
+    JudgeFrame &nf = s_jf[s_jfN++ % 32];
+    nf.n = n, nf.t = t;
+    memcpy(nf.base, base, sizeof nf.base);
+    if (s_jsN - s_jsDone > 256) s_jsDone = s_jsN - 256, s_jPrevOk = false;
+    // the pictures whose time lies before this frame's beginning: the frames about that time are known now
+    for (; s_jsDone != s_jsN; ++s_jsDone) {
+        const JudgeShown &sh = s_js[s_jsDone % 256];
+        if (sh.at > t) break;
+        const JudgeFrame *k = judgeFrame(sh.n), *k0 = judgeFrame(sh.n - 1), *a = nullptr, *b = nullptr;
+        for (unsigned i = 0; i + 1 < 32 && i + 1 < s_jfN; ++i) {
+            const JudgeFrame &hi = s_jf[(s_jfN - 1 - i) % 32], &lo = s_jf[(s_jfN - 2 - i) % 32];
+            if (lo.n + 1 == hi.n && lo.t <= sh.at && sh.at <= hi.t && hi.t > lo.t) a = &lo, b = &hi;
+        }
+        if (!k || !k0 || !a || !b) {
+            s_jPrevOk = false;
+            continue;
+        }
+        float q[4], step[3], toA[3], ab[3], left[2][3];
+        mcTurnQuat(k->base, k0->base, g_camA, q);
+        mcQuatRotVec(q, step); // the turn the thread carried on
+        mcTurnQuat(a->base, k->base, g_camA, q);
+        mcQuatRotVec(q, toA);
+        mcTurnQuat(b->base, a->base, g_camA, q);
+        mcQuatRotVec(q, ab);
+        const float u = (float)((double)(sh.at - a->t) / (double)(b->t - a->t));
+        for (int i = 0; i < 3; ++i) {
+            const float truth = toA[i] + u * ab[i]; // from the picture's frame to where the mech was
+            left[0][i] = truth - sh.f * step[i], left[1][i] = truth;
+        }
+        if (s_jPrevOk) {
+            ++s_jStats.n;
+            for (int w = 0; w < 2; ++w) {
+                const float d[3] = {left[w][0] - s_jPrev[w][0], left[w][1] - s_jPrev[w][1],
+                                    left[w][2] - s_jPrev[w][2]};
+                const double l = sqrt((double)mcDot3(d, d));
+                s_jStats.sum[w] += l;
+                if (l > s_jStats.mx[w]) s_jStats.mx[w] = l;
+            }
+        }
+        memcpy(s_jPrev, left, sizeof s_jPrev);
+        s_jPrevOk = true;
+    }
 }
 
 static XrPosef turnPose(const XrPosef &p, const XrPosef &ref, const float *dq) {
@@ -1508,6 +1599,7 @@ static DWORD WINAPI turnThread(void *) {
                 if (s.turn && !s.shown && since < 200)
                     s_turnLag = s_turnLag <= 0 ? since : s_turnLag + 0.05 * (since - s_turnLag);
                 float f = s.turn && !s_tnoTurn ? mcTurnFactor(s.dtMs, since - s_turnLag) : 0;
+                if (g_dbg && s.turn) judgeShown(s.frame, now - (LONGLONG)(s_turnLag * perfFreq() / 1000), f);
                 if (f != 0) {
                     float dq[4];
                     mcQuatPow(s.step, f, dq);
@@ -1616,11 +1708,15 @@ static void turnLog(const XrFrameState &fs) {
          "frame's start to the headset; "
          "the thread's ms avg (max): xrWaitFrame %.1f (%.1f), for the lock %.1f (%.1f), xrBeginFrame %.1f (%.1f), "
          "xrEndFrame %.1f (%.1f); no new frame of the game ready in %u periods, %u frames of the game never "
-         "shown",
+         "shown; the world's jump from a period to the next, degrees, in %u periods: %.3f (max %.2f) "
+         "with the turn, %.3f (max %.2f) without",
          secs, per, s.frames, secs > 0 ? s.frames / secs : 0, s.submits, secs > 0 ? s.submits / secs : 0, s.shown[0],
          s.shown[1], s.shown[2], s.shown[3], s.shown[4], s.shown[5], em, s.turned,
          s.turned ? s.degSum / s.turned : 0, s.degMax, s.masked, s_turnLag, s.waitSum / n, s.waitMax, s.lockSum / n, s.lockMax,
-         s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped);
+         s.beginSum / n, s.beginMax, s.endSum / n, s.endMax, s.notReady, s.dropped, s_jStats.n,
+         s_jStats.n ? s_jStats.sum[0] / s_jStats.n : 0, s_jStats.mx[0], s_jStats.n ? s_jStats.sum[1] / s_jStats.n : 0,
+         s_jStats.mx[1]);
+    s_jStats = {};
     LONGLONG keep = s.lastEnd;
     s = {};
     s.lastEnd = keep;
@@ -1694,6 +1790,8 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     g_imm->End(s_tq[s_tset]);
     g_imm->Flush();
     s.t = s_turnFrameT0;
+    s.frame = g_frame;
+    if (g_dbg) judgeFrameIn(g_frame, s.t, turnable && s.hasProj && g_vr.haveRef ? g_camEyeBase[0] : nullptr);
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame;
     if (s.cockpit) ++st.masked;
     if (turnable && s.hasProj && g_vr.haveRef) {

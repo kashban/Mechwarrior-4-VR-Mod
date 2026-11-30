@@ -1113,3 +1113,15 @@ static inline float mcTurnFactor(double dtMs, double aheadMs) {
     double f = aheadMs / dtMs;
     return f > MC_TURN_MAX ? MC_TURN_MAX : f < MC_TURN_BACK ? MC_TURN_BACK : (float)f;
 }
+// A turn as a vector: its axis, as long as its angle in degrees (the short way round). Small turns add up as
+// their vectors do - how far a picture shown lies from where the world was is reckoned so (vr.cpp, turnJudge).
+static inline void mcQuatRotVec(const float *q, float *v) {
+    float s = q[3] < 0 ? -1.0f : 1.0f;
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (l < 1e-9f) {
+        v[0] = v[1] = v[2] = 0;
+        return;
+    }
+    float k = s * 2 * atan2f(l, s * q[3]) * 57.29578f / l;
+    v[0] = q[0] * k, v[1] = q[1] * k, v[2] = q[2] * k;
+}

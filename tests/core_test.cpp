@@ -2295,6 +2295,19 @@ static void testTurn() {
     CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1);
     mcQuatPow(x3, 0.5f, o); // half of a half turn about (0.6, 0, 0.8)
     NEAR(o[0], 0.6f * 0.70710678f), NEAR(o[1], 0), NEAR(o[2], 0.8f * 0.70710678f), NEAR(o[3], 0.70710678f);
+    // a turn as a vector of degrees
+    float rv[3];
+    mcQuatRotVec(t, rv); // 0.2 rad about y
+    NEAR(rv[0], 0), NEAR(rv[1], 11.459156f), NEAR(rv[2], 0);
+    mcQuatRotVec(neg, rv); // the same turn, the quaternion's other sign
+    NEAR(rv[0], 0), NEAR(rv[1], 11.459156f), NEAR(rv[2], 0);
+    mcQuatRotVec(none, rv);
+    CHECK(rv[0] == 0 && rv[1] == 0 && rv[2] == 0);
+    mcQuatRotVec(x3, rv); // half a turn about (0.6, 0, 0.8)
+    NEAR(rv[0], 108.0f), NEAR(rv[1], 0), NEAR(rv[2], 144.0f);
+    const float back[4] = {-0.09983342f, 0, 0, 0.99500417f};
+    mcQuatRotVec(back, rv);
+    NEAR(rv[0], -11.459156f), NEAR(rv[1], 0), NEAR(rv[2], 0);
     // how far on: the time ahead in parts of the frames' time
     NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
     CHECK(mcTurnFactor(25, 0) == 0);
