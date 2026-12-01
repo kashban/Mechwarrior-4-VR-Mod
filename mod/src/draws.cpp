@@ -624,6 +624,7 @@ static void STDMETHODCALLTYPE HP_ClearDsv(ID3D11DeviceContext *c, ID3D11DepthSte
         ((PFN_ClearDsv)g_tr[SL_CLRDSV][V])(c, v, fl, d, st);
         return;
     }
+    if (fl & D3D11_CLEAR_DEPTH) maskCleared(c, v, d); // (which depth buffer is the scene's)
     RpOwn own;
     ((PFN_ClearDsv)g_tr[SL_CLRDSV][V])(c, v, fl, d, st);
     if (ID3D11DepthStencilView *t = rpClearTwin(c, v)) ((PFN_ClearDsv)g_tr[SL_CLRDSV][V])(c, t, fl, d, st);

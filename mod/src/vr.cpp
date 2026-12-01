@@ -49,6 +49,8 @@ static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
+static float s_tOutside;             // [vr] world_outside, as it was at the start: above 0, the views from outside
+                                     // the mech are turned on with the camera too, but for what is nearer than this
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
@@ -505,6 +507,9 @@ static bool vrInit(IDXGISwapChain *swap) {
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_mask", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tOutside = (float)GetPrivateProfileIntW(L"vr", L"world_outside", 70, (g_dir + L"mw4vr.ini").c_str());
+    if (!(s_tOutside >= 0 && s_tOutside <= 2000)) s_tOutside = 70;
+    g_maskOutRange = s_tOutside; // (mask.cpp: from outside the mech, what is nearer stays)
     gb.device = s_tdDev ? s_tdDev : g_dev;
     XrSessionCreateInfo sci = {XR_TYPE_SESSION_CREATE_INFO};
     sci.next = &gb;
@@ -1610,19 +1615,25 @@ float4 ps(V i) : SV_Target {
         float2 uc = k.y > 0.5 ? from(n0, n1, n2, d, i.uv) : i.uv;
         if (sw.w > 0.5) {
             // An arm that swings: the point of it seen here was drawn where it was then, by its own distance -
-            // looked for in two steps from the cockpit's place.
+            // looked for in three steps from the cockpit's place (a barrel seen along its length is at many
+            // distances within a few pixels).
             float3 rc = float3(lerp(tn.x, tn.y, uc.x), lerp(tn.z, tn.w, uc.y), -1);
             float2 ua = uc;
-            for (int n = 0; n < 2; ++n) {
+            bool arm = false;
+            for (int n = 0; n < 3; ++n) {
                 float a = mask(ua);
                 if (a < 0.95 || a > ar.y + ar.z + 0.002) break; // the world, or the cockpit itself
+                arm = true;
                 bool right = a > ar.y - 0.002;
                 float z = ar.z / max(a - (right ? ar.y : ar.x), ar.z * 0.02);
                 float3 x = rc * z - (right ? sw.xyz : -sw.xyz);
                 if (x.z > -0.01) break;
                 ua = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
             }
+            // (An arm was drawn here and has gone on: what it gave way to was never drawn. The world right
+            // beside the arm stands in for it - with the arm's own picture left there, its edge stood twice.)
             if (mask(ua) > 0.95) uc = ua;
+            else if (arm) return float4(t.SampleLevel(sm, ua, 0).rgb, 1);
         }
         if (mask(uc) > 0.95) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
     }
@@ -2156,12 +2167,20 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
             // (more than 3 of the world's units in a frame: a cut, not a way)
             mcCamWay(g_camEyeBase[0], prevBase, g_camA, s.way);
-            s.walk = mcDot3(s.way, s.way) < 9.0f;
+            // (From outside the world is turned with the camera and not shifted, and what is nearer than
+            // [vr] world_outside - the mech the camera goes about, the ground around it - stays as it was drawn;
+            // the mask says so. The mech moves, and the camera with it: shifted by the camera's way as if it
+            // stood, it doubled whenever that way lay across the view - the pilot looking to the side, a
+            // mission's intro. And turned with the world it jumped three times as far as left alone.
+            // The distance is a fixed one: told from the camera's way sideways over its turn it was a steady 26
+            // for a Mad Cat in a test's plan, but 15 to 75 in a battle - too near, and the mech turned.)
+            const bool cut = mcDot3(s.way, s.way) >= 9.0f;
+            s.walk = !cut && g_mechSeated && !g_mechSeat.outside;
             if (g_dbg) {
                 const double l = sqrt((double)mcDot3(s.way, s.way));
                 ++st.wayN, st.waySum += l;
                 if (l > st.wayMax) st.wayMax = l;
-                if (!s.walk) ++st.wayCut;
+                if (cut) ++st.wayCut;
             }
             // (more than 20 degrees in a frame: a cut to another view, not a turn)
             s.turn = (s.step[3] > 0.985f || s.step[3] < -0.985f) && s.dtMs >= MC_TURN_DT_MIN &&
@@ -2812,11 +2831,11 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     XrTime nextShown; // when the frame the game renders now is shown first
     if (s_turnOn) {
         // the thread hands them over, from its next frame on
-        // (From the mech's seat alone. From outside - the third person, a mission's intro and end - the camera
-        // goes about the mech, the mech goes with it and the water moves: turned and shifted as if all of it stood
-        // still, the picture came out blurred and bent.)
-        bool turnable = battle && track && g_srcCamActive && !g_menuMode && g_mechSeated && !g_mechSeat.outside &&
-                        g_camBothFrame == g_frame &&
+        // (From the mech's seat, and with [vr] world_outside from outside too - the third person, a mission's
+        // intro and end: there the world is turned with the camera, not shifted, and what is near stays,
+        // turnPublish.)
+        bool turnable = battle && track && g_srcCamActive && !g_menuMode &&
+                        ((g_mechSeated && !g_mechSeat.outside) || s_tOutside > 0) && g_camBothFrame == g_frame &&
                         g_camEyeFrame == g_frame && g_camEyeBaseOk[0];
         turnPublish(layers, nl, turnable, fs);
         // (the latest frame of the thread is about a period ahead of now; a frame of the game reaches the headset

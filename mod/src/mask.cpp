@@ -61,6 +61,7 @@ float4 ps_arm(VA i) : SV_Target {
 )HLSL";
 
 bool g_maskOn;
+float g_maskOutRange;
 ID3D11Texture2D *g_maskZ[2];
 unsigned g_maskFrame[2] = {~0u, ~0u};
 
@@ -272,6 +273,24 @@ float maskRange() { return g_cockpitRange * max(1.0f, g_vr.cockpitScale / 1.9f);
 
 static unsigned g_mkNoteFrame[2] = {~0u, ~0u}; // the frame a draw of the cockpit told the depth buffer in
 
+// The depth a view was last cleared to (draws.cpp). In the views from outside the game binds two depth buffers as
+// large as the picture in the main camera's pass, and the first is not the scene's: it is cleared to 1 - the
+// nearest there is where nearer is larger - and stays so. The scene's is cleared to 0.
+struct MkCleared {
+    ID3D11DepthStencilView *dsv;
+    float depth;
+};
+static MkCleared g_mkCleared[8];
+static unsigned g_mkClearedN;
+void maskCleared(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv, float depth) {
+    if (!g_maskOn || !dsv || (void *)c != (void *)g_imm) return;
+    for (MkCleared &x : g_mkCleared)
+        if (x.dsv == dsv) {
+            x.depth = depth;
+            return;
+        }
+    g_mkCleared[g_mkClearedN++ % 8] = {dsv, depth};
+}
 void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv) {
     const int e = g_camPassEye;
     if (!g_maskOn || !dsv || !g_camInMain || e < 0 || e > 1 || (void *)c != (void *)g_imm || g_mkZFrame[e] == g_frame)
@@ -305,6 +324,8 @@ void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv) {
         s = &x;
     }
     if (!s->tex || !g_eyeTexW || s->w != g_eyeTexW || s->h != g_eyeTexH) return;
+    for (const MkCleared &x : g_mkCleared)
+        if (x.dsv == dsv && x.depth > 0.5f) return; // (not the scene's)
     if (g_mkZ[e]) g_mkZ[e]->Release();
     g_mkZ[e] = s->tex;
     g_mkZ[e]->AddRef();
@@ -380,9 +401,11 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     // far plane is far away). A large cockpit reaches further than the range its near parts are told by (draws.cpp).
     // (our own cockpit lies at 0.92 of the depth range and nearer, mw5.cpp; the world reaches 0.8 only nearer than
     // the near plane)
-    // From outside the mech (a mission's intro, the views from outside) nothing is the cockpit.
+    // From outside the mech (a mission's intro, the views from outside) nothing is the cockpit - but the mech the
+    // camera goes about stays like one, where that is asked for (g_maskOutRange).
     const bool seated = g_mechSeated && !g_mechSeat.outside;
-    const float nd = !seated ? 2.0f : mw5Active() ? 0.8f : g_near / maskRange();
+    const float nd = !seated ? (g_maskOutRange > g_near ? g_near / g_maskOutRange : 2.0f)
+                             : mw5Active() ? 0.8f : g_near / maskRange();
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
     const float k[8] = {nd, g_mkReversed[from] ? 1.0f : 0.0f, (float)zd.Width / (float)ed.Width,

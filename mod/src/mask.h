@@ -9,6 +9,9 @@ extern unsigned g_maskFrame[2]; // the frame this eye's mask was made in
 extern ID3D11Texture2D *g_maskZ[2];
 // the distance the cockpit ends at for the mask where the game's own cockpit is drawn, in the world's units
 float maskRange();
+// From outside the mech (vr.cpp, [vr] world_outside): what is nearer than this, in the world's units, is the mech
+// the camera goes about and stays as the cockpit does from the seat. 0: nothing stays.
+extern float g_maskOutRange;
 // the nearest distance the mask tells, in the world's units
 static const float MASK_NEAR = 6.0f;
 // The mech's arms that swing with its steps (arms.cpp) are the cockpit's, but tell which arm and how far: the left
@@ -21,6 +24,8 @@ void maskNote(ID3D11DeviceContext *c);
 // large as the picture is the pass's depth buffer - also where no cockpit is drawn (a mission's intro, the views
 // from outside)
 void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv);
+// the game clears a depth view to this depth (draws.cpp): one cleared to the nearest depth is not the scene's
+void maskCleared(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv, float depth);
 // after an eye's picture was copied to its texture (hud.cpp, eyeGrab): that eye's mask is made
 void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex);
 
