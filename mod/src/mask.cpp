@@ -42,13 +42,22 @@ float4 ps(float4 p : SV_Position) : SV_Target {
 cbuffer A : register(b1) {
     row_major float4x4 M; // an arm's shape -> this eye's view space (x right, y up, z forward)
     float4 proj;          // P00, P11, the near plane, above 0: nearer is larger
+    float4 arm;           // x: the mask's value for this arm at no distance (mask.h; 1 and more: the cockpit's);
+                          // y: the span for its distance
 };
-float4 vs_arm(float3 p : POSITION) : SV_Position {
+struct VA { float4 p : SV_Position; float3 a : TEXCOORD0; };
+VA vs_arm(float3 p : POSITION) {
+    VA o;
     float3 v = mul(M, float4(p, 1)).xyz;
     float n = proj.z * 1.001;
-    return float4(proj.x * v.x, proj.y * v.y, proj.w > 0 ? n : v.z - n, v.z);
+    o.p = float4(proj.x * v.x, proj.y * v.y, proj.w > 0 ? n : v.z - n, v.z);
+    o.a = float3(v.z, arm.x, arm.y);
+    return o;
 }
-float4 ps_arm() : SV_Target { return float4(1, 1, 1, 1); }
+float4 ps_arm(VA i) : SV_Target {
+    float v = i.a.y >= 1 ? 1 : i.a.y + i.a.z * min(1, 1 / max(i.a.x, 1));
+    return float4(v, v, v, v);
+}
 )HLSL";
 
 bool g_maskOn;
@@ -149,7 +158,7 @@ static bool mkArmCreate() {
         if (FAILED(g_dev->CreateDepthStencilState(&dd, &g_mkArmDepth[rev]))) return false;
     }
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 80, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 96, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_mkArmCB));
 }
@@ -448,9 +457,10 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
         D3D11_MAPPED_SUBRESOURCE am;
         if (g_mkArmState == 1 &&
             SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkArmCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &am))) {
-            float a[20] = {};
+            float a[24] = {};
             memcpy(a, g_m5ArmM[e], 12 * sizeof(float));
             a[15] = 1;
+            a[20] = 1, a[21] = MASK_ARM_SPAN;
             memcpy(a + 16, g_m5ArmM[e] + 12, 4 * sizeof(float));
             memcpy(am.pData, a, sizeof a);
             ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkArmCB, 0);
@@ -471,6 +481,7 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
                 if (p.swing != shifted) { // (an arm ahead of or behind its place, as mw5.cpp drew it)
                     shifted = p.swing;
                     for (int r = 0; r < 3; ++r) a[r * 4 + 3] = m3[r] + a[r * 4 + 2] * g_m5ArmSw[e] * (float)shifted;
+                    a[20] = shifted > 0 ? MASK_ARM_R : shifted < 0 ? MASK_ARM_L : 1.0f;
                     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkArmCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &am))) break;
                     memcpy(am.pData, a, sizeof a);
                     ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkArmCB, 0);

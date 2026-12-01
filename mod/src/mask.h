@@ -11,6 +11,10 @@ extern ID3D11Texture2D *g_maskZ[2];
 float maskRange();
 // the nearest distance the mask tells, in the world's units
 static const float MASK_NEAR = 6.0f;
+// The mech's arms that swing with its steps (arms.cpp) are the cockpit's, but tell which arm and how far: the left
+// arm MASK_ARM_L, the right one MASK_ARM_R, each plus MASK_ARM_SPAN over the distance in metres (1 m and nearer:
+// the whole span). By that the thread carries their swing on (vr.cpp). The cockpit itself is 1.
+static const float MASK_ARM_L = 0.955f, MASK_ARM_R = 0.975f, MASK_ARM_SPAN = 0.015f;
 // at a draw of the CPU path in the main camera's pass: the pass's depth buffer is looked up, once a pass
 void maskNote(ID3D11DeviceContext *c);
 // the game binds render targets with this depth view (draws.cpp): in the main camera's pass, the first one as
