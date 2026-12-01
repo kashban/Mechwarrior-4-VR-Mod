@@ -189,6 +189,54 @@ What is not the same as when the game draws both eyes: culling, the levels of de
 see-through things are the left eye's; fog and the terrain's detail are worked out from the left eye's place
 (3 cm off). Not checked yet: a battle with many mechs, the zoom window, a headset on a head.
 
+## Below the headset's rate: the picture carried on (`world_turn`)
+
+Measured on 2026-11-30 and 2026-12-01 (Quest 3 over Virtual Desktop at 72 Hz, a laptop's graphics card, instant
+action map 16, a Mad Cat walking and turning by a test plan).
+
+Where the game makes fewer pictures than the headset shows, every picture stands two display periods or more.
+The headset turns it on for the head's own movement; for the mech's turn nobody does, and the eye, which follows
+the world, sees every edge twice. Three things were tried:
+
+| | What it does | Result |
+|---|---|---|
+| `render_height=auto` | renders at the resolution set in the headset's software | 2600 lines: 43 pictures a second; 1824: 68. The doubling is gone near 72 and back below about 65. |
+| `half_rate=1` | every picture two periods, evenly | 36 a second, even - and every edge doubled all the time. Off by default. |
+| `world_turn=1` | carries the picture on for every period (below) | at 39 pictures a second the world moves in 91 to 93 % of the headset's frames (59 % without) |
+
+With `world_turn` a thread of the mod's own ends a frame every display period and draws each eye's picture anew:
+the world turned by what the mech has turned since the game drew it and shifted, by each pixel's distance, by the
+way it has walked; the cockpit - told from the world by the depth buffer - with its own sway alone. What it costs
+and what it needs:
+
+- A graphics device of its own for the thread. On the game's device the runtime waited in `xrBeginFrame` for the
+  game's frame on the graphics card (3 to 4 ms on average, up to 17), and the thread came to 65 of 72 frames a
+  second, unevenly; with its own device 72.0, 12 to 14 ms apart, `xrBeginFrame` 0.1 ms.
+- The game waits at `Present` until the graphics card is done with the frame before. Nothing else holds it back
+  any more (the runtime's `xrEndFrame` did), and the card fell two frames behind.
+- The pictures the thread draws take some of the graphics card's time from the game: 38 to 41 pictures a second
+  on this map with it, 43 in a run without (2304 lines).
+- How well the turn is foretold: the world's jump from one period to the next is 0.015 to 0.03 degrees with it
+  and 0.2 to 0.45 without (the `turn:` line of the log, `[debug] level=1`).
+
+What it does not do: the views from outside and a mission's intro go as the game draws them (the camera goes
+about the mech there, the mech with it, and the water moves - carried on as if all of it stood still, the picture
+came out bent); leaves drawn without depth still jump as the mech walks past; and what is nearer than 6 m is
+shifted as if it were 6 m away.
+
+What Virtual Desktop does with a frame, found on the way: it takes a layer's pose only together with a new image
+of its swap chain; and it wants the pose the picture was drawn with - handed the head's pose of the frame instead
+(with the picture drawn for it or not), the view moves in steps of the game's frames.
+
+How this was judged without eyes: `adb shell screenrecord` in the headset records what the display shows (62
+frames a second, both eyes); the shift of a part of the picture from each frame to the next (phase correlation)
+tells whether it moves in every frame or stands and jumps.
+
+Not to do with any of this, but seen on the way: the water's mirror image of the shore flickers at the least move
+of the head. MW4Engine draws that mirrored scene without anti-aliasing, and the mod needs `taa=0`. In
+`mw4hook.ini`, `water_reflection=0.3` with `water_reflection_scale=0.5` was calm in the headset (0.45 and more
+flickered); both are read again when the file is saved.
+
 ## What mw4hook could do
 
 For the author of MW4Engine DX11 - the numbers above are what such a request rests on:

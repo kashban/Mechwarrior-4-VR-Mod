@@ -191,14 +191,21 @@ mech_reproject=1
 ; and a game a little under the rate (68 of 72) is halved too - fewer pixels (render_height) help more.
 ; 0 = every frame goes when it is ready
 half_rate=0
-; 1 = a trial: where the game is slower than the headset, the world's picture is turned on with the mech for
-; every period of the headset between the game's frames (as the headset does for the head's movement) - no
-; doubled edges as the mech turns. Read at the start
+; 1 = where the game is slower than the headset, the mod carries the picture on between the game's frames, for
+; every period of the headset: the world is turned on with the mech and shifted as it walks, the cockpit goes on
+; with its own sway - no doubled edges as the mech turns (as the headset does it for the head's movement). From
+; the mech's seat; the views from outside and a mission's intro go as the game draws them. A thread and a
+; graphics device of the mod's own hand the frames to the headset then. 0 = every frame goes when the game has
+; it. Read at the start. (docs/PERFORMANCE.md; 2: the thread alone, nothing carried on - to compare)
 world_turn=0
-; with world_turn: 1 = the cockpit and the mech's own parts (told by their depth) are shown over the turned world
-; as they were drawn, so they stand still before the pilot; 0 = they turn with the world's picture and jerk.
+; with world_turn: 1 = the cockpit is told from the world (by its depth) and stays where it is while the world
+; turns; 0 = it turns with the world's picture and jerks. With the game's own cockpit, not one of MechWarrior 5,
+; the ground nearer than the cockpit's range counts as cockpit too. Read at the start
+cockpit_mask=1
+; with world_turn and cockpit_mask: 1 = the world is shifted by its distance as the mech walks (near things more
+; than far ones); 0 = it is only turned. Leaves drawn without depth (a tree right at the camera) still jump.
 ; Read at the start
-cockpit_layer=1
+world_walk=1
 
 [debug]
 ; 0 = the log (mw4vr.log) alone and short; 1 = everything: all log lines, every shader (mw4vr_shaders.txt,

@@ -2,7 +2,7 @@
 #ifndef MW4VR_MASK_H
 #define MW4VR_MASK_H
 
-extern bool g_maskOn;           // the eyes' pictures get the cockpit's mask (vr.cpp: [vr] world_turn with cockpit_layer)
+extern bool g_maskOn;           // the eyes' pictures get the cockpit's mask (vr.cpp: [vr] world_turn with cockpit_mask)
 extern unsigned g_maskFrame[2]; // the frame this eye's mask was made in
 // each eye's mask, as large as its picture, 16 bits: 1 is the cockpit; below 0.95 it is the world and tells how
 // far - 0.9 * MASK_NEAR over the distance (0: far away; nearer than MASK_NEAR: as if there)

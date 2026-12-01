@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------------------------
 // The cockpit's mask: which pixels of an eye's picture are the cockpit's. With [vr] world_turn (vr.cpp) the eyes'
 // picture is turned on with the mech between the game's frames - and the cockpit, which turns with the mech and so
-// stands still before the pilot, must not go with it. The same picture is shown twice: turned (the world) and,
-// over it, not turned and only where this mask says so (the cockpit).
+// stands still before the pilot, must not go with it. The thread that draws the turned picture looks the cockpit
+// up by this mask, with its own step alone.
 // The mask is told by depth. The mod's own cockpit (mw5.cpp) is pressed into the nearest part of the depth range,
 // where nothing of the world is: it is told exactly. Without it, the game's cockpit and the mech's own parts beside
 // it are what is nearer than the cockpit's range - and so is the ground beside the mech, which then stays with the
