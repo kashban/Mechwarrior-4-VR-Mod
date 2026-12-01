@@ -52,6 +52,7 @@ static bool s_tWalk;                 // [vr] world_walk, as it was at the start
 static bool s_tHead;                 // [vr] world_head, as it was at the start: the head's own turn drawn in too
                                      // (off unless asked for: in the headset the cockpit wobbled with the head)
 static bool s_tprobe;                // world_turn=4 (diagnosis): the picture drawn as for a head turned 5 degrees to the left
+static bool s_tcycle;                // world_turn=5 (diagnosis): the ways of handing over in turn (turnThread)
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
@@ -505,6 +506,7 @@ static bool vrInit(IDXGISwapChain *swap) {
     if (wt) turnDevice();
     s_tnoTurn = wt == 2;
     s_tprobe = wt == 4;
+    s_tcycle = wt == 5;
     // the cockpit not turned with the world: told from it by a mask in the eyes' pictures (mask.cpp)
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_layer", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
@@ -1580,7 +1582,8 @@ cbuffer C : register(b0) {
     float4 m0, m1, m2; // the turn's rows: a ray of the picture shown -> the ray of the picture as it was drawn
     float4 n0, n1, n2; // the same for the cockpit: its own step against the camera, carried on
     float4 tn;         // the tangents of the view's edges: left, right, up, down
-    float4 k;          // x above 0.5: the picture has a mask; y above 0.5: the cockpit moves
+    float4 k;          // x above 0.5: the picture has a mask; y above 0.5: the cockpit moves; z: so many white bars
+                       // in the middle of the view (diagnosis: which way of handing over is on)
     float4 tr;         // xyz: the camera's way since the picture was drawn (the eye's axes); w: the distance times
                        // the mask's value, for the world (mask.h; 0: the world is not shifted)
 };
@@ -1606,6 +1609,10 @@ float2 from(float4 a, float4 b, float4 c, float3 d, float2 uv) {
     return saturate(float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z)));
 }
 float4 ps(V i) : SV_Target {
+    if (k.z > 0.5 && i.uv.y > 0.36 && i.uv.y < 0.39) {
+        float x = (i.uv.x - 0.40) / 0.03;
+        if (x > 0 && x < k.z && frac(x) < 0.6) return float4(1, 1, 1, 1);
+    }
     float4 here = t.SampleLevel(sm, i.uv, 0);
     float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
     if (k.x > 0.5) { // the cockpit: where it is now
@@ -1756,7 +1763,8 @@ static void turnRows(const XrPosef &now, const XrPosef &pose, const XrPosef &ref
 // camera's way since the picture was drawn, in the reference's axes and the world's units (nullptr: none)
 // now: the eye's pose at the time the image is shown
 static bool turnDraw(TurnChain &c, int set, const XrPosef &now, const XrPosef &pose, const XrFovf &fov,
-                     const XrPosef &ref, const float *dq, bool mask, const float *dqc, const float *way) {
+                     const XrPosef &ref, const float *dq, bool mask, const float *dqc, const float *way,
+                     int bars = 0) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -1788,7 +1796,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &now, const XrPosef &p
         turnRows(now, pose, ref, dqc ? dqc : still, v + 12);
         v[24] = tanf(fov.angleLeft), v[25] = tanf(fov.angleRight), v[26] = tanf(fov.angleUp);
         v[27] = tanf(fov.angleDown);
-        v[28] = mask ? 1.0f : 0.0f, v[29] = mask && dqc ? 1.0f : 0.0f;
+        v[28] = mask ? 1.0f : 0.0f, v[29] = mask && dqc ? 1.0f : 0.0f, v[30] = (float)bars;
         memcpy(m.pData, v, sizeof v);
         s_tdCtx->Unmap(s_tdCB, 0);
         D3D11_TEXTURE2D_DESC td;
@@ -1907,7 +1915,16 @@ static DWORD WINAPI turnThread(void *) {
             static bool wasTurned;
             // the eyes where they are when this frame is shown: every picture is drawn for that
             XrView nowV[2];
-            bool nowOk = s.hasProj && !s_tnoTurn && s_tHead && vrViewsAt(fs.predictedDisplayTime, nowV);
+            // world_turn=5 (diagnosis, with the headset on a moving head): every three seconds another way of handing
+            // the picture over, told by so many white bars in the view -
+            //   1: as it is by default (the picture as drawn, its own pose; a new image only when something turns)
+            //   2: the same, a new image every period
+            //   3: the picture drawn for the head's pose now, that pose handed over
+            //   4: the picture as drawn, the head's pose now handed over (a pair that does not fit)
+            //   5: the picture drawn for the head's pose now, its own pose handed over (the other such pair)
+            const int way5 = s_tcycle ? (int)((now / perfFreq() / 3) % 5) + 1 : 0;
+            const bool imgNow = way5 ? way5 == 3 || way5 == 5 : s_tHead, poseNow = way5 ? way5 == 3 || way5 == 4 : s_tHead;
+            bool nowOk = s.hasProj && !s_tnoTurn && (imgNow || poseNow) && vrViewsAt(fs.predictedDisplayTime, nowV);
             if (s_tprobe && s.hasProj) { // (diagnosis: as if the head had turned 5 degrees to the left, half of every second)
                 static unsigned n;
                 const XrQuaternionf left = {0, 0.0436194f, 0, 0.9990482f};
@@ -1918,16 +1935,17 @@ static DWORD WINAPI turnThread(void *) {
                 }
                 nowOk = true;
             }
-            const bool draw = (nowOk || deg > 0 || swayNow || walkNow) && s.hasProj;
+            const bool draw = ((nowOk && (imgNow || s_tprobe)) || deg > 0 || swayNow || walkNow || way5 >= 2) && s.hasProj;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
                     TurnChain *c = turnChainOf(g_vr.sc[e]);
                     if (!c || c->last < 0) continue;
                     s.pv[e].pose = s.pose[e];
-                    if (draw && turnDraw(*c, c->last, nowOk ? nowV[e].pose : s.pose[e], s.pose[e], s.pv[e].fov, s.ref,
-                                         dq, s.cockpit, swayNow ? dqc : nullptr, walkNow ? way : nullptr)) {
-                        // (for a runtime that does look at it; world_turn=4 leaves it: does the picture move alone?)
-                        if (nowOk && !s_tprobe) s.pv[e].pose = nowV[e].pose;
+                    const bool forNow = nowOk && (imgNow || s_tprobe);
+                    if (draw && turnDraw(*c, c->last, forNow ? nowV[e].pose : s.pose[e], s.pose[e], s.pv[e].fov, s.ref,
+                                         dq, s.cockpit, swayNow ? dqc : nullptr, walkNow ? way : nullptr, way5)) {
+                        // (world_turn=4 leaves the pose: does the picture move alone?)
+                        if (nowOk && poseNow && !s_tprobe) s.pv[e].pose = nowV[e].pose;
                     } else {
                         turnCommit(*c, c->last);
                     }
