@@ -76,6 +76,16 @@ int swayStep(float *w, float *d) {
     if (g_swayPoseFrame[1] != g_frame - 1) return 2;
     return mcShapeStep(g_swayPose[1], g_swayPose[0], w, d) ? 1 : 2;
 }
+// mw4hook's own interface (api.cpp) tells the cockpit's place outright, no hook: its pose against the game's
+// camera in this frame (view <- cockpit, 3x4; x right, y up, z forward), once a frame
+void swayPoseTold(const float *rel) {
+    if (g_swayPoseFrame[0] == g_frame) return;
+    memcpy(g_swayPose[1], g_swayPose[0], sizeof g_swayPose[0]);
+    g_swayPoseFrame[1] = g_swayPoseFrame[0];
+    memcpy(g_swayPose[0], rel, sizeof g_swayPose[0]);
+    g_swayPoseFrame[0] = g_frame;
+    InterlockedIncrement(&g_swayShapes), InterlockedIncrement(&g_swayShapesNear);
+}
 void swayShapeCounts(long *all, long *nearCam) {
     *all = InterlockedExchange(&g_swayShapes, 0);
     *nearCam = InterlockedExchange(&g_swayShapesNear, 0);

@@ -39,5 +39,13 @@ void maskObject(ID3D11DeviceContext *c);
 bool maskMoveKnown();
 // after an eye's picture was copied to its texture (hud.cpp, eyeGrab): that eye's mask is made
 void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex);
+// mw4hook's interface (api.cpp, in WORLD_DONE for an eye, our cockpit drawn): that eye's mask, w x h as its
+// picture, from the depth buffer the renderer tells. depthSrv: that buffer as a shader reads it (null: a view is
+// made), depthDsv: as the arms are tested against it; reversed: nearer is larger; nearD: the near plane's
+// distance; seated: the camera sits in the mech. motion, worldToClip: the renderer's motion of the picture and
+// this view's world -> clip matrix (null: none) - from outside, what moves is told by them
+void maskWriteApi(ID3D11DeviceContext *c, int e, ID3D11Texture2D *depth, ID3D11ShaderResourceView *depthSrv,
+                  ID3D11DepthStencilView *depthDsv, bool reversed, float nearD, bool seated, UINT w, UINT h,
+                  ID3D11Texture2D *motion, const float *worldToClip);
 
 #endif // MW4VR_MASK_H

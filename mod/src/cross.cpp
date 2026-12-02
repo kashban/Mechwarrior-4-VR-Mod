@@ -103,10 +103,35 @@ float4 ps_rest(V i) : SV_Target {
     float m = max(c.r, max(c.g, c.b)), rb = max(c.r, c.b);
     return rb > 0.001 ? out4(float4(c.r * m / rb, 0, c.b * m / rb, c.a * rb / m), i.lin) : float4(0, 0, 0, 0);
 }
+// A paused battle's menu (mw4hook's own interface): the HUD's picture has the menu over the HUD as it stood when the
+// battle was paused, and between the two a sheet that darkens the HUD (premultiplied: picture = HUD (1 - a) +
+// sheet). kept is that HUD, the last picture before the pause. The sheet is read where the HUD has nothing; a pixel that is the HUD under the sheet, and nothing more, is not the menu's and goes.
+Texture2D kept : register(t1);
+float4 ps_menu(V i) : SV_Target {
+    uint w, h;
+    t.GetDimensions(w, h);
+    int3 p = int3(i.uv * float2(w, h), 0);
+    // (the sheet alone: the first of some places where the HUD kept is empty - a corner may hold a part of the HUD)
+    static const float2 place[8] = {float2(0.002, 0.002), float2(0.998, 0.998), float2(0.5, 0.25), float2(0.25, 0.5),
+                                    float2(0.75, 0.5),    float2(0.5, 0.7),     float2(0.3, 0.3),  float2(0.7, 0.3)};
+    float4 sheet = float4(0, 0, 0, 0);
+    for (int k = 7; k >= 0; --k) {
+        int3 q = int3(place[k] * float2(w - 1, h - 1), 0);
+        if (kept.Load(q).a < 0.004) sheet = t.Load(q);
+    }
+    float4 c = t.Load(p), under = kept.Load(p) * (1 - sheet.a) + sheet, d = abs(c - under);
+    float far_ = max(max(d.r, d.g), max(d.b, d.a));
+    if (far_ < 0.06) return float4(0, 0, 0, 0);
+    // The menu over the HUD (its glow over the cross-hair): picture = under (1 - m) + menu, m the menu's own alpha.
+    // Where the HUD under it is not opaque the picture's alpha tells m; where it is, the more the pixel differs the
+    // more of it is the menu's. What is left of the HUD in the pixel is taken off.
+    float m = under.a < 0.9 ? saturate((c.a - under.a) / (1 - under.a)) : saturate(2 * far_);
+    return out4(saturate(c - under * (1 - m)), i.lin);
+}
 )HLSL";
 
 static ID3D11VertexShader *g_crVS;
-static ID3D11PixelShader *g_crPS[2];
+static ID3D11PixelShader *g_crPS[3];
 static ID3D11BlendState *g_crBlend;
 static ID3D11DepthStencilState *g_crDepth;
 static ID3D11RasterizerState *g_crRaster;
@@ -114,17 +139,19 @@ static int g_crState; // 0: not made yet, 1: ready, -1: failed (the whole part g
 
 static bool crCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[3] = {}, *err[3] = {};
+    ID3DBlob *code[4] = {}, *err[4] = {};
     // (each call written out: tests/test_shaders.py finds them and compiles the same text with fxc)
-    HRESULT hr[3];
+    HRESULT hr[4];
     hr[0] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_cross", "ps_5_0", 1 << 15, 0,
                       &code[1], &err[1]);
     hr[2] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_rest", "ps_5_0", 1 << 15, 0,
                       &code[2], &err[2]);
+    hr[3] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_menu", "ps_5_0", 1 << 15, 0,
+                      &code[3], &err[3]);
     bool ok = true;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("hud: the cross-hair's shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -138,7 +165,9 @@ static bool crCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
                  g_dev, code[1]->GetBufferPointer(), code[1]->GetBufferSize(), nullptr, (void **)&g_crPS[0])) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[2]->GetBufferPointer(), code[2]->GetBufferSize(), nullptr, (void **)&g_crPS[1]));
+                 g_dev, code[2]->GetBufferPointer(), code[2]->GetBufferSize(), nullptr, (void **)&g_crPS[1])) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_crPS[2]));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -214,6 +243,72 @@ void crDrawN(ID3D11DeviceContext *c, UINT count, UINT first) {
 }
 void crDraw3(ID3D11DeviceContext *c, UINT first) { crDrawN(c, 3, first); }
 
+// what is bound when a pass of ours begins, put back after it; between the two: one triangle, no blending
+struct CrBound {
+    ID3D11RenderTargetView *oRT[8] = {};
+    ID3D11DepthStencilView *oDSV = nullptr;
+    ID3D11BlendState *oBlend = nullptr;
+    ID3D11DepthStencilState *oDS = nullptr;
+    ID3D11RasterizerState *oRS = nullptr;
+    ID3D11InputLayout *oIL = nullptr;
+    ID3D11VertexShader *oVS = nullptr;
+    ID3D11PixelShader *oPS = nullptr;
+    ID3D11GeometryShader *oGS = nullptr;
+    ID3D11HullShader *oHS = nullptr;
+    ID3D11DomainShader *oDom = nullptr;
+    ID3D11ShaderResourceView *oSRV[2] = {};
+    D3D11_PRIMITIVE_TOPOLOGY oTopo;
+    D3D11_VIEWPORT oVP[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    UINT oVPN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, oMask = 0, oRef = 0;
+    float oFactor[4];
+    explicit CrBound(ID3D11DeviceContext *c) {
+        c->OMGetRenderTargets(8, oRT, &oDSV);
+        c->OMGetBlendState(&oBlend, oFactor, &oMask);
+        c->OMGetDepthStencilState(&oDS, &oRef);
+        c->RSGetState(&oRS);
+        c->RSGetViewports(&oVPN, oVP);
+        c->IAGetInputLayout(&oIL);
+        c->IAGetPrimitiveTopology(&oTopo);
+        c->VSGetShader(&oVS, nullptr, nullptr);
+        c->PSGetShader(&oPS, nullptr, nullptr);
+        c->GSGetShader(&oGS, nullptr, nullptr);
+        c->HSGetShader(&oHS, nullptr, nullptr);
+        c->DSGetShader(&oDom, nullptr, nullptr);
+        c->PSGetShaderResources(0, 2, oSRV);
+
+        const float one[4] = {1, 1, 1, 1};
+        c->IASetInputLayout(nullptr);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_crVS, nullptr, 0);
+        c->GSSetShader(nullptr, nullptr, 0);
+        c->HSSetShader(nullptr, nullptr, 0);
+        c->DSSetShader(nullptr, nullptr, 0);
+        c->OMSetBlendState(g_crBlend, one, 0xffffffff);
+        c->OMSetDepthStencilState(g_crDepth, 0);
+        c->RSSetState(g_crRaster);
+    }
+    void back(ID3D11DeviceContext *c) {
+        ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, oRT, oDSV);
+        if (oVPN) ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, oVPN, oVP);
+        c->PSSetShaderResources(0, 2, oSRV);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, oVS, nullptr, 0);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, oPS, nullptr, 0);
+        c->GSSetShader(oGS, nullptr, 0);
+        c->HSSetShader(oHS, nullptr, 0);
+        c->DSSetShader(oDom, nullptr, 0);
+        c->OMSetBlendState(oBlend, oFactor, oMask);
+        c->OMSetDepthStencilState(oDS, oRef);
+        c->RSSetState(oRS);
+        c->IASetInputLayout(oIL);
+        c->IASetPrimitiveTopology(oTopo);
+        for (ID3D11RenderTargetView *v : oRT)
+            if (v) v->Release();
+        IUnknown *rel[] = {oDSV, oBlend, oDS, oRS, oIL, oVS, oPS, oGS, oHS, oDom, oSRV[0], oSRV[1]};
+        for (IUnknown *u : rel)
+            if (u) u->Release();
+    }
+};
+
 // part: the cross-hair's part of the HUD picture (w x h), readable by a shader. crossTex: the cross-hair's image
 // (w x h). hudTex: the HUD layer's image; the part lies at x0, y0 in it. fmt: both images' format.
 bool crossSplit(ID3D11DeviceContext *c, ID3D11ShaderResourceView *part, ID3D11Texture2D *crossTex,
@@ -237,47 +332,7 @@ bool crossSplit(ID3D11DeviceContext *c, ID3D11ShaderResourceView *part, ID3D11Te
         told = true;
         return false;
     }
-    // what is bound now
-    ID3D11RenderTargetView *oRT[8] = {};
-    ID3D11DepthStencilView *oDSV = nullptr;
-    ID3D11BlendState *oBlend = nullptr;
-    ID3D11DepthStencilState *oDS = nullptr;
-    ID3D11RasterizerState *oRS = nullptr;
-    ID3D11InputLayout *oIL = nullptr;
-    ID3D11VertexShader *oVS = nullptr;
-    ID3D11PixelShader *oPS = nullptr;
-    ID3D11GeometryShader *oGS = nullptr;
-    ID3D11HullShader *oHS = nullptr;
-    ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV = nullptr;
-    D3D11_PRIMITIVE_TOPOLOGY oTopo;
-    D3D11_VIEWPORT oVP[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-    UINT oVPN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, oMask = 0, oRef = 0;
-    float oFactor[4];
-    c->OMGetRenderTargets(8, oRT, &oDSV);
-    c->OMGetBlendState(&oBlend, oFactor, &oMask);
-    c->OMGetDepthStencilState(&oDS, &oRef);
-    c->RSGetState(&oRS);
-    c->RSGetViewports(&oVPN, oVP);
-    c->IAGetInputLayout(&oIL);
-    c->IAGetPrimitiveTopology(&oTopo);
-    c->VSGetShader(&oVS, nullptr, nullptr);
-    c->PSGetShader(&oPS, nullptr, nullptr);
-    c->GSGetShader(&oGS, nullptr, nullptr);
-    c->HSGetShader(&oHS, nullptr, nullptr);
-    c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 1, &oSRV);
-
-    const float one[4] = {1, 1, 1, 1};
-    c->IASetInputLayout(nullptr);
-    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_crVS, nullptr, 0);
-    c->GSSetShader(nullptr, nullptr, 0);
-    c->HSSetShader(nullptr, nullptr, 0);
-    c->DSSetShader(nullptr, nullptr, 0);
-    c->OMSetBlendState(g_crBlend, one, 0xffffffff);
-    c->OMSetDepthStencilState(g_crDepth, 0);
-    c->RSSetState(g_crRaster);
+    CrBound bound(c);
     c->PSSetShaderResources(0, 1, &part);
     for (int pass = 0; pass < 2; ++pass) {
         ID3D11RenderTargetView *rt = pass ? vHud : vCross;
@@ -288,24 +343,27 @@ bool crossSplit(ID3D11DeviceContext *c, ID3D11ShaderResourceView *part, ID3D11Te
         crDraw3(c, lin[pass] ? 3 : 0);
     }
 
-    // back
-    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, oRT, oDSV);
-    if (oVPN) ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, oVPN, oVP);
-    c->PSSetShaderResources(0, 1, &oSRV);
-    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, oVS, nullptr, 0);
-    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, oPS, nullptr, 0);
-    c->GSSetShader(oGS, nullptr, 0);
-    c->HSSetShader(oHS, nullptr, 0);
-    c->DSSetShader(oDom, nullptr, 0);
-    c->OMSetBlendState(oBlend, oFactor, oMask);
-    c->OMSetDepthStencilState(oDS, oRef);
-    c->RSSetState(oRS);
-    c->IASetInputLayout(oIL);
-    c->IASetPrimitiveTopology(oTopo);
-    for (ID3D11RenderTargetView *v : oRT)
-        if (v) v->Release();
-    IUnknown *rel[] = {oDSV, oBlend, oDS, oRS, oIL, oVS, oPS, oGS, oHS, oDom, oSRV};
-    for (IUnknown *u : rel)
-        if (u) u->Release();
+    bound.back(c);
+    return true;
+}
+
+// A paused battle's menu without the HUD under it: now, the HUD's picture with the menu, and kept, the last one
+// before the pause (both readable by a shader, of one size), into the layer's image dst.
+bool crossMenu(ID3D11DeviceContext *c, ID3D11ShaderResourceView *now, ID3D11ShaderResourceView *kept,
+               ID3D11Texture2D *dst, UINT w, UINT h) {
+    if (g_crState == 0) g_crState = crCreate() ? 1 : -1;
+    if (g_crState != 1) return false;
+    bool lin = false;
+    ID3D11RenderTargetView *rt = crView(dst, &lin);
+    if (!rt) return false;
+    CrBound bound(c);
+    ID3D11ShaderResourceView *sv[2] = {now, kept};
+    c->PSSetShaderResources(0, 2, sv);
+    D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rt, nullptr);
+    ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_crPS[2], nullptr, 0);
+    crDraw3(c, lin ? 3 : 0);
+    bound.back(c);
     return true;
 }

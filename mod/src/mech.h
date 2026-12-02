@@ -34,6 +34,7 @@ int mechDraw(ID3D11DeviceContext *c, bool indexed, UINT count, UINT start, INT b
 static inline bool mechMeasuring() { return g_camInMain && (g_camPassEye == 0 || g_camPassEye == 1); }
 // inBattle: the main camera is drawn with head tracking; zoomed: its projection is not the wide one
 void mechOnPresent(bool inBattle, bool zoomed);
+void mechSwayStep();
 struct MechValues {
     float cockpitScale, seatFwd, seatUp, panelX, panelY, panelDist, panelScale;
 };
@@ -42,4 +43,6 @@ bool mechValues(const MechValues &g, MechValues *out, const char **how);
 // the values in use become this cockpit's own ("set by hand"); false: no cockpit is known now
 bool mechStore(const MechValues &v);
 
+// mw4hook's own interface: the profile by the mech's name; false: the game does not tell the name yet
+bool mechByName();
 #endif // MW4VR_MECH_H

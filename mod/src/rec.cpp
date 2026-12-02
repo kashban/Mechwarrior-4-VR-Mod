@@ -121,6 +121,7 @@ struct RecDraw {
 };
 static RecImage g_recImg[REC_IMAGES];
 static bool g_recNow; // this frame's picture goes into the video
+static XrSwapchain g_recScreen = XR_NULL_HANDLE; // this frame's flat screen, where it is not in the eyes' swap chains
 static int g_recSlot;
 static long long g_recTick, g_recLastTick;
 static ID3D11VertexShader *g_recVS;
@@ -299,8 +300,18 @@ static void recDraw(ID3D11DeviceContext *c, UINT n, UINT first) {
 
 bool recRunning() { return g_recState.load() == REC_RUNNING; }
 
+// a layer shows the game's whole picture (the eyes' images as a screen, or a screen of its own): not one of the HUD's
+static bool recWhole(XrSwapchain sc) {
+    return sc == g_vr.sc[0] || sc == g_vr.sc[1] || (sc == g_recScreen && sc != XR_NULL_HANDLE);
+}
+
+void recScreen(XrSwapchain sc) {
+    if (g_recNow) g_recScreen = sc;
+}
+
 bool recBegin() {
     g_recNow = false;
+    g_recScreen = XR_NULL_HANDLE;
     if (g_recState.load() != REC_RUNNING) return false;
     const long long tick = mcRecTick(recNow(), g_recSet.fps);
     if (tick <= g_recLastTick) return false; // the video's clock has no new picture yet
@@ -406,7 +417,8 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
         g_recFovKnown = true;
     } else {
         proj = nullptr;
-        const bool ref = g_vrTracking && g_vr.haveRef;
+        // (with mw4hook's interface every screen stands before the seat's reference, the fixed screen too)
+        const bool ref = (g_vrTracking || g_apiMode) && g_vr.haveRef;
         const XrQuaternionf q = ref ? g_vr.ref.orientation : XrQuaternionf{0, 0, 0, 1};
         const XrVector3f p = ref ? g_vr.ref.position : XrVector3f{0, 0, 0};
         for (int e = 0; e < 2; ++e) {
@@ -424,7 +436,7 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
         for (uint32_t i = 0; i < n; ++i) {
             if (layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
             const XrCompositionLayerQuad &q = *(const XrCompositionLayerQuad *)layers[i];
-            if (q.subImage.swapchain != g_vr.sc[0] && q.subImage.swapchain != g_vr.sc[1]) continue;
+            if (!recWhole(q.subImage.swapchain)) continue;
             if (q.eyeVisibility == XR_EYE_VISIBILITY_LEFT && e != 0) continue;
             if (q.eyeVisibility == XR_EYE_VISIBILITY_RIGHT && e != 1) continue;
             const XrPosef &ev = view[e];
@@ -478,7 +490,7 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
                 if (q.eyeVisibility == XR_EYE_VISIBILITY_LEFT && e != 0) continue;
                 if (q.eyeVisibility == XR_EYE_VISIBILITY_RIGHT && e != 1) continue;
                 // (rec_hud=0: the eyes' pictures alone - and a menu's screen, which is made of them)
-                const bool ofEyes = q.subImage.swapchain == g_vr.sc[0] || q.subImage.swapchain == g_vr.sc[1];
+                const bool ofEyes = recWhole(q.subImage.swapchain);
                 if (!g_recSet.hud && !ofEyes) continue;
                 ID3D11Texture2D *tex = recImageOf(q.subImage.swapchain);
                 if (!tex || !recUv(tex, q.subImage.imageRect, uv, &linear)) continue;
@@ -1148,7 +1160,7 @@ static void recStart() {
     }
     if (!why) {
         // each eye as it is rendered - smaller only where the encoder's picture would be too wide; even sizes
-        UINT w = g_vr.w, h = g_vr.h;
+        UINT w = g_vr.eyeW, h = g_vr.eyeH;
         if (w > REC_MAX_SIDE || h > REC_MAX_SIDE) {
             const float k = (float)REC_MAX_SIDE / (float)max(w, h);
             w = (UINT)(w * k), h = (UINT)(h * k);

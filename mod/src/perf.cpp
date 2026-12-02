@@ -8,6 +8,7 @@
 
 bool g_perfOn;
 LONGLONG g_perfAcc[PF_N];
+volatile LONG g_perfEye = -1;
 static FILE *g_perfCsv;
 static LONGLONG g_perfLast;
 static double g_perfUs = 1.0; // microseconds a tick
@@ -24,7 +25,7 @@ void perfStart(bool sampling) {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     g_perfUs = 1e6 / (double)f.QuadPart;
-    fprintf(g_perfCsv, "frame,t,us,eye0,eye1,ours,wait,sys,grab,hook,d3d,map,exec,scwait,screl,endf,draws,seated,outside,menu\n");
+    fprintf(g_perfCsv, "frame,t,us,eye0,eye1,ours,wait,sys,grab,hook,d3d,map,exec,scwait,screl,endf,draws,seated,outside,menu,api\n");
     g_perfLast = perfNow();
     g_perfOn = true;
     logf("perf: a line for every frame goes to mw4vr_perf.csv");
@@ -107,7 +108,9 @@ static DWORD WINAPI perfSampler(void *) {
         if (th && g_perfT > 2 && g_mechSeated && !g_mechSeat.outside && !g_menuMode) {
             CONTEXT c = {};
             c.ContextFlags = CONTEXT_CONTROL;
-            int k = g_camPassEye == 0 ? 0 : g_camPassEye == 1 ? 1 : 2;
+            // (on mw4hook's interface api.cpp tells which eye the renderer draws)
+            const int eye = g_apiMode ? (int)g_perfEye : g_camPassEye;
+            int k = eye == 0 ? 0 : eye == 1 ? 1 : 2;
             if (SuspendThread(th) != (DWORD)-1) {
                 BOOL ok = GetThreadContext(th, &c);
                 ResumeThread(th);
@@ -146,7 +149,8 @@ void perfFrame(float t) {
         fprintf(g_perfCsv, ",%.0f", (double)a * g_perfUs);
         a = 0;
     }
-    fprintf(g_perfCsv, ",%ld,%d,%d,%d\n", d, g_mechSeated ? 1 : 0, g_mechSeat.outside ? 1 : 0, g_menuMode ? 1 : 0);
+    fprintf(g_perfCsv, ",%ld,%d,%d,%d,%d\n", d, g_mechSeated ? 1 : 0, g_mechSeat.outside ? 1 : 0, g_menuMode ? 1 : 0,
+            g_apiMode ? 1 : 0);
     g_perfLast = now;
     if ((g_frame & 63) == 0) fflush(g_perfCsv);
 }

@@ -15,6 +15,17 @@ import json
 import sys
 
 PARTS = ['us', 'eye0', 'eye1', 'grab', 'ours_only', 'wait', 'sys', 'rest', 'hook_only', 'd3d', 'map', 'exec', 'draws']
+# mw4hook's interface (the record's column api): the renderer draws both eyes itself - no hooks of ours, no
+# pictures copied, and the system's Present is not ours to time
+API_PARTS = ['us', 'eye0', 'eye1', 'ours_only', 'wait', 'rest']
+API_NAMES = {
+    'us': 'the frame',
+    'eye0': 'left eye (and what both share)',
+    'eye1': 'right eye',
+    'ours_only': 'our work in the callbacks',
+    'wait': 'waiting for the headset',
+    'rest': 'the renderer beside the eyes',
+}
 NAMES = {
     'us': 'the frame',
     'eye0': "left eye's pass",
@@ -50,6 +61,11 @@ def read(path: str, t0: float, t1: float) -> list[dict[str, float]]:
     return rows
 
 
+def is_api(rows: list[dict[str, float]]) -> bool:
+    """The run was on mw4hook's interface (older records have no such column: the mod's own way)."""
+    return bool(rows) and all(r.get('api', 0) > 0 for r in rows)
+
+
 def summary(rows: list[dict[str, float]]) -> dict[str, dict[str, float]]:
     out = {}
     for p in PARTS:
@@ -79,13 +95,15 @@ def main() -> int:
     if a.json:
         json.dump({'frames': len(rows), 'parts': s}, sys.stdout, indent=1)
         return 0
-    print(f'{len(rows)} frames in the mech, {1e6 / s["us"]["mean"]:.1f} a second')
-    print(f'{"":28}{"mean":>8}{"median":>8}{"p95":>8}{"p99":>8}')
-    for p in PARTS:
+    api = is_api(rows)
+    names = API_NAMES if api else NAMES
+    print(f'{len(rows)} frames in the mech, {1e6 / s["us"]["mean"]:.1f} a second' + (" (mw4hook's interface)" if api else ''))
+    print(f'{"":32}{"mean":>8}{"median":>8}{"p95":>8}{"p99":>8}')
+    for p in API_PARTS if api else PARTS:
         k = 1.0 if p == 'draws' else 1e-3
         fmt = '{:8.0f}' if p == 'draws' else '{:8.2f}'
         print(
-            f'{NAMES[p]:28}'
+            f'{names[p]:32}'
             + ''.join(fmt.format(s[p][q] * k) for q in ('mean', 'median', 'p95', 'p99'))
             + ('' if p == 'draws' else '  ms')
         )

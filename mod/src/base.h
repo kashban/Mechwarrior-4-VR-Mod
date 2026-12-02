@@ -4,7 +4,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11_3.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <d3d11shader.h>
 #include <share.h>

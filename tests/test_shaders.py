@@ -44,9 +44,10 @@ class Sources(unittest.TestCase):
         self.assertEqual(hlsl_in('eye_tl_vs.h').strip(), read('eye_tl_vs.hlsl').strip())
 
     def test_every_compile_call_is_known(self):
-        self.assertEqual(sorted(compile_calls()), [('g_crHlsl', 'ps_cross', 'ps_5_0'), ('g_crHlsl', 'ps_rest', 'ps_5_0'), ('g_crHlsl', 'vs', 'vs_5_0'),
+        self.assertEqual(sorted(compile_calls()), [('g_crHlsl', 'ps_cross', 'ps_5_0'), ('g_crHlsl', 'ps_menu', 'ps_5_0'), ('g_crHlsl', 'ps_rest', 'ps_5_0'), ('g_crHlsl', 'vs', 'vs_5_0'),
                                                  ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),
-                                                 ('g_maskHlsl', 'ps', 'ps_5_0'), ('g_maskHlsl', 'ps_arm', 'ps_5_0'), ('g_maskHlsl', 'ps_obj', 'ps_5_0'),
+                                                 ('g_maskHlsl', 'ps', 'ps_5_0'), ('g_maskHlsl', 'ps_arm', 'ps_5_0'), ('g_maskHlsl', 'ps_move', 'ps_5_0'),
+                                                 ('g_maskHlsl', 'ps_obj', 'ps_5_0'),
                                                  ('g_maskHlsl', 'vs', 'vs_5_0'), ('g_maskHlsl', 'vs_arm', 'vs_5_0'), ('g_maskHlsl', 'vs_obj', 'vs_5_0'),
                                                  ('g_recHlsl', 'ps', 'ps_5_0'), ('g_recHlsl', 'vs', 'vs_5_0'),
                                                  ('g_turnHlsl', 'ps', 'ps_5_0'), ('g_turnHlsl', 'vs', 'vs_5_0')])
