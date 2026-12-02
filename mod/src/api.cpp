@@ -279,6 +279,13 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
 
 static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, void *) {
     if (!info) return;
+    if (g_dbg && g_frame % 600 == 450) { // [debug] level=1: now and then a frame's phases in their order
+        static LONGLONG t0;
+        const LONGLONG now = perfNow();
+        if (phase == MW4_FRAME_BEGIN) t0 = now;
+        logf("api: frame %u: phase %d, eye %d, %.2f ms after the frame began (thread %lu)", g_frame, (int)phase, eye,
+             (double)(now - t0) * 1000 / (double)perfFreq(), GetCurrentThreadId());
+    }
     if (phase == MW4_FRAME_BEGIN) {
         {
             PerfScope perf(PF_OURS);

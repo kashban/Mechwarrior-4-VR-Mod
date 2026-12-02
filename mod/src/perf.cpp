@@ -38,7 +38,12 @@ void perfStart(bool sampling) {
 // (offsets from the module's base - to be looked up in a disassembly).
 static HANDLE g_perfThread; // the render thread (the one that presents)
 static std::mutex g_perfSampleMx;
-static std::vector<uint32_t> g_perfSamples[3]; // by where the frame is: the left eye's pass, the right's, elsewhere
+// A sample stands for the time since the one before it, not for one count: the samples are not evenly apart (the
+// sampler's own rhythm below; a thread that cannot be stopped at once is sampled when it can).
+struct PerfSample {
+    uint32_t ip, us;
+};
+static std::vector<PerfSample> g_perfSamples[3]; // by where the frame is: the left eye's pass, the right's, elsewhere
 static float g_perfT = -1;
 
 static void perfDump() {
@@ -56,7 +61,7 @@ static void perfDump() {
                             (HMODULE)me.modBaseAddr == g_self ? "MW4VR (this mod)" : narrow(me.szModule)});
         CloseHandle(snap);
     }
-    std::vector<uint32_t> s[3];
+    std::vector<PerfSample> s[3];
     {
         std::lock_guard<std::mutex> lk(g_perfSampleMx);
         for (int k = 0; k < 3; ++k) s[k] = g_perfSamples[k];
@@ -65,9 +70,11 @@ static void perfDump() {
     if (!f) return;
     static const char *where[3] = {"left eye's pass", "right eye's pass", "elsewhere in the frame"};
     for (int k = 0; k < 3; ++k) {
-        std::unordered_map<std::string, unsigned> byMod;
-        std::unordered_map<std::string, std::unordered_map<uint32_t, unsigned>> byPlace;
-        for (uint32_t ip : s[k]) {
+        std::unordered_map<std::string, uint64_t> byMod;
+        std::unordered_map<std::string, std::unordered_map<uint32_t, uint64_t>> byPlace;
+        uint64_t all = 0;
+        for (const PerfSample &sm : s[k]) {
+            const uint32_t ip = sm.ip;
             std::string name = "(no module)";
             uint32_t off = ip;
             for (const Mod &m : mods)
@@ -75,25 +82,27 @@ static void perfDump() {
                     name = m.name, off = (uint32_t)(ip - m.base);
                     break;
                 }
-            ++byMod[name];
-            ++byPlace[name][off >> 8];
+            byMod[name] += sm.us;
+            byPlace[name][off >> 8] += sm.us;
+            all += sm.us;
         }
-        fprintf(f, "== %s: %u samples\n", where[k], (unsigned)s[k].size());
-        std::vector<std::pair<unsigned, std::string>> order;
+        fprintf(f, "== %s: %u samples, %.1f s (the shares are of the time)\n", where[k], (unsigned)s[k].size(),
+                (double)all / 1e6);
+        if (!all) all = 1;
+        std::vector<std::pair<uint64_t, std::string>> order;
         order.reserve(byMod.size());
         for (auto &m : byMod) order.push_back({m.second, m.first});
         std::sort(order.rbegin(), order.rend());
         for (size_t i = 0; i < order.size() && i < 12; ++i) {
-            fprintf(f, "%6.1f %%  %s\n", 100.0 * order[i].first / (double)max((size_t)1, s[k].size()),
-                    order[i].second.c_str());
+            fprintf(f, "%6.1f %%  %s\n", 100.0 * (double)order[i].first / (double)all, order[i].second.c_str());
             if (i >= 5) continue;
-            std::vector<std::pair<unsigned, uint32_t>> places;
+            std::vector<std::pair<uint64_t, uint32_t>> places;
             places.reserve(byPlace[order[i].second].size());
             for (auto &pl : byPlace[order[i].second]) places.push_back({pl.second, pl.first});
             std::sort(places.rbegin(), places.rend());
             for (size_t j = 0; j < places.size() && j < 24; ++j)
-                fprintf(f, "            %5.1f %%  +0x%06x\n",
-                        100.0 * places[j].first / (double)max((size_t)1, s[k].size()), places[j].second << 8);
+                fprintf(f, "            %5.1f %%  +0x%06x\n", 100.0 * (double)places[j].first / (double)all,
+                        places[j].second << 8);
         }
     }
     fclose(f);
@@ -101,8 +110,22 @@ static void perfDump() {
 
 static DWORD WINAPI perfSampler(void *) {
     ULONGLONG lastDump = GetTickCount64();
+    // Between two samples a time of its own each, 0.3 to 2.3 ms, by a timer finer than the system's tick: with
+    // Sleep(1) the sampler wakes with the system's tick, as a render thread does that has waited for something.
+    // (Looked for as the cause when, on mw4hook's interface, a fifth of the samples lay in the left eye and the
+    // table told three fifths of the frame for it. It was not: the samples were right, the table was wrong - the
+    // camera hook of the mod's own way ran there too and timed the whole camera pass as the left eye's, vr.cpp.)
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                          TIMER_ALL_ACCESS);
+    uint32_t seed = 2463534242u;
+    LONGLONG last = perfNow(); // when the sample before was taken
     for (;;) {
-        Sleep(1);
+        seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)(3000 + seed % 20000); // (100 ns each, from now)
+        if (!timer || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) ||
+            WaitForSingleObject(timer, 100) != WAIT_OBJECT_0)
+            Sleep(1);
         HANDLE th = g_perfThread;
         // in the mech, in a battle that runs: the test plan's clock is past its first two seconds
         if (th && g_perfT > 2 && g_mechSeated && !g_mechSeat.outside && !g_menuMode) {
@@ -114,11 +137,16 @@ static DWORD WINAPI perfSampler(void *) {
             if (SuspendThread(th) != (DWORD)-1) {
                 BOOL ok = GetThreadContext(th, &c);
                 ResumeThread(th);
-                if (ok) {
+                const LONGLONG now = perfNow();
+                const double us = (double)(now - last) * g_perfUs;
+                last = now;
+                if (ok) { // (more than a tenth of a second: not a part of a frame)
                     std::lock_guard<std::mutex> lk(g_perfSampleMx);
-                    g_perfSamples[k].push_back((uint32_t)c.Eip);
+                    g_perfSamples[k].push_back({(uint32_t)c.Eip, (uint32_t)(us < 100000 ? us : 0)});
                 }
             }
+        } else {
+            last = perfNow();
         }
         if (GetTickCount64() - lastDump > 5000) {
             lastDump = GetTickCount64();

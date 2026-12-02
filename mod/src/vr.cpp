@@ -348,7 +348,10 @@ static void vrReadIni() {
     g_vr.ipd = (float)_wtof(b);
     g_vr.tracking = GetPrivateProfileIntW(L"vr", L"tracking", 1, p.c_str()) != 0;
     g_srcCam = g_vr.tracking && GetPrivateProfileIntW(L"vr", L"source_camera", 1, p.c_str()) != 0;
-    if (g_srcCam && !g_camHooked) camInstall();
+    // (Not beside mw4hook's interface: nothing of the mod's own way may run there. The hook was installed all
+    // the same and timed the game's whole camera pass as the left eye's - a performance run's table told 10 ms
+    // for an eye that takes 4.)
+    if (g_srcCam && !g_camHooked && !g_apiMode) camInstall();
     GetPrivateProfileStringW(L"vr", L"cockpit_scale", L"1.0", b, 64, p.c_str());
     g_vr.cockpitScale = (float)_wtof(b);
     if (g_vr.cockpitScale <= 0) g_vr.cockpitScale = 1;

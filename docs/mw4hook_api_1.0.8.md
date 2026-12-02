@@ -411,5 +411,23 @@ plan, `[debug] level=1`, one run each):
 - With the wait for the graphics card at the frame's beginning - the first try - it was 33.9 at 4000: the card
   stood idle while the game made the next frame.
 - The judged test run through Virtual Desktop with `world_turn` on: 24 of 24, with the fence too.
+- **Where a frame's time goes, and a wrong table mended** (2026-12-02, 120 Hz, the game at 55 pictures a second):
+  the performance run's table told 10 ms for the left eye, the sampler a fifth of its samples there. The sampler
+  was right. The camera hook of the mod's own way was installed beside the interface (`vrReadIni` installed it
+  whenever `source_camera` is on) and timed the game's whole camera pass as the left eye's, on top of the
+  interface's own times. It is not installed there any more - nothing of the mod's own way runs beside the
+  interface now, as the SDK asks -, and the judged run still passes 24 of 24. Table and samples agree since:
+
+  | Part of a frame of 18.0 ms | ms | Samples' share of the time |
+  |---|---|---|
+  | The left eye, with what both eyes share (`FRAME_BEGIN` to its `EYE_DONE`) | 4.1 | 22 % |
+  | The right eye | 2.3 | 13 % |
+  | Our work in the callbacks, the wait for the headset | 0.9, 0.3 | |
+  | The renderer beside the eyes (HUD, small cameras, `Present`, the game's own work) | 10.5 | 65 % together |
+
+  Of the time beside the eyes 84 % is the render thread waiting in `ntdll.dll` (three quarters at one place):
+  the processor's part of a frame is some 7 ms, the rest it waits - for the graphics card, by all that was
+  measured above (the card's 14.7 ms a frame). What it waits in is not named yet.
+  `[debug] level=1` logs every 600th frame's phases with their times.
 - Not seen in the headset by an eye yet. And in the test's run the mod's own way (`api=0`, this branch and v11.101
   as released alike) turned nothing on: no mask in any frame, the camera's way never known - not looked into.
