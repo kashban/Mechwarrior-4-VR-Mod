@@ -31,6 +31,14 @@ void maskCleared(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv, float dept
 // rigid object's shader its matrix into clip space for this frame and the last (replay.cpp keeps what the game
 // writes, with [vr] replay_right 1 or 2): an object whose two do not fit the camera's own way has moved, and what
 // lies about it in the picture, at its distance, stays as it was drawn - the mask says cockpit there.
+// Such a thing is not the cockpit, though: the thread carries it on by its own way (vr.cpp). The mask tells which
+// thing a pixel is of - MASK_OBJ0 + (its number + 0.5) * MASK_OBJ_STEP, MASK_OBJS numbers; things that go the same
+// way share one - and maskObjects tells each number's way. A thing beyond the numbers is the cockpit's (1).
+static const float MASK_OBJ0 = 0.9925f, MASK_OBJ_STEP = 0.00025f;
+enum { MASK_OBJS = 28 };
+// this frame's moving things, for the thread: for each number its way in the world since the frame before, in the
+// view's axes as the runtime has them (x right, y up, z back), and its distance. Told: how many (0: not known)
+int maskObjects(float (*out)[4]);
 // view.cpp: the main camera's world -> clip matrix of the pass that runs (an eye's)
 void maskView(const float *w);
 // draws.cpp: a DrawIndexed of the game's, before it is passed on

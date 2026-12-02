@@ -198,6 +198,21 @@ static inline double mcObjMoved(const McM4 &k, const float *toClip, const float 
     const double s = fmax(fabs(q[3]), 1.0);
     return fmax(fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1])), fabs(p[3] - q[3])) / s;
 }
+// And which way it went: the object's way in the world from the last frame to this one, in this frame's view
+// axes as the runtime has them (x right, y up, z back), in the world's units. p: this frame's projection
+// (mcProjFrom of the camera's world -> clip matrix); kinv = Wnow Wprev^-1 - with it the last frame's place of the
+// origin is told in this frame's clip space.
+static inline void mcObjWay(const McProj &p, const McM4 &kinv, const float *toClip, const float *prevToClip,
+                            float *out) {
+    const double c[4] = {toClip[3], toClip[7], toClip[11], toClip[15]};
+    const double q[4] = {prevToClip[3], prevToClip[7], prevToClip[11], prevToClip[15]};
+    double b[4];
+    for (int i = 0; i < 4; ++i)
+        b[i] = kinv.m[i * 4] * q[0] + kinv.m[i * 4 + 1] * q[1] + kinv.m[i * 4 + 2] * q[2] + kinv.m[i * 4 + 3] * q[3];
+    out[0] = (float)(((c[0] - p.j0 * c[3]) - (b[0] - p.j0 * b[3])) / p.p00);
+    out[1] = (float)(((c[1] - p.j1 * c[3]) - (b[1] - p.j1 * b[3])) / p.p11);
+    out[2] = (float)-(c[3] - b[3]);
+}
 // the same in floats alone (many matrices a frame: the instances): out = k f; out must not be k or f
 static inline void mcM4MulF(const float *k, const float *f, float *out) {
     for (int i = 0; i < 4; ++i)

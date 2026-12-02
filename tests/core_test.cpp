@@ -2346,6 +2346,21 @@ static void testTurn() {
         NEAR((float)mcObjMoved(k, to, prevWent), 0.05f);
         const float none[16] = {};
         CHECK(!mcM4InvView(none, &inv));
+        // which way: half a unit to the right; one that came 2 nearer and 1 up: z back, so +2
+        McM4 invP;
+        CHECK(mcM4InvView(Wp, &invP));
+        const McM4 kinv = mcM4Mul(mcM4OfFloats(Wn), invP);
+        const McProj pr = mcProjFrom(Wn);
+        float way[3];
+        mcObjWay(pr, kinv, to, prevWent, way);
+        NEAR(way[0], 0.5f), NEAR(way[1], 0), NEAR(way[2], 0);
+        mcObjWay(pr, kinv, to, prevStood, way);
+        NEAR(way[0], 0), NEAR(way[1], 0), NEAR(way[2], 0);
+        const float far2[16] = {1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 12, 0, 0, 0, 1};
+        float prevFar[16];
+        mcM4MulF(Wp, far2, prevFar);
+        mcObjWay(pr, kinv, to, prevFar, way);
+        NEAR(way[0], 0), NEAR(way[1], 1), NEAR(way[2], 2);
     }
     // how far on: the time ahead in parts of the frames' time
     NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
