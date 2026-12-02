@@ -250,6 +250,23 @@ What it does not do: other mechs and vehicles move in steps of the game's frames
 outside the player's own mech too; leaves drawn without depth still jump as the mech
 walks past; and what is nearer than 6 m is shifted as if it were 6 m away.
 
+With SteamVR (Steam Link to a Quest 3, 90 Hz, the same laptop; measured on 2026-12-02 on the map Concourse,
+the same mech, a battle each) it works as with Virtual Desktop - the thread ends 88 to 90 frames a second, the
+world is turned on in 550 to 720 of 900 periods - and costs more:
+
+| | lines an eye | the game's pictures a second | ms a picture |
+|---|---|---|---|
+| Virtual Desktop, `world_turn=1` | 2688 | 38 to 52 | 22.5 to 23.5 |
+| SteamVR, `world_turn=1` | 2536 | 25 to 34 | 29 to 33 |
+| SteamVR, `world_turn=0` | 2324 | 43 to 56 | 18 to 23 |
+
+The two SteamVR runs differ in their resolution (set by hand in between); with the pixels reckoned out, a
+picture takes about 23 ms without and 31 ms with - a quarter of the game's rate, where it was 2 to 5 pictures a
+second with Virtual Desktop. Why is not known (not measured: with it SteamVR gets 90 new pictures a second to
+put together and encode instead of 50). In the headset it is the better picture all the same: fewer pictures of
+the game, and no doubled edges. Without it SteamVR went to and fro between the full rate and half of it by
+itself (display periods of 11, 22 and 33 ms in turn).
+
 What Virtual Desktop does with a frame, found on the way: it takes a layer's pose only together with a new image
 of its swap chain; and it wants the pose the picture was drawn with - handed the head's pose of the frame instead
 (with the picture drawn for it or not), the view moves in steps of the game's frames.

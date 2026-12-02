@@ -197,7 +197,8 @@ half_rate=0
 ; from outside: world_outside, below.) A thread and a
 ; graphics device of the mod's own hand the frames to the headset then. 0 = every frame goes when the game has
 ; it: set that if the headset shows no picture or a worse one since this was added (it was tried with Virtual
-; Desktop only), or if the game makes as many pictures as the headset shows anyway. Read at the start.
+; Desktop and with SteamVR, where it costs the game about a quarter of its rate), or if the game makes as many
+; pictures as the headset shows anyway. Read at the start.
 ; (docs/PERFORMANCE.md; 2: the thread alone, nothing carried on - to compare)
 world_turn=1
 ; with world_turn: 1 = the cockpit is told from the world (by its depth) and stays where it is while the world

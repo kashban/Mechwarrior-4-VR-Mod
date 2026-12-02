@@ -202,8 +202,8 @@ Edges double as the mech turns                The game makes fewer pictures than
                               frames. Or a lower quality in the headset's software (the mod renders
                               at its resolution).
 No picture, or a worse one, since v11.101     world_turn=0 in mw4vr.ini: the frames go to the headset as
-                              before. (world_turn was tried with Virtual Desktop only - please
-                              report which headset and software it fails with.)
+                              before. (world_turn was tried with Virtual Desktop and SteamVR -
+                              please report which headset and software it fails with.)
 The water's reflections flicker               water_reflection=0.3 and water_reflection_scale=0.5 in
                               mw4hook.ini (the mirrored scene is drawn without anti-aliasing).
 Things vanish at the picture's edge           fov=130 in mw4hook.ini.
@@ -447,8 +447,8 @@ Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, 
                               den Bildern des Spiels weiter. Oder niedrigere Qualität in der
                               Software des Headsets (der Mod rendert in deren Auflösung).
 Kein Bild oder ein schlechteres seit v11.101  world_turn=0 in mw4vr.ini: Die Bilder gehen wie vorher ans
-                              Headset. (world_turn wurde nur mit Virtual Desktop erprobt - bitte
-                              melden, mit welchem Headset und welcher Software es scheitert.)
+                              Headset. (world_turn wurde mit Virtual Desktop und SteamVR erprobt -
+                              bitte melden, mit welchem Headset und welcher Software es scheitert.)
 Spiegelungen auf dem Wasser flimmern          water_reflection=0.3 und water_reflection_scale=0.5 in
                               mw4hook.ini (die gespiegelte Szene wird ohne Kantenglättung gezeichnet).
 Dinge verschwinden am Bildrand                fov=130 in mw4hook.ini.
