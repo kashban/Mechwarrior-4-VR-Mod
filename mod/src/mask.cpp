@@ -77,7 +77,7 @@ Texture2D<float4> mt : register(t1); // xy: this frame's place less the last fra
 cbuffer V : register(b2) {
     row_major float4x4 back; // this frame's clip space -> the last frame's, for what stands
     float4 mv;               // xy: the motion's texels a pixel; zw: one over the picture's size
-    float4 lim;              // x: how far apart in pixels counts as moved
+    float4 lim;              // x: how far apart in pixels counts as moved; y: the same for what is carried on
 };
 float4 ps_move(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
@@ -90,6 +90,23 @@ float4 ps_move(float4 p : SV_Position) : SV_Target {
     if (dot(off, off) < lim.x * lim.x) discard;
     return float4(1, 1, 1, 1);
 }
+// The same for the thread, which carries what moves on by its own way (mask.h, g_maskMv): into a picture half as
+// large, the way itself. p: the half picture's pixel - the four of the mask's it covers meet at twice its place.
+Texture2D<float> mk : register(t2); // the eye's mask, as made above
+float4 ps_mv(float4 p : SV_Position) : SV_Target {
+    float2 q = p.xy * 2;
+    if (mk.Load(int3(q, 0)) > 0.95) return float4(0, 0, 0, 0); // the cockpit, an arm
+    float d = zt.Load(int3(q * k.zw, 0));
+    if ((k.y > 0.5 ? d : 1 - d) < 0.000001) return float4(0, 0, 0, 0); // the sky
+    float2 uv = q * mv.zw;
+    float4 c = mul(back, float4(uv.x * 2 - 1, 1 - uv.y * 2, d, 1));
+    if (c.w <= 0) return float4(0, 0, 0, 0);
+    float2 was = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    float2 own = mt.Load(int3(q * mv.xy, 0)).xy - (uv - was);
+    float2 off = own / mv.zw;
+    if (dot(off, off) < lim.y * lim.y) return float4(0, 0, 0, 0);
+    return float4(own, 0, 1);
+}
 float4 ps_arm(VA i) : SV_Target {
     float v = i.a.y >= 1 ? 1 : i.a.y + i.a.z * min(1, 1 / max(i.a.x, 1));
     return float4(v, v, v, v);
@@ -100,6 +117,9 @@ bool g_maskOn;
 float g_maskOutRange;
 ID3D11Texture2D *g_maskZ[2];
 unsigned g_maskFrame[2] = {~0u, ~0u};
+ID3D11Texture2D *g_maskMv[2];
+unsigned g_maskMvFrame[2] = {~0u, ~0u};
+bool g_maskCarry;
 
 static ID3D11VertexShader *g_mkVS;
 static ID3D11PixelShader *g_mkPS;
@@ -428,6 +448,9 @@ float maskRange() { return g_cockpitRange * max(1.0f, g_vr.cockpitScale / 1.9f);
 
 static const float MK_MOVE_PX = 3.0f; // the renderer's motion: this far off the camera's own step is moved (pixels
                                       // of a picture 2576 wide)
+// The same for what the thread carries on: a thing just above goes on by next to nothing, so less will do - and
+// a slow thing is carried on too.
+static const float MK_CARRY_PX = 1.5f;
 static unsigned g_mkNoteFrame[2] = {~0u, ~0u}; // the frame a draw of the cockpit told the depth buffer in
 
 // The depth a view was last cleared to (draws.cpp). In the views from outside the game binds two depth buffers as
@@ -569,6 +592,7 @@ struct MkMove {
     float back[16]; // this frame's clip space -> the last frame's
 };
 static ID3D11PixelShader *g_mkMovePS;
+static ID3D11PixelShader *g_mkMvPS; // (null: what moves is not carried on - it stays, from outside)
 static ID3D11Buffer *g_mkMoveCB;
 static int g_mkMoveState;
 static bool mkMoveCreate() {
@@ -584,6 +608,19 @@ static bool mkMoveCreate() {
     bool ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
         g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_mkMovePS));
     code->Release();
+    code = nullptr, err = nullptr;
+    hr = g_compile(g_maskHlsl, sizeof(g_maskHlsl) - 1, "mask", nullptr, nullptr, "ps_mv", "ps_5_0", 1 << 15, 0, &code,
+                   &err);
+    if (FAILED(hr) || !code)
+        logf("mask: the shader for what moves, carried on, failed to compile (0x%08lx): %s", hr,
+             err ? (const char *)err->GetBufferPointer() : "");
+    if (err) err->Release();
+    if (SUCCEEDED(hr) && code) {
+        if (FAILED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_mkMvPS)))
+            g_mkMvPS = nullptr;
+        code->Release();
+    }
     D3D11_BUFFER_DESC cd = {};
     cd.ByteWidth = 96, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -630,12 +667,17 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
     // the near plane)
     // From outside the mech (a mission's intro, the views from outside) nothing is the cockpit - but the mech the
     // camera goes about stays like one, where that is asked for (g_maskOutRange).
-    if (mv && !seated && g_mkMoveState == 0) {
+    if (mv && g_mkMoveState == 0) {
         g_mkMoveState = mkMoveCreate() ? 1 : -1;
-        logf(g_mkMoveState == 1 ? "mask: from outside, what moves is told by the renderer's motion"
+        logf(g_mkMoveState == 1 ? "mask: what moves is told by the renderer's motion"
                                 : "mask: no shader for the renderer's motion - from outside the world is turned only");
     }
-    if (g_mkMoveState != 1 || seated) mv = nullptr;
+    if (g_mkMoveState != 1) mv = nullptr;
+    // What moves is carried on by the thread where it has textures for that (g_maskCarry) - from the seat too.
+    // Else, from outside, it stays as it was drawn: the mask says cockpit there.
+    const bool carry = mv && g_maskCarry && g_mkMvPS;
+    const MkMove *stay = mv && !seated && !carry ? mv : nullptr;
+    if (seated && !carry) mv = nullptr;
     const bool moves = !seated && (mv || maskMoveKnown());
     const float nd = !seated ? (!moves && g_maskOutRange > nearD ? nearD / g_maskOutRange : 2.0f)
                              : mw5Active() ? 0.8f : nearD / maskRange();
@@ -705,7 +747,7 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
 
     // What moves, from outside the mech, by the renderer's motion (mw4hook's interface)
     D3D11_MAPPED_SUBRESOURCE mm;
-    if (mv && SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkMoveCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mm))) {
+    if (stay && SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkMoveCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &mm))) {
         float v[24] = {};
         memcpy(v, mv->back, sizeof mv->back);
         v[16] = (float)mv->w / (float)ed.Width, v[17] = (float)mv->h / (float)ed.Height;
@@ -805,6 +847,60 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
         }
     }
 
+    // What moves, for the thread to carry on: its own way, into a picture half as large (mask.h, g_maskMv). Last:
+    // it reads the mask made above.
+    if (carry) {
+        static ID3D11Texture2D *mkOf[2];           // the mask its view is of
+        static ID3D11ShaderResourceView *mkSrv[2];
+        if (mkOf[e] != g_maskZ[e]) {
+            mkOf[e] = g_maskZ[e], mkSrv[e] = nullptr; // (a mask of another size: the old one and its view stay)
+            if (FAILED(g_dev->CreateShaderResourceView(g_maskZ[e], nullptr, &mkSrv[e]))) mkSrv[e] = nullptr;
+        }
+        D3D11_TEXTURE2D_DESC hd = {};
+        if (g_maskMv[e]) g_maskMv[e]->GetDesc(&hd);
+        const UINT hw = max(1u, ed.Width / 2), hh = max(1u, ed.Height / 2);
+        if (!g_maskMv[e] || hd.Width != hw || hd.Height != hh) {
+            D3D11_TEXTURE2D_DESC d = {};
+            d.Width = hw, d.Height = hh, d.MipLevels = 1, d.ArraySize = 1;
+            d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT, d.SampleDesc.Count = 1;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            g_maskMv[e] = nullptr;
+            if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_maskMv[e]))) g_maskMv[e] = nullptr;
+        }
+        ID3D11RenderTargetView *hrt = g_maskMv[e] ? (ID3D11RenderTargetView *)mkView(g_maskMv[e], false) : nullptr;
+        D3D11_MAPPED_SUBRESOURCE cm;
+        if (hrt && mkSrv[e] && SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkMoveCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &cm))) {
+            float v[24] = {};
+            memcpy(v, mv->back, sizeof mv->back);
+            v[16] = (float)mv->w / (float)ed.Width, v[17] = (float)mv->h / (float)ed.Height;
+            v[18] = 1.0f / (float)ed.Width, v[19] = 1.0f / (float)ed.Height;
+            v[20] = MK_MOVE_PX * (float)ed.Width / 2576.0f, v[21] = MK_CARRY_PX * (float)ed.Width / 2576.0f;
+            memcpy(cm.pData, v, sizeof v);
+            ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkMoveCB, 0);
+            const D3D11_VIEWPORT hvp = {0, 0, (float)hw, (float)hh, 0, 1};
+            ID3D11ShaderResourceView *none = nullptr;
+            ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &hrt, nullptr); // (the mask is read now)
+            ORIG(MkPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &hvp);
+            c->IASetInputLayout(nullptr);
+            c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_mkVS, nullptr, 0);
+            ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_mkMvPS, nullptr, 0);
+            c->OMSetBlendState(g_mkBlend, one, 0xffffffff);
+            c->OMSetDepthStencilState(g_mkDepth, 0);
+            c->RSSetState(g_mkRaster);
+            c->PSSetShaderResources(0, 1, &zv);
+            c->PSSetShaderResources(1, 1, &mv->srv);
+            c->PSSetShaderResources(2, 1, &mkSrv[e]);
+            ORIG(PFN_SetCB, c, VT_Ctx_PSSetConstantBuffers)(c, 0, 1, &g_mkCB);
+            ORIG(PFN_SetCB, c, VT_Ctx_PSSetConstantBuffers)(c, 2, 1, &g_mkMoveCB);
+            crDraw3(c, 0);
+            c->PSSetShaderResources(1, 1, &none);
+            c->PSSetShaderResources(2, 1, &none);
+            g_maskMvFrame[e] = g_frame;
+            g_mkApiMoveFrame = g_frame;
+        }
+    }
+
     // back
     c->IASetVertexBuffers(0, 1, &oVB, &oStride, &oOff);
     c->IASetIndexBuffer(oIB, oIFmt, oIOff);
@@ -852,7 +948,7 @@ void maskWriteApi(ID3D11DeviceContext *c, int e, ID3D11Texture2D *depth, ID3D11S
     ID3D11ShaderResourceView *&mSrv = mSrvOf[e];
     MkMove mv = {}, *move = nullptr;
     McM4 inv;
-    if (motion && worldToClip && !seated && wFrame[e] + 1 == g_frame && mcM4InvView(worldToClip, &inv)) {
+    if (motion && worldToClip && wFrame[e] + 1 == g_frame && mcM4InvView(worldToClip, &inv)) {
         D3D11_TEXTURE2D_DESC md;
         motion->GetDesc(&md);
         if (mTex != motion) {

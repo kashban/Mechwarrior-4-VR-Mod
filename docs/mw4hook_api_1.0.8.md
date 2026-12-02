@@ -379,6 +379,34 @@ disc about an object's origin. Measured in the third person (the mask read back,
 standing, nothing of the picture counts as moved (0.0 %); the mech walking and turning, 0.5 to 1.2 % - the mech.
 Not seen in the headset; what a moving thing uncovers behind it is not looked at.
 
+**What moves is carried on by its own way** (`[vr] world_move=1`, 2026-12-02; the laptop, RTX 4070, Virtual
+Desktop at 90 Hz and 2688 lines). Until here a thing that moves stayed as it was drawn from outside, and from the
+seat it was carried on as if it stood: other mechs, vehicles and helicopters doubled as they crossed the view.
+A first try on the mod's own way (branch `trial/object-motion`) told each moving object by a disc about its
+origin and failed in the headset - the parts' discs overlapped. Here the renderer's motion tells every pixel:
+
+- The game's side (`mask.cpp`, `ps_mv`): for each eye a picture half as large, 16 bit floats - a pixel's own
+  way, which is the renderer's motion less what the camera's own step makes of a point that stands at its depth
+  (more than 1.5 pixels of a picture 2576 wide, else nothing), and a 1 beside it. The cockpit and the arms are
+  left out. It goes to the thread in a shared texture beside the mask's.
+- The thread makes smaller copies of it once a frame (each half the one before: the ways times their share,
+  summed), and for every pixel of the picture shown looks where its picture was drawn - turned and shifted as
+  the world is, and if a moving thing was drawn there, that thing's way times the time since further back. The
+  way is the mean of what moves about the place (a copy a quarter as large), not the one pixel's; and such a
+  pixel is taken whole, not mixed from its neighbours - with each pixel's own way and mixed, the mech the camera
+  follows stood soft in the third person (seen in the headset).
+- Where nothing moved but something moves near by (the copy a sixteenth as large), the thing's front may have
+  come here: tried with the mean way there, taken if the place found is of a moving thing.
+- Where a thing has gone on from, the picture beside it stands in.
+
+Measured in recordings of the headset (a Mad Cat walking and turning by a plan, the headset lying): from the
+seat the world stands still in 8 % of the frames, in the third person in 12 % and the mech's jump from frame to
+frame is 3.0 px (4.6 as the game draws it); the game makes 30 to 37 pictures a second with it as without; what
+moves was carried on in 880 to 900 of 900 periods. In the headset: helicopters no longer double. Not seen in
+the headset: the soft mech mended (the headset showed its boundary's dialog that night; no recording).
+Not done: a moving thing slower than those 1.5 pixels a frame counts as standing; what is drawn without depth
+or through glass has no motion of its own.
+
 The mech's arms are in the mask since (their place in the picture with the view's axis where the headset has it;
 tested against the depth the renderer tells). `[debug] level=1` tells every 600 frames what the left eye's mask
 holds: in a Mad Cat looking ahead 43 to 66 % cockpit and no arm - its pods lie behind the seat -, the head turned

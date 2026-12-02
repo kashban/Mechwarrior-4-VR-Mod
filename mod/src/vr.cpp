@@ -46,12 +46,15 @@ struct TurnChain {
     int last;                            // the set copied into the runtime's image last (-1: none)
     // an eye's: the mask of its picture (mask.h) beside it, the same way (the runtime gets none of it)
     ID3D11Texture2D *zstage[TURN_SETS], *zopen[TURN_SETS];
+    // ... and what moves in it, with its own way (mask.h, g_maskMv), half as large
+    ID3D11Texture2D *vstage[TURN_SETS], *vopen[TURN_SETS];
 };
 static ID3D11Device *s_tdDev;
 static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
+static bool s_tMove;                 // [vr] world_move, as it was at the start: what moves is carried on by its own way
 static float s_tOutside;             // [vr] world_outside, as it was at the start: above 0, the views from outside
                                      // the mech are turned on with the camera too, but for what is nearer than this
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
@@ -78,6 +81,8 @@ static void turnChainDrop(XrSwapchain sc) {
         if (c->stage[i]) c->stage[i]->Release();
         if (c->zopen[i]) c->zopen[i]->Release();
         if (c->zstage[i]) c->zstage[i]->Release();
+        if (c->vopen[i]) c->vopen[i]->Release();
+        if (c->vstage[i]) c->vstage[i]->Release();
     }
     *c = {};
 }
@@ -124,6 +129,27 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
             if (!zok) {
                 logf("vr: world_turn - no shared texture for the cockpit's mask: the cockpit turns with the world");
                 g_maskOn = false;
+            }
+            // (what moves, for the thread to carry on: where the renderer tells its motion - mw4hook's interface)
+            if (zok && g_apiMode && s_tMove) {
+                D3D11_TEXTURE2D_DESC vd = d;
+                vd.Width = max(1u, d.Width / 2), vd.Height = max(1u, d.Height / 2);
+                vd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                IDXGIResource *vr2 = nullptr;
+                HANDLE vh = nullptr;
+                const bool vok =
+                    SUCCEEDED(g_dev->CreateTexture2D(&vd, nullptr, &c->vstage[i])) && c->vstage[i] &&
+                    SUCCEEDED(c->vstage[i]->QueryInterface(__uuidof(IDXGIResource), (void **)&vr2)) && vr2 &&
+                    SUCCEEDED(vr2->GetSharedHandle(&vh)) && vh &&
+                    SUCCEEDED(s_tdDev->OpenSharedResource(vh, __uuidof(ID3D11Texture2D), (void **)&c->vopen[i])) &&
+                    c->vopen[i];
+                if (vr2) vr2->Release();
+                if (vok) {
+                    g_maskCarry = true;
+                } else {
+                    logf("vr: world_turn - no shared texture for what moves: it is not carried on");
+                    s_tMove = false, g_maskCarry = false;
+                }
             }
         }
     }
@@ -578,6 +604,7 @@ static bool vrInitSized(UINT width, UINT height) {
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_mask", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tMove = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tOutside = (float)GetPrivateProfileIntW(L"vr", L"world_outside", 70, (g_dir + L"mw4vr.ini").c_str());
     if (!(s_tOutside >= 0 && s_tOutside <= 2000)) s_tOutside = 70;
     g_maskOutRange = s_tOutside; // (mask.cpp: from outside the mech, what is nearer stays)
@@ -1430,6 +1457,8 @@ struct TurnSet {
     bool turn;       // the mech's turn between the last two frames is known
     float step[4];   // that turn (core.h: mcTurnQuat)
     double dtMs;     // the time between the two frames
+    bool timed;      // ... is known for this frame
+    bool moves;      // what moves in the pictures is told with its own way (mask.h, g_maskMv)
     LONGLONG t;      // when the game began the frame of this picture (perfNow)
     XrPosef ref;     // the reference pose the picture is turned about
     unsigned shown;  // display periods this picture has been handed over for
@@ -1438,6 +1467,7 @@ struct TurnSet {
 struct TurnStats {
     LONGLONG t0, lastEnd;
     unsigned frames, submits, turned;
+    unsigned moved; // periods in which what moves was carried on by its own way
     unsigned masked; // frames of the game with the cockpit's mask
     // the cockpit's step against the camera from a frame to the next (sway.cpp): its turn in degrees, its way in
     // millimetres at the pilot's scale
@@ -1639,7 +1669,11 @@ cbuffer C : register(b0) {
     float4 sw;         // xyz: the right arm's way since the picture was drawn (the eye's axes; the left arm's is
                        // the other way); w above 0.5: the arms swing
     float4 ar;         // the mask's values of the arms (mask.h): the left arm's, the right arm's, the span
+    float4 mo;         // what moves (mask.h, g_maskMv): x above 0.5: it is told; y: how many frames' ways it has
+                       // gone on since the picture was drawn; z: the smaller copy to look near a place in;
+                       // w: the smaller copy a moving thing's way is taken from
 };
+Texture2D mvt : register(t2); // what moves: xy its own way in a frame (parts of the picture, y down), w 1 - else 0
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     V o;
@@ -1655,11 +1689,52 @@ float mask(float2 uv) {
     zt.GetDimensions(w, h);
     return zt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
 }
+// what moves at a place of the picture as it was drawn: of the one pixel there
+float4 moves(float2 uv) {
+    uint w, h;
+    mvt.GetDimensions(w, h);
+    return mvt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
+}
+// A moving thing's own way about a place of it: the mean of what moves near by (a smaller copy), not the one
+// pixel's - the renderer tells each pixel's way a little differently, and with every pixel going its own way the
+// thing's picture came out soft.
+float2 ownWay(float2 uv, float4 e) {
+    float4 c = mvt.SampleLevel(sm, uv, mo.w);
+    return c.w > 0.01 ? c.xy / c.w : e.xy;
+}
+// the picture as it was drawn at a place, of the one pixel there (not mixed with its neighbours)
+float3 texel(float2 uv) {
+    uint w, h;
+    t.GetDimensions(w, h);
+    return t.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0)).rgb;
+}
 // where a ray of the picture shown lies in the picture as it was drawn (a, b, c: the rows of the turn back)
 float2 from(float4 a, float4 b, float4 c, float3 d, float2 uv) {
     float3 r = float3(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
     if (r.z > -0.01) return uv;
     return saturate(float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z)));
+}
+// The world: turned - and, the mech walking, shifted by how near it is. Which pixel of the picture as drawn comes
+// to lie at a place of the picture shown depends on that pixel's own distance: looked for in three steps from
+// the turn alone.
+float2 world(float2 o) {
+    float3 d = float3(lerp(tn.x, tn.y, o.x), lerp(tn.z, tn.w, o.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    float2 uv = o;
+    if (r.z < -0.01) {
+        r /= -r.z;
+        uv = saturate(float2((r.x - tn.x) / (tn.y - tn.x), (r.y - tn.z) / (tn.w - tn.z)));
+        if (tr.w > 0) {
+            for (int n = 0; n < 3; ++n) {
+                float a = mask(uv);
+                if (a > 0.95 || a < 0.0001) break; // the cockpit, or far away
+                float3 x = tr.xyz + r * (tr.w / a);
+                if (x.z > -0.01) break;
+                uv = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
+            }
+        }
+    }
+    return uv;
 }
 float4 ps(V i) : SV_Target {
     float4 here = t.SampleLevel(sm, i.uv, 0);
@@ -1690,25 +1765,41 @@ float4 ps(V i) : SV_Target {
         }
         if (mask(uc) > 0.95) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
     }
-    // The world: turned - and, the mech walking, shifted by how near it is. Which pixel of the picture as drawn
-    // comes to lie here depends on that pixel's own distance: looked for in three steps from the turn alone.
-    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
-    float2 uv = i.uv;
-    if (r.z < -0.01) {
-        r /= -r.z;
-        uv = saturate(float2((r.x - tn.x) / (tn.y - tn.x), (r.y - tn.z) / (tn.w - tn.z)));
-        if (tr.w > 0) {
-            for (int n = 0; n < 3; ++n) {
-                float a = mask(uv);
-                if (a > 0.95 || a < 0.0001) break; // the cockpit, or far away
-                float3 x = tr.xyz + r * (tr.w / a);
-                if (x.z > -0.01) break;
-                uv = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
+    float2 uv = world(i.uv);
+    bool carried = false;
+    if (mo.x > 0.5) {
+        // What moves by its own (another mech, a helicopter; from outside the mech the camera follows): it has
+        // gone on by its own way since the picture was drawn, so the point of it seen here was drawn that much
+        // back. Twice: the place found may be of another part, with another way.
+        float4 e0 = moves(uv);
+        if (e0.w > 0.5) {
+            // (Where the thing has gone on from, the place found is no longer of it: the picture beside the thing
+            // stands in there, as for an arm.)
+            float2 u1 = world(i.uv - ownWay(uv, e0) * mo.y);
+            float4 e1 = moves(u1);
+            if (e1.w > 0.5) u1 = world(i.uv - ownWay(u1, e1) * mo.y);
+            uv = u1;
+            carried = true;
+        } else {
+            // Nothing moves where this pixel's picture came from - but something may have come here since: what
+            // moves near by, by the mean of its ways there. Taken only if the place that tells is of a moving
+            // thing itself.
+            float4 c = mvt.SampleLevel(sm, uv, mo.z);
+            if (c.w > 0.004) {
+                float2 u1 = world(i.uv - c.xy / c.w * mo.y);
+                float4 e1 = moves(u1);
+                if (e1.w > 0.5) {
+                    float2 u2 = world(i.uv - ownWay(u1, e1) * mo.y);
+                    if (moves(u2).w > 0.5) uv = u2, carried = true;
+                }
             }
         }
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
     if (k.x > 0.5 && mask(uv) > 0.95) return float4(here.rgb, 1);
+    // (What moves by its own is taken pixel by pixel: it is often nearly where it was drawn - the mech the camera
+    // follows - and mixed from its neighbours at every half pixel of a step it stood soft.)
+    if (carried) return float4(texel(uv), 1);
     return float4(t.SampleLevel(sm, uv, 0).rgb, 1);
 }
 )HLSL";
@@ -1754,7 +1845,7 @@ static bool turnDrawMake() {
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE;
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 176, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 192, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(s_tdDev->CreateSamplerState(&sd, &s_tdSm)) &&
            SUCCEEDED(s_tdDev->CreateRasterizerState(&rd, &s_tdRaster)) &&
@@ -1800,8 +1891,9 @@ static ID3D11View *turnView(ID3D11Texture2D *tex, bool target) {
 
 // the game's thread, under the lock: an eye's mask of this frame beside the picture it just filled (set)
 static bool s_tmaskIn[2]; // done for this frame's picture
+static bool s_tmoveIn[2]; // ... and what moves in it
 static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
-    s_tmaskIn[e] = false;
+    s_tmaskIn[e] = false, s_tmoveIn[e] = false;
     TurnChain *c = s_tdDev ? turnChainOf(g_vr.sc[e]) : nullptr;
     if (!c || !g_maskOn || set >= TURN_SETS || !c->zstage[set] || !g_maskZ[e] || g_maskFrame[e] != g_frame) return;
     D3D11_TEXTURE2D_DESC a, b;
@@ -1810,6 +1902,48 @@ static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
     if (a.Width != b.Width || a.Height != b.Height) return; // (the picture is not the layer's size: no mask)
     ctx->CopyResource(c->zstage[set], g_maskZ[e]);
     s_tmaskIn[e] = true;
+    if (!c->vstage[set] || !g_maskMv[e] || g_maskMvFrame[e] != g_frame) return;
+    g_maskMv[e]->GetDesc(&a);
+    c->vstage[set]->GetDesc(&b);
+    if (a.Width != b.Width || a.Height != b.Height) return;
+    ctx->CopyResource(c->vstage[set], g_maskMv[e]);
+    s_tmoveIn[e] = true;
+}
+
+// The thread: what moves in an eye's picture (the set given, of the game's frame given), with smaller copies of
+// it - each half as large as the one before, a mean of it. By those the shader finds what moves near a place:
+// the way times the share, summed, over the share summed is the mean way of what moves there.
+// Null: not there.
+static ID3D11Texture2D *s_tmv[2];
+static ID3D11ShaderResourceView *s_tmvSrv[2];
+static unsigned s_tmvFrame[2] = {~0u, ~0u};
+static ID3D11ShaderResourceView *turnMoveLoad(int e, TurnChain &c, int set, unsigned frame) {
+    if (set < 0 || set >= TURN_SETS || !c.vopen[set]) return nullptr;
+    D3D11_TEXTURE2D_DESC a, b = {};
+    c.vopen[set]->GetDesc(&a);
+    if (s_tmv[e]) s_tmv[e]->GetDesc(&b);
+    if (!s_tmv[e] || a.Width != b.Width || a.Height != b.Height) {
+        if (s_tmvSrv[e]) s_tmvSrv[e]->Release(), s_tmvSrv[e] = nullptr;
+        if (s_tmv[e]) s_tmv[e]->Release(), s_tmv[e] = nullptr;
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = a.Width, d.Height = a.Height, d.MipLevels = 0, d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT, d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        if (FAILED(s_tdDev->CreateTexture2D(&d, nullptr, &s_tmv[e])) ||
+            FAILED(s_tdDev->CreateShaderResourceView(s_tmv[e], nullptr, &s_tmvSrv[e]))) {
+            logf("vr: world_turn - no texture of the thread's for what moves: it is not carried on");
+            return nullptr;
+        }
+        s_tmvFrame[e] = ~0u;
+    }
+    if (!s_tmvSrv[e]) return nullptr;
+    if (s_tmvFrame[e] != frame) {
+        s_tdCtx->CopySubresourceRegion(s_tmv[e], 0, 0, 0, 0, c.vopen[set], 0, nullptr);
+        s_tdCtx->GenerateMips(s_tmvSrv[e]);
+        s_tmvFrame[e] = frame;
+    }
+    return s_tmvSrv[e];
 }
 
 // the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at Q - a ray d of
@@ -1829,7 +1963,8 @@ static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, f
 // cockpit stays - or goes on by dqc, its own step (nullptr: none); way: the camera's way since the picture was
 // drawn, in the reference's axes and the world's units (nullptr: none); pose: the eye's, as the picture was drawn
 static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
-                     const float *dq, bool mask, const float *dqc, const float *way, const float *arm) {
+                     const float *dq, bool mask, const float *dqc, const float *way, const float *arm,
+                     ID3D11ShaderResourceView *moveSrv, float moveF) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -1850,7 +1985,10 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     ID3D11RenderTargetView *rt = idx < c.real.size() ? (ID3D11RenderTargetView *)turnView(c.real[idx], true) : nullptr;
     D3D11_MAPPED_SUBRESOURCE m;
     if (rt && SUCCEEDED(s_tdCtx->Map(s_tdCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        float v[44] = {};
+        float v[48] = {};
+        if (!mask) moveSrv = nullptr;
+        // (the copy a sixteenth as large: what moves within some 30 pixels of the picture)
+        if (moveSrv) v[44] = 1, v[45] = moveF, v[46] = 4, v[47] = 2;
         if (mask && arm) v[36] = arm[0], v[37] = arm[1], v[38] = arm[2], v[39] = 1;
         v[40] = MASK_ARM_L, v[41] = MASK_ARM_R, v[42] = MASK_ARM_SPAN;
         if (mask && way) { // into the eye's axes
@@ -1881,6 +2019,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->PSSetShader(s_tdPS, nullptr, 0);
         s_tdCtx->PSSetShaderResources(0, 1, &src);
         s_tdCtx->PSSetShaderResources(1, 1, &zsrc);
+        s_tdCtx->PSSetShaderResources(2, 1, &moveSrv);
         s_tdCtx->PSSetSamplers(0, 1, &s_tdSm);
         s_tdCtx->PSSetConstantBuffers(0, 1, &s_tdCB);
         s_tdCtx->Draw(3, 0);
@@ -1889,6 +2028,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->OMSetRenderTargets(1, &none, nullptr); // (the runtime reads the image next)
         s_tdCtx->PSSetShaderResources(0, 1, &noSrv);
         s_tdCtx->PSSetShaderResources(1, 1, &noSrv);
+        s_tdCtx->PSSetShaderResources(2, 1, &noSrv);
     } else if (idx < c.real.size()) {
         s_tdCtx->CopyResource(c.real[idx], c.open[set]);
     }
@@ -1957,7 +2097,8 @@ static DWORD WINAPI turnThread(void *) {
             LONGLONG now = perfNow();
             double deg = 0;
             float dq[4] = {0, 0, 0, 1}, dqc[4] = {0, 0, 0, 1}, way[3] = {0, 0, 0};
-            bool swayNow = false, walkNow = false, armNow = false;
+            bool swayNow = false, walkNow = false, armNow = false, moveNow = false;
+            float moveF = 0;
             float armWay[2][3] = {};
             if (s.hasProj) {
                 double since = (double)(now - s.t) * 1000 / perfFreq();
@@ -1982,6 +2123,11 @@ static DWORD WINAPI turnThread(void *) {
                         for (int i = 0; i < 3; ++i) armWay[e][i] = s.armAxis[e][i] * s.armStep * fa;
                     armNow = true;
                 }
+                // and what moves by its own as far on its way
+                if (s.cockpit && s.moves && s.timed && !s_tnoTurn) {
+                    moveF = mcTurnFactor(s.dtMs, since - s_turnLag);
+                    moveNow = moveF != 0;
+                }
                 // and the camera as far on its way (where the mask tells how far the world is)
                 if (f != 0 && s.walk && s.cockpit && s_tWalk) {
                     way[0] = f * s.way[0], way[1] = f * s.way[1], way[2] = f * s.way[2];
@@ -1990,14 +2136,16 @@ static DWORD WINAPI turnThread(void *) {
             }
             // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
             static bool wasTurned;
-            const bool draw = (deg > 0 || swayNow || walkNow || armNow) && s.hasProj;
+            const bool draw = (deg > 0 || swayNow || walkNow || armNow || moveNow) && s.hasProj;
+            if (moveNow) ++s_turnStats.moved;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
                     TurnChain *c = turnChainOf(g_vr.sc[e]);
                     if (!c || c->last < 0) continue;
                     if (!(draw && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit,
                                            swayNow ? dqc : nullptr, walkNow ? way : nullptr,
-                                           armNow ? armWay[e] : nullptr)))
+                                           armNow ? armWay[e] : nullptr,
+                                           moveNow ? turnMoveLoad(e, *c, c->last, s.frame) : nullptr, moveF)))
                         turnCommit(*c, c->last);
                 }
             wasTurned = draw;
@@ -2105,6 +2253,7 @@ static void turnLog(const XrFrameState &fs) {
          s_jStats.n ? s_jStats.sum[0] / s_jStats.n : 0, s_jStats.mx[0], s_jStats.n ? s_jStats.sum[1] / s_jStats.n : 0,
          s_jStats.mx[1], s.swayN, s.swayN ? s.swayDeg / s.swayN : 0, s.swayDegMax,
          s.swayN ? s.swayMm / s.swayN : 0, s.swayMmMax, s.wayN, s.wayN ? s.waySum / s.wayN : 0, s.wayMax, s.wayCut);
+    if (s.moved) logf("turn: what moves by its own carried on in %u periods", s.moved);
     s_jStats = {};
     LONGLONG keep = s.lastEnd;
     s = {};
@@ -2167,7 +2316,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     fr->done = false;
     TurnSet &s = fr->set;
     uint32_t nq = 0;
-    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0;
+    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0, s.timed = false, s.moves = false;
     for (uint32_t i = 0; i < nl; ++i) {
         if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION && !s.hasProj) {
             s.proj = *(const XrCompositionLayerProjection *)layers[i];
@@ -2223,6 +2372,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     }
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame &&
                 s_tmaskIn[0] && s_tmaskIn[1];
+    s.moves = s.cockpit && s_tmoveIn[0] && s_tmoveIn[1];
     // The arms' swing (arms.cpp): how far they went since the frame before, and along which way in each eye's
     // axes - the shapes' forward axis as mw5.cpp drew them (view space has z forward, the runtime's axes z back).
     static unsigned armFrame = ~0u;
@@ -2241,6 +2391,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
             mcTurnQuat(base, prevBase, A, s.step);
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
+            s.timed = true;
             // (more than 3 of the world's units in a frame: a cut, not a way)
             mcCamWay(base, prevBase, A, s.way);
             // (From outside the mech moves, and the camera with it: shifted by the camera's way as if it stood,
