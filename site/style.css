@@ -65,6 +65,7 @@ code {
 .top nav { display: flex; flex-wrap: wrap; gap: 4px 20px; justify-content: flex-end; }
 .top nav a { color: var(--dim); text-decoration: none; font-size: 0.95rem; }
 .top nav a:hover { color: var(--hud); }
+.top nav a.lang { color: var(--hud); }
 
 /* --- the first picture */
 
@@ -271,7 +272,7 @@ dialog img { display: block; max-width: 100%; max-height: 86vh; cursor: zoom-out
 dialog p { margin: 0; padding: 10px 14px; font-size: 0.95rem; }
 
 @media (max-width: 640px) {
-  .top nav a:not(:last-child) { display: none; }
+  .top nav a:not(:nth-last-child(-n+2)) { display: none; }
   .hero { min-height: 70vh; }
   section:not(.hero) { padding-block: 44px; }
   .gallery { grid-template-columns: 1fr; }
