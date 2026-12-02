@@ -196,8 +196,10 @@ half_rate=0
 ; with its own sway - no doubled edges as the mech turns (as the headset does it for the head's movement). (The views
 ; from outside: world_outside, below.) A thread and a
 ; graphics device of the mod's own hand the frames to the headset then. 0 = every frame goes when the game has
-; it. Read at the start. (docs/PERFORMANCE.md; 2: the thread alone, nothing carried on - to compare)
-world_turn=0
+; it: set that if the headset shows no picture or a worse one since this was added (it was tried with Virtual
+; Desktop only), or if the game makes as many pictures as the headset shows anyway. Read at the start.
+; (docs/PERFORMANCE.md; 2: the thread alone, nothing carried on - to compare)
+world_turn=1
 ; with world_turn: 1 = the cockpit is told from the world (by its depth) and stays where it is while the world
 ; turns; 0 = it turns with the world's picture and jerks. With the game's own cockpit, not one of MechWarrior 5,
 ; the ground nearer than the cockpit's range counts as cockpit too. Read at the start

@@ -202,7 +202,7 @@ the world, sees every edge twice. Three things were tried:
 |---|---|---|
 | `render_height=auto` | renders at the resolution set in the headset's software | 2600 lines: 43 pictures a second; 1824: 68. The doubling is gone near 72 and back below about 65. |
 | `half_rate=1` | every picture two periods, evenly | 36 a second, even - and every edge doubled all the time. Off by default. |
-| `world_turn=1` | carries the picture on for every period (below) | at 39 pictures a second the world moves in 91 to 93 % of the headset's frames (59 % without) |
+| `world_turn=1` | carries the picture on for every period (below) | at 39 pictures a second the world moves in 91 to 93 % of the headset's frames (59 % without) On by default from v11.101. |
 
 With `world_turn` a thread of the mod's own ends a frame every display period and draws each eye's picture anew:
 the world turned by what the mech has turned since the game drew it and shifted, by each pixel's distance, by the
