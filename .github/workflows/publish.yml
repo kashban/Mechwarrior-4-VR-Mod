@@ -47,7 +47,10 @@ jobs:
           echo "number=${TAG#v}" >> "$GITHUB_OUTPUT"
       - name: The pre-release becomes the latest release
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+      # (mod_id is the mod's id from the Files tab's "Advanced", as the file's is - not the number in the mod page's
+      # address: with that one, 18, the file went up and the changelog's entry was refused, "Mod not found: 18")
       - name: Nexus Mods - a new version of the mod's file
+        id: nexus
         if: ${{ inputs.nexus && vars.NEXUS_FILE_ID != '' }}
         uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
         with:
@@ -60,14 +63,19 @@ jobs:
           changelog: ${{ steps.get.outputs.changes }}
           archive_existing_version: true
           update_mod_version: true
+      # (Also after a failure of the step before: that one can fail with the file sent - the changelog's entry is
+      # its last call - and what is left to do by hand must be said all the more then. The run stays failed.)
       - name: What is left to do by hand
+        if: ${{ !cancelled() && steps.get.outcome == 'success' }}
         env:
           NEXUS_WANTED: ${{ inputs.nexus }}
           NEXUS_FILE: ${{ vars.NEXUS_FILE_ID }}
+          NEXUS_OUTCOME: ${{ steps.nexus.outcome }}
         run: |
           {
             echo "## MW4VR $TAG is the latest release"
-            if [ "$NEXUS_WANTED" = true ] && [ -n "$NEXUS_FILE" ]; then echo "- Nexus Mods: sent as a new version of file $NEXUS_FILE."
+            if [ "$NEXUS_OUTCOME" = failure ]; then echo "- Nexus Mods: **the step failed** - look at its log: the file may have gone up all the same (then its changelog is missing); do not run this again before looking, a second run adds the file once more."
+            elif [ "$NEXUS_WANTED" = true ] && [ -n "$NEXUS_FILE" ]; then echo "- Nexus Mods: sent as a new version of file $NEXUS_FILE."
             else echo "- Nexus Mods: **not sent** (not wanted, or NEXUS_FILE_ID is not set)."; fi
             echo "- ModDB: **by hand** - Add file on the mod's page: MW4VR-$TAG.zip from this release, the text below as its description."
             echo

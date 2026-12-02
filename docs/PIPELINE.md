@@ -91,6 +91,8 @@ exists: the mod's page and its first file are made by hand on the site. Then, in
 - secret `NEXUSMODS_API_KEY` - the **personal API key** from nexusmods.com, Settings, API keys (at the foot of that
   page; the keys listed above it are made for Vortex and other programs)
 - variables `NEXUS_FILE_ID` and `NEXUS_MOD_ID` - from the mod page's Files tab ("Advanced"), or the Manage Files page
+  (both are ids of Nexus Mods' own, several digits long; `NEXUS_MOD_ID` is **not** the number in the mod page's
+  address - with that one the file goes up and the changelog's entry is refused, "Mod not found")
 
 Without `NEXUS_FILE_ID` Publish leaves Nexus Mods out and says so.
 
