@@ -54,6 +54,21 @@ VA vs_arm(float3 p : POSITION) {
     o.a = float3(v.z, arm.x, arm.y);
     return o;
 }
+// what moves, from outside the mech: a disc about each such object's origin, where the picture is at its distance
+struct VO { float4 p : SV_Position; float2 l : TEXCOORD0; float2 r : TEXCOORD1; };
+VO vs_obj(float2 p : POSITION, float2 l : TEXCOORD0, float2 r : TEXCOORD1) {
+    VO o;
+    o.p = float4(p, 0, 1);
+    o.l = l;
+    o.r = r;
+    return o;
+}
+float4 ps_obj(VO i) : SV_Target {
+    float d = zt.Load(int3(i.p.xy * k.zw, 0));
+    float nd = k.y > 0.5 ? d : 1 - d;
+    if (dot(i.l, i.l) > 1 || nd < i.r.x || nd > i.r.y) discard;
+    return float4(1, 1, 1, 1);
+}
 float4 ps_arm(VA i) : SV_Target {
     float v = i.a.y >= 1 ? 1 : i.a.y + i.a.z * min(1, 1 / max(i.a.x, 1));
     return float4(v, v, v, v);
@@ -78,6 +93,122 @@ static ID3D11InputLayout *g_mkArmIL;
 static ID3D11DepthStencilState *g_mkArmDepth[2]; // [1]: nearer is larger
 static ID3D11Buffer *g_mkArmCB;
 static int g_mkArmState; // 0: not made yet, 1: ready, -1: failed (the arms count as world)
+
+// ---- what moves, from outside the mech (mask.h) ----
+enum { MK_OBJS = 256 };
+static const float MK_OBJ_R = 6.0f;          // an object's parts lie within this of its origin (the world's units)
+static const double MK_OBJ_MOVED = 0.001;    // core.h, mcObjMoved: more than this, and it has moved
+static float g_mkObj[MK_OBJS][2][4];         // the origins of what moved, in each eye's clip space
+static int g_mkObjN;
+static unsigned g_mkObjFrame = ~0u;          // the frame they are of
+static bool g_mkObjOk;                       // ... and in it the camera's own way is known
+static float g_mkW[2][16];                   // the main camera's world -> clip: this pass's, the pass's before
+static unsigned g_mkWPass[2] = {~0u, ~0u};   // which passes: the frame twice, plus one for the right eye's
+static McM4 g_mkK;                           // the last frame's times this frame's inverse
+static unsigned g_mkKFrame = ~0u;            // the frame it was worked out in (or could not be)
+static unsigned g_mkSeen, g_mkMoved;         // (told in the log: objects looked at, and found moving)
+static double g_mkStoodMax, g_mkMovedMin;
+static ID3D11VertexShader *g_mkObjVS;
+static ID3D11PixelShader *g_mkObjPS;
+static ID3D11InputLayout *g_mkObjIL;
+static ID3D11Buffer *g_mkObjVB;
+static int g_mkObjState; // 0: not made yet, 1: ready, -1: failed
+
+void maskView(const float *w) {
+    if (!g_maskOn) return;
+    const unsigned pass = g_frame * 2 + (g_camPassEye == 1 ? 1 : 0);
+    if (g_mkWPass[0] != pass) {
+        memcpy(g_mkW[1], g_mkW[0], sizeof g_mkW[0]);
+        g_mkWPass[1] = g_mkWPass[0], g_mkWPass[0] = pass;
+    }
+    memcpy(g_mkW[0], w, sizeof g_mkW[0]);
+}
+
+bool maskMoveKnown() { return g_mkObjFrame == g_frame && g_mkObjOk && g_mkObjState == 1; }
+
+static bool mkObjCreate() {
+    if (!g_compile || !g_dev) return false;
+    ID3DBlob *code[2] = {}, *err[2] = {};
+    HRESULT hr[2];
+    hr[0] = g_compile(g_maskHlsl, sizeof(g_maskHlsl) - 1, "mask", nullptr, nullptr, "vs_obj", "vs_5_0", 1 << 15, 0,
+                      &code[0], &err[0]);
+    hr[1] = g_compile(g_maskHlsl, sizeof(g_maskHlsl) - 1, "mask", nullptr, nullptr, "ps_obj", "ps_5_0", 1 << 15, 0,
+                      &code[1], &err[1]);
+    bool ok = true;
+    for (int i = 0; i < 2; ++i) {
+        if (FAILED(hr[i]) || !code[i]) {
+            logf("mask: the objects' shader %d failed to compile (0x%08lx): %s", i, hr[i],
+                 err[i] ? (const char *)err[i]->GetBufferPointer() : "");
+            ok = false;
+        }
+        if (err[i]) err[i]->Release();
+    }
+    const D3D11_INPUT_ELEMENT_DESC el[3] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+    if (ok)
+        ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreateVertexShader)(
+                 g_dev, code[0]->GetBufferPointer(), code[0]->GetBufferSize(), nullptr, (void **)&g_mkObjVS)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[1]->GetBufferPointer(), code[1]->GetBufferSize(), nullptr, (void **)&g_mkObjPS)) &&
+             SUCCEEDED(ORIG(PFN_CreateIL, g_dev, VT_Dev_CreateInputLayout)(
+                 g_dev, el, 3, code[0]->GetBufferPointer(), code[0]->GetBufferSize(), &g_mkObjIL));
+    for (ID3DBlob *b : code)
+        if (b) b->Release();
+    if (!ok) return false;
+    D3D11_BUFFER_DESC vd = {};
+    vd.ByteWidth = MK_OBJS * 6 * 24, vd.Usage = D3D11_USAGE_DYNAMIC, vd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    vd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    return SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &vd, nullptr, &g_mkObjVB));
+}
+
+void maskObject(ID3D11DeviceContext *c) {
+    if (g_maskOutRange <= 0 || (void *)c != (void *)g_imm || !g_camInMain || g_camPassEye != 0) return;
+    if (g_mechSeated && !g_mechSeat.outside) return;
+    float to[16], prev[16];
+    if (!rpObjClip(c, to, prev)) return;
+    if (g_mkObjFrame != g_frame) { // the frame's first: the camera's own way from the last frame to this one
+        if (g_dbg && g_mkObjFrame != ~0u && g_frame % 200 < 2 && g_mkSeen)
+            logf("mask: from outside - %u rigid objects in a frame, %u of them moving (the one that stood least "
+                 "still: %.5f; the one that moved least: %.5f; moved is above %.5f)",
+                 g_mkSeen, g_mkMoved, g_mkStoodMax, g_mkMovedMin, MK_OBJ_MOVED);
+        g_mkObjFrame = g_frame, g_mkObjN = 0;
+        g_mkSeen = g_mkMoved = 0, g_mkStoodMax = 0, g_mkMovedMin = 1e9;
+        g_mkObjOk = false;
+        if (g_mkObjState == 0) {
+            g_mkObjState = mkObjCreate() ? 1 : -1;
+            if (g_mkObjState != 1) logf("mask: no shaders for what moves - from outside, what is near stays");
+        }
+    }
+    if (!g_mkObjOk && g_mkKFrame != g_frame && g_mkWPass[0] == g_frame * 2) {
+        // (Once the pass's own matrix is there - some draws of the pass come before it, and are not looked at.
+        // The last frame's matrix the game hands an object is of the camera's pass before this one: the left
+        // eye's of the frame before where the right eye is made of the left eye's draws, else the right eye's.)
+        g_mkKFrame = g_frame;
+        McM4 inv;
+        g_mkObjOk = g_mkWPass[1] == (g_frame - 1) * 2 + (g_rpLive ? 0u : 1u) && mcM4InvView(g_mkW[0], &inv);
+        if (g_mkObjOk) g_mkK = mcM4Mul(mcM4OfFloats(g_mkW[1]), inv);
+    }
+    if (!g_mkObjOk || !(to[15] > g_near)) return; // (not known; or at the camera, behind it, or no rigid object's)
+    const double r = mcObjMoved(g_mkK, to, prev);
+    ++g_mkSeen;
+    if (!(r > MK_OBJ_MOVED)) {
+        if (r > g_mkStoodMax) g_mkStoodMax = r;
+        return;
+    }
+    ++g_mkMoved;
+    if (r < g_mkMovedMin) g_mkMovedMin = r;
+    if (g_mkObjN >= MK_OBJS) return;
+    // (the right eye's: by the step from the left eye's where that is known - else the left eye's own, 6 cm off,
+    // which is little against the disc about it)
+    const float *kc = g_rpLive ? rpKc() : nullptr;
+    float (*o)[4] = g_mkObj[g_mkObjN++];
+    o[0][0] = to[3], o[0][1] = to[7], o[0][2] = to[11], o[0][3] = to[15];
+    for (int i = 0; i < 4; ++i)
+        o[1][i] = kc ? kc[i * 4] * o[0][0] + kc[i * 4 + 1] * o[0][1] + kc[i * 4 + 2] * o[0][2] + kc[i * 4 + 3] * o[0][3]
+                     : o[0][i];
+}
 
 static ID3D11Texture2D *g_mkZ[2];             // the depth buffer of each eye's pass
 static unsigned g_mkZFrame[2] = {~0u, ~0u};   // the frame it was looked up in
@@ -404,7 +535,8 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     // From outside the mech (a mission's intro, the views from outside) nothing is the cockpit - but the mech the
     // camera goes about stays like one, where that is asked for (g_maskOutRange).
     const bool seated = g_mechSeated && !g_mechSeat.outside;
-    const float nd = !seated ? (g_maskOutRange > g_near ? g_near / g_maskOutRange : 2.0f)
+    const bool moves = !seated && maskMoveKnown();
+    const float nd = !seated ? (!moves && g_maskOutRange > g_near ? g_near / g_maskOutRange : 2.0f)
                              : mw5Active() ? 0.8f : g_near / maskRange();
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
@@ -469,6 +601,36 @@ void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex
     c->PSSetShaderResources(0, 1, &zv);
     ORIG(PFN_SetCB, c, VT_Ctx_PSSetConstantBuffers)(c, 0, 1, &g_mkCB);
     crDraw3(c, 0);
+
+    // What moves, from outside the mech: a disc about each such object, where the picture is at its distance.
+    D3D11_MAPPED_SUBRESOURCE om;
+    if (moves && g_mkObjN && g_P00 > 0 && g_P11 > 0 &&
+        SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkObjVB, 0, D3D11_MAP_WRITE_DISCARD, 0, &om))) {
+        float *v = (float *)om.pData;
+        UINT nv = 0;
+        for (int i = 0; i < g_mkObjN; ++i) {
+            const float *o = g_mkObj[i][e];
+            const float w = o[3];
+            if (!(w > g_near)) continue;
+            const float cx = o[0] / w, cy = o[1] / w, rx = MK_OBJ_R * g_P00 / w, ry = MK_OBJ_R * g_P11 / w;
+            const float lo = g_near / (w + MK_OBJ_R), hi = w - MK_OBJ_R > g_near ? g_near / (w - MK_OBJ_R) : 2.0f;
+            static const float q[6][2] = {{-1, -1}, {-1, 1}, {1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+            for (const float *p : q) {
+                v[0] = cx + p[0] * rx, v[1] = cy + p[1] * ry, v[2] = p[0], v[3] = p[1], v[4] = lo, v[5] = hi;
+                v += 6;
+            }
+            nv += 6;
+        }
+        ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkObjVB, 0);
+        if (nv) {
+            UINT stride = 24, off = 0;
+            c->IASetInputLayout(g_mkObjIL);
+            c->IASetVertexBuffers(0, 1, &g_mkObjVB, &stride, &off);
+            ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_mkObjVS, nullptr, 0);
+            ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_mkObjPS, nullptr, 0);
+            crDrawN(c, nv, 0);
+        }
+    }
 
     // The mech's arms, drawn in this frame for this eye: once more, as the cockpit. Tested against the pass's depth
     // buffer where it is as large as the mask (what the world drew before an arm stays the world).

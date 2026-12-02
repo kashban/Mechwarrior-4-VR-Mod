@@ -219,29 +219,35 @@ and what it needs:
 - How well the turn is foretold: the world's jump from one period to the next is 0.015 to 0.03 degrees with it
   and 0.2 to 0.45 without (the `turn:` line of the log, `[debug] level=1`).
 
-From outside the mech (the third person, a mission's intro; `world_outside=70`) the world is turned with the
-camera and not shifted, and what is nearer than 70 of the world's units stays as it was drawn. Measured in the
-third person on a map of woods, a Mad Cat walking and turning at 33 pictures a second, the headset looking ahead:
+From outside the mech (the third person, a mission's intro; `world_outside`) the picture is carried on too.
+There the mech moves and the camera follows it, so the mech is not where a picture carried on as if all of it
+stood says. Measured in the third person on a map of woods, a Mad Cat walking and turning at 33 pictures a second,
+the headset looking ahead:
 
 | | the world stands still | the mech's jump from frame to frame |
 |---|---|---|
 | as the game draws it | 46 % of the recording's frames | 4.6 px |
 | turned with the camera alone | 14 % | 14.9 px |
 | turned, what is nearer than 70 staying | 36 % | 4.0 px |
-| turned and shifted by the camera's way | 15 % | 4.1 px |
+| turned and shifted by the camera's way, all of it | 15 % | 4.1 px |
+| turned and shifted, what moves staying | 16 % | 3.5 to 3.7 px |
 
-The camera goes about the mech there, so turned with the world the mech jumps. Shifted by the camera's way too it
-measured best - with the headset looking ahead. In the headset it was the worst: the mech moves and the camera
-with it, and carried on as if it stood, the mech doubles whenever the camera's way lies across the view (the
-pilot looks to the side; a mission's intro). So the near part stays, the mech in it, and still moves in steps.
-What is the mech and what the ground cannot be told by distance alone: the mech's distance told from the
-camera's way sideways over its turn was a steady 26 in the test's plan and 15 to 75 in a battle. (The first trial
-of these views came out bent: the mask read a depth buffer that is not the scene's there - the game binds two in
-that pass, and the first is cleared to the nearest depth and stays so. The scene's is told by what it is cleared
-to now.)
+Turned with the world the mech jumps. Shifted by the camera's way too it measured well with the headset looking
+ahead and was the worst in the headset: the mech doubles whenever the camera's way lies across the view (the
+pilot looks to the side; a mission's intro). What is the mech cannot be told by distance: its distance told from
+the camera's way sideways over its turn was a steady 26 in the test's plan and 15 to 75 in a battle. But the game
+tells: it hands every rigid object's shader the object's matrix into clip space for this frame and for the last
+(`g_mlrToClip`, `g_mlrPrevToClip` - its own motion vectors). An object whose two matrices do not fit the camera's
+own step has moved (`mcObjMoved`: about 100 objects a frame, those standing below 0.0009, those moving above
+0.0015 of the picture's half width), and a disc of 6 m about each such object, where the picture is at its
+distance, stays as it was drawn. The mod has those matrices where it keeps what the game writes
+(`replay_right` 1 or 2); without, the world is turned only and what is nearer than `world_outside` stays.
+(The first trial of these views came out bent: the mask read a depth buffer that is not the scene's there - the
+game binds two in that pass, and the first is cleared to the nearest depth and stays so. The scene's is told by
+what it is cleared to now.)
 
-What it does not do: other mechs and vehicles move in steps of the game's frames before the smooth world; from
-outside the mech and the ground near it do too; leaves drawn without depth still jump as the mech
+What it does not do: other mechs and vehicles move in steps of the game's frames before the smooth world - from
+outside the player's own mech too; leaves drawn without depth still jump as the mech
 walks past; and what is nearer than 6 m is shifted as if it were 6 m away.
 
 What Virtual Desktop does with a frame, found on the way: it takes a layer's pose only together with a new image

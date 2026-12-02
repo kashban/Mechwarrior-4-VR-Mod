@@ -2167,15 +2167,17 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
             // (more than 3 of the world's units in a frame: a cut, not a way)
             mcCamWay(g_camEyeBase[0], prevBase, g_camA, s.way);
-            // (From outside the world is turned with the camera and not shifted, and what is nearer than
-            // [vr] world_outside - the mech the camera goes about, the ground around it - stays as it was drawn;
-            // the mask says so. The mech moves, and the camera with it: shifted by the camera's way as if it
-            // stood, it doubled whenever that way lay across the view - the pilot looking to the side, a
-            // mission's intro. And turned with the world it jumped three times as far as left alone.
-            // The distance is a fixed one: told from the camera's way sideways over its turn it was a steady 26
-            // for a Mad Cat in a test's plan, but 15 to 75 in a battle - too near, and the mech turned.)
+            // (From outside the mech moves, and the camera with it: shifted by the camera's way as if it stood,
+            // it doubled whenever that way lay across the view - the pilot looking to the side, a mission's
+            // intro. And turned with the world alone it jumped three times as far as left alone. So where it is
+            // not known what moves, the world is turned and not shifted, and what is nearer than
+            // [vr] world_outside - the mech, the ground around it - stays as it was drawn. That distance is a
+            // fixed one: told from the camera's way sideways over its turn it was a steady 26 for a Mad Cat in
+            // a test's plan, but 15 to 75 in a battle - too near, and the mech turned.)
             const bool cut = mcDot3(s.way, s.way) >= 9.0f;
-            s.walk = !cut && g_mechSeated && !g_mechSeat.outside;
+            // (But where the mask knows what moves - mask.h - those things stay, and the rest of the world is
+            // shifted as from the seat.)
+            s.walk = !cut && ((g_mechSeated && !g_mechSeat.outside) || maskMoveKnown());
             if (g_dbg) {
                 const double l = sqrt((double)mcDot3(s.way, s.way));
                 ++st.wayN, st.waySum += l;

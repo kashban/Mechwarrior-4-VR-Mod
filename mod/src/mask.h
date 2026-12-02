@@ -26,6 +26,17 @@ void maskNote(ID3D11DeviceContext *c);
 void maskTarget(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv);
 // the game clears a depth view to this depth (draws.cpp): one cleared to the nearest depth is not the scene's
 void maskCleared(ID3D11DeviceContext *c, ID3D11DepthStencilView *dsv, float depth);
+// What moves, from outside the mech. The world's picture is carried on as if all of it stood; a mech that walks -
+// the player's own, which the camera follows, above all - is not where that says, and doubled. The game hands a
+// rigid object's shader its matrix into clip space for this frame and the last (replay.cpp keeps what the game
+// writes, with [vr] replay_right 1 or 2): an object whose two do not fit the camera's own way has moved, and what
+// lies about it in the picture, at its distance, stays as it was drawn - the mask says cockpit there.
+// view.cpp: the main camera's world -> clip matrix of the pass that runs (an eye's)
+void maskView(const float *w);
+// draws.cpp: a DrawIndexed of the game's, before it is passed on
+void maskObject(ID3D11DeviceContext *c);
+// what moves is known for this frame's pictures (else, from outside: what is nearer than g_maskOutRange stays)
+bool maskMoveKnown();
 // after an eye's picture was copied to its texture (hud.cpp, eyeGrab): that eye's mask is made
 void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex);
 

@@ -207,10 +207,11 @@ cockpit_mask=1
 ; Read at the start
 world_walk=1
 ; with world_turn and cockpit_mask: the views from outside the mech (the third person, a mission's intro and end)
-; are carried on too - the world is turned with the camera, but for what is nearer than this (the world's units,
-; about metres): the mech the camera goes about and the ground around it stay as they were drawn, and still move
-; in steps. Nearer than the mech it must not be: the mech would turn with the world and double. 0 = those views
-; go as the game draws them. Read at the start
+; are carried on too, 0 = they go as the game draws them. What moves - the mech the camera follows, other mechs -
+; is told by the game's own data and stays as it was drawn, in steps of the game's frames; the rest is turned and
+; shifted with the camera. That needs replay_right=1 or 2. With replay_right=0 the world is turned only, and what
+; is nearer than this number (the world's units, about metres) stays: the mech and the ground around it. Nearer
+; than the mech it must not be - the mech would turn with the world and double. Read at the start
 world_outside=70
 
 [debug]

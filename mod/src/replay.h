@@ -70,5 +70,9 @@ ID3D11ShaderResourceView *rpMipsTwin(void *c, ID3D11ShaderResourceView *v);
 bool rpCopyTwins(void *c, ID3D11Resource *d, ID3D11Resource *sr, ID3D11Resource **td, ID3D11Resource **ts);
 // hud.cpp: the right eye's picture is in the twin of the frame's texture (null: there is none)
 ID3D11Texture2D *rpTwinOf(ID3D11Texture2D *t);
+// the rigid object of the draw in hand: its matrices into clip space of this frame and the last (16 floats each)
+bool rpObjClip(ID3D11DeviceContext *c, float *to, float *prev);
+// a matrix into the left eye's clip space times this is the right eye's; null: not known in this frame
+const float *rpKc();
 
 #endif // MW4VR_REPLAY_H

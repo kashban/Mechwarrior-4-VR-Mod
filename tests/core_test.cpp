@@ -2325,6 +2325,28 @@ static void testTurn() {
     // the view's axes not the camera's (view x = camera z, view y = camera x, view z = camera y)
     mcCamWay(W1, W0, A, way);
     NEAR(way[0], 3), NEAR(way[1], 1), NEAR(way[2], -2);
+    // Has an object moved? A camera at the origin looking along z in this frame, a step to the right of it in the
+    // last one (it went to the left); the projection with the near plane 1 in the depth. An object that stands 10
+    // ahead: 0. One that went half a unit to the right since: 0.05 (half a unit over its distance).
+    {
+        const float Wn[16] = {1, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+        const float Wp[16] = {1, 0, 0, -1, 0, 1.2f, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+        McM4 inv;
+        CHECK(mcM4InvView(Wn, &inv));
+        const McM4 one = mcM4Mul(mcM4OfFloats(Wn), inv);
+        for (int i = 0; i < 16; ++i) NEAR((float)one.m[i], i % 5 == 0 ? 1.0f : 0.0f);
+        const McM4 k = mcM4Mul(mcM4OfFloats(Wp), inv);
+        const float obj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 10, 0, 0, 0, 1};
+        const float was[16] = {1, 0, 0, -0.5f, 0, 1, 0, 0, 0, 0, 1, 10, 0, 0, 0, 1};
+        float to[16], prevStood[16], prevWent[16];
+        mcM4MulF(Wn, obj, to);
+        mcM4MulF(Wp, obj, prevStood);
+        mcM4MulF(Wp, was, prevWent);
+        NEAR((float)mcObjMoved(k, to, prevStood), 0);
+        NEAR((float)mcObjMoved(k, to, prevWent), 0.05f);
+        const float none[16] = {};
+        CHECK(!mcM4InvView(none, &inv));
+    }
     // how far on: the time ahead in parts of the frames' time
     NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
     CHECK(mcTurnFactor(25, 0) == 0);

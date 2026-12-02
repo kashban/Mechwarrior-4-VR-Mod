@@ -173,6 +173,31 @@ static inline void mcM4ToFloats(const McM4 &m, float *f) {
 }
 static inline void mcM4Left(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(k, mcM4OfFloats(f)), f); }
 static inline void mcM4Right(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(mcM4OfFloats(f), k), f); }
+// The inverse of a world -> clip matrix W = P V (mcProjFrom): V^-1 P^-1. false: W is no such matrix.
+static inline bool mcM4InvView(const float *w, McM4 *out) {
+    const McProj p = mcProjFrom(w);
+    if (!p.ok) return false;
+    const McM4 Pi = mcProjInv(p);
+    McM4 V = mcM4Mul(Pi, mcM4OfFloats(w)), Vi;
+    V.m[12] = V.m[13] = V.m[14] = 0, V.m[15] = 1; // (so it is, but for the rounding)
+    if (!mcM4InvAffine(V, &Vi)) return false;
+    *out = mcM4Mul(Vi, Pi);
+    return true;
+}
+// Has an object moved in the world from the last frame to this one? The game hands a rigid object's shader its
+// matrix into clip space for both frames (toClip, prevToClip: 16 floats, row-major, on column vectors). For an
+// object that stands, the last frame's is k times this frame's, k = Wprev Wnow^-1 of the camera's world -> clip
+// matrices. Told: how far the object's origin lay in the last frame's picture from where it would have lain had
+// it stood - in clip units over its distance (0.001 is a pixel or so).
+static inline double mcObjMoved(const McM4 &k, const float *toClip, const float *prevToClip) {
+    const double c[4] = {toClip[3], toClip[7], toClip[11], toClip[15]};
+    const double q[4] = {prevToClip[3], prevToClip[7], prevToClip[11], prevToClip[15]};
+    double p[4];
+    for (int i = 0; i < 4; ++i)
+        p[i] = k.m[i * 4] * c[0] + k.m[i * 4 + 1] * c[1] + k.m[i * 4 + 2] * c[2] + k.m[i * 4 + 3] * c[3];
+    const double s = fmax(fabs(q[3]), 1.0);
+    return fmax(fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1])), fabs(p[3] - q[3])) / s;
+}
 // the same in floats alone (many matrices a frame: the instances): out = k f; out must not be k or f
 static inline void mcM4MulF(const float *k, const float *f, float *out) {
     for (int i = 0; i < 4; ++i)
