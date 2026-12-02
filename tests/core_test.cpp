@@ -2238,6 +2238,125 @@ static void testPace() {
     CHECK(mcPaceDue(1000, 100, -5) == 1200 && mcPaceDue(1000, 100, 80) == 1150);
 }
 
+static void testTurn() {
+    float q[4], o[4];
+    const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    mcQuatFromM(I, q);
+    CHECK(q[0] == 0 && q[1] == 0 && q[2] == 0 && q[3] == 1);
+    // 90 degrees about y, about x, about z (row-major, column vectors); and half a turn about each axis
+    const float Ry[9] = {0, 0, 1, 0, 1, 0, -1, 0, 0}, Rx[9] = {1, 0, 0, 0, 0, -1, 0, 1, 0},
+                Rz[9] = {0, -1, 0, 1, 0, 0, 0, 0, 1};
+    mcQuatFromM(Ry, q);
+    NEAR(q[0], 0), NEAR(q[1], 0.70710678f), NEAR(q[2], 0), NEAR(q[3], 0.70710678f);
+    mcQuatFromM(Rx, q);
+    NEAR(q[0], 0.70710678f), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0.70710678f);
+    mcQuatFromM(Rz, q);
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 0.70710678f), NEAR(q[3], 0.70710678f);
+    const float Hx[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1}, Hy[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1},
+                Hz[9] = {-1, 0, 0, 0, -1, 0, 0, 0, 1};
+    mcQuatFromM(Hx, q);
+    NEAR(q[0], 1), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0);
+    mcQuatFromM(Hy, q);
+    NEAR(q[0], 0), NEAR(q[1], 1), NEAR(q[2], 0), NEAR(q[3], 0);
+    mcQuatFromM(Hz, q);
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 1), NEAR(q[3], 0);
+    // the camera turned by 0.2 rad about its y between two frames, the view's axes the camera's own
+    const float c = cosf(0.2f), sn = sinf(0.2f);
+    const float B0[12] = {1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7}, B1[12] = {c, 0, sn, 9, 0, 1, 0, 8, -sn, 0, c, 7};
+    mcTurnQuat(B1, B0, I, q);
+    NEAR(q[0], 0), NEAR(q[1], 0.09983342f), NEAR(q[2], 0), NEAR(q[3], 0.99500417f);
+    mcTurnQuat(B0, B1, I, q); // and back
+    NEAR(q[1], -0.09983342f), NEAR(q[3], 0.99500417f);
+    mcTurnQuat(B1, B1, I, q); // no turn
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 1);
+    // about the camera's x (a nod): the view's z is the other way round, the turn about x too
+    const float B2[12] = {1, 0, 0, 0, 0, c, -sn, 0, 0, sn, c, 0};
+    mcTurnQuat(B2, B0, I, q);
+    NEAR(q[0], 0.09983342f), NEAR(q[1], 0), NEAR(q[2], 0), NEAR(q[3], 0.99500417f);
+    // the view's axes not the camera's: view x = camera z, view y = camera x, view z = camera y (a column each)
+    const float A[9] = {0, 1, 0, 0, 0, 1, 1, 0, 0};
+    mcTurnQuat(B1, B0, A, q); // the camera's y is the view's z
+    NEAR(q[0], 0), NEAR(q[1], 0), NEAR(q[2], -0.09983342f), NEAR(q[3], 0.99500417f);
+    // a part of a turn, more of it, back
+    const float t[4] = {0, 0.09983342f, 0, 0.99500417f};
+    mcQuatPow(t, 0.5f, o);
+    NEAR(o[0], 0), NEAR(o[1], 0.04997917f), NEAR(o[2], 0), NEAR(o[3], 0.99875026f);
+    mcQuatPow(t, 2, o);
+    NEAR(o[1], 0.19866933f), NEAR(o[3], 0.98006658f);
+    mcQuatPow(t, -1, o);
+    NEAR(o[1], -0.09983342f), NEAR(o[3], 0.99500417f);
+    mcQuatPow(t, 0, o);
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1);
+    const float neg[4] = {0, -0.09983342f, 0, -0.99500417f}; // the same turn, the quaternion's other sign
+    mcQuatPow(neg, 0.5f, o);
+    NEAR(o[1], 0.04997917f), NEAR(o[3], 0.99875026f);
+    const float none[4] = {0, 0, 0, 1}, x3[4] = {0.6f, 0, 0.8f, 0};
+    mcQuatPow(none, 3, o);
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1);
+    mcQuatPow(x3, 0.5f, o); // half of a half turn about (0.6, 0, 0.8)
+    NEAR(o[0], 0.6f * 0.70710678f), NEAR(o[1], 0), NEAR(o[2], 0.8f * 0.70710678f), NEAR(o[3], 0.70710678f);
+    // a turn as a vector of degrees
+    float rv[3];
+    mcQuatRotVec(t, rv); // 0.2 rad about y
+    NEAR(rv[0], 0), NEAR(rv[1], 11.459156f), NEAR(rv[2], 0);
+    mcQuatRotVec(neg, rv); // the same turn, the quaternion's other sign
+    NEAR(rv[0], 0), NEAR(rv[1], 11.459156f), NEAR(rv[2], 0);
+    mcQuatRotVec(none, rv);
+    CHECK(rv[0] == 0 && rv[1] == 0 && rv[2] == 0);
+    mcQuatRotVec(x3, rv); // half a turn about (0.6, 0, 0.8)
+    NEAR(rv[0], 108.0f), NEAR(rv[1], 0), NEAR(rv[2], 144.0f);
+    const float back[4] = {-0.09983342f, 0, 0, 0.99500417f};
+    mcQuatRotVec(back, rv);
+    NEAR(rv[0], -11.459156f), NEAR(rv[1], 0), NEAR(rv[2], 0);
+    // the camera's way between two frames, in the newer frame's view axes (z back)
+    float way[3];
+    const float W0[12] = {1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30}, W1[12] = {1, 0, 0, 11, 0, 1, 0, 22, 0, 0, 1, 33};
+    mcCamWay(W1, W0, I, way); // 1 to the right, 2 up, 3 forward
+    NEAR(way[0], 1), NEAR(way[1], 2), NEAR(way[2], -3);
+    mcCamWay(W0, W1, I, way);
+    NEAR(way[0], -1), NEAR(way[1], -2), NEAR(way[2], 3);
+    mcCamWay(W1, W1, I, way);
+    CHECK(way[0] == 0 && way[1] == 0 && way[2] == 0);
+    // a camera turned a quarter about y (its x axis along the world's -z, its z along the world's x) that went 5
+    // along the world's x: 5 forward
+    const float T0[12] = {0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0}, T1[12] = {0, 0, 1, 5, 0, 1, 0, 0, -1, 0, 0, 0};
+    mcCamWay(T1, T0, I, way);
+    NEAR(way[0], 0), NEAR(way[1], 0), NEAR(way[2], -5);
+    // the view's axes not the camera's (view x = camera z, view y = camera x, view z = camera y)
+    mcCamWay(W1, W0, A, way);
+    NEAR(way[0], 3), NEAR(way[1], 1), NEAR(way[2], -2);
+    // Has an object moved? A camera at the origin looking along z in this frame, a step to the right of it in the
+    // last one (it went to the left); the projection with the near plane 1 in the depth. An object that stands 10
+    // ahead: 0. One that went half a unit to the right since: 0.05 (half a unit over its distance).
+    {
+        const float Wn[16] = {1, 0, 0, 0, 0, 1.2f, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+        const float Wp[16] = {1, 0, 0, -1, 0, 1.2f, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+        McM4 inv;
+        CHECK(mcM4InvView(Wn, &inv));
+        const McM4 one = mcM4Mul(mcM4OfFloats(Wn), inv);
+        for (int i = 0; i < 16; ++i) NEAR((float)one.m[i], i % 5 == 0 ? 1.0f : 0.0f);
+        const McM4 k = mcM4Mul(mcM4OfFloats(Wp), inv);
+        const float obj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 10, 0, 0, 0, 1};
+        const float was[16] = {1, 0, 0, -0.5f, 0, 1, 0, 0, 0, 0, 1, 10, 0, 0, 0, 1};
+        float to[16], prevStood[16], prevWent[16];
+        mcM4MulF(Wn, obj, to);
+        mcM4MulF(Wp, obj, prevStood);
+        mcM4MulF(Wp, was, prevWent);
+        NEAR((float)mcObjMoved(k, to, prevStood), 0);
+        NEAR((float)mcObjMoved(k, to, prevWent), 0.05f);
+        const float none[16] = {};
+        CHECK(!mcM4InvView(none, &inv));
+    }
+    // how far on: the time ahead in parts of the frames' time
+    NEAR(mcTurnFactor(25, 12.5), 0.5f), NEAR(mcTurnFactor(25, 25), 1), NEAR(mcTurnFactor(25, -5), -0.2f);
+    CHECK(mcTurnFactor(25, 0) == 0);
+    CHECK(mcTurnFactor(25, 80) == 2 && mcTurnFactor(25, 50) == 2 && mcTurnFactor(25, -50) == -0.5f);
+    NEAR(mcTurnFactor(25, 49), 1.96f), NEAR(mcTurnFactor(25, -12), -0.48f);
+    // no rate to go by: a pause, a hitch, no time
+    CHECK(mcTurnFactor(0, 10) == 0 && mcTurnFactor(-5, 10) == 0 && mcTurnFactor(101, 10) == 0);
+    CHECK(mcTurnFactor(1.9, 1) == 0 && mcTurnFactor(2, 1) == 0.5f && mcTurnFactor(100, 50) == 0.5f);
+}
+
 int main() {
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
@@ -2254,6 +2373,7 @@ int main() {
     testSheet();
     testCockpitFile();
     testPace();
+    testTurn();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -173,6 +173,31 @@ static inline void mcM4ToFloats(const McM4 &m, float *f) {
 }
 static inline void mcM4Left(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(k, mcM4OfFloats(f)), f); }
 static inline void mcM4Right(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(mcM4OfFloats(f), k), f); }
+// The inverse of a world -> clip matrix W = P V (mcProjFrom): V^-1 P^-1. false: W is no such matrix.
+static inline bool mcM4InvView(const float *w, McM4 *out) {
+    const McProj p = mcProjFrom(w);
+    if (!p.ok) return false;
+    const McM4 Pi = mcProjInv(p);
+    McM4 V = mcM4Mul(Pi, mcM4OfFloats(w)), Vi;
+    V.m[12] = V.m[13] = V.m[14] = 0, V.m[15] = 1; // (so it is, but for the rounding)
+    if (!mcM4InvAffine(V, &Vi)) return false;
+    *out = mcM4Mul(Vi, Pi);
+    return true;
+}
+// Has an object moved in the world from the last frame to this one? The game hands a rigid object's shader its
+// matrix into clip space for both frames (toClip, prevToClip: 16 floats, row-major, on column vectors). For an
+// object that stands, the last frame's is k times this frame's, k = Wprev Wnow^-1 of the camera's world -> clip
+// matrices. Told: how far the object's origin lay in the last frame's picture from where it would have lain had
+// it stood - in clip units over its distance (0.001 is a pixel or so).
+static inline double mcObjMoved(const McM4 &k, const float *toClip, const float *prevToClip) {
+    const double c[4] = {toClip[3], toClip[7], toClip[11], toClip[15]};
+    const double q[4] = {prevToClip[3], prevToClip[7], prevToClip[11], prevToClip[15]};
+    double p[4];
+    for (int i = 0; i < 4; ++i)
+        p[i] = k.m[i * 4] * c[0] + k.m[i * 4 + 1] * c[1] + k.m[i * 4 + 2] * c[2] + k.m[i * 4 + 3] * c[3];
+    const double s = fmax(fabs(q[3]), 1.0);
+    return fmax(fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1])), fabs(p[3] - q[3])) / s;
+}
 // the same in floats alone (many matrices a frame: the instances): out = k f; out must not be k or f
 static inline void mcM4MulF(const float *k, const float *f, float *out) {
     for (int i = 0; i < 4; ++i)
@@ -1051,4 +1076,87 @@ static inline bool mcPaceStep(McPace &p, double gapMs, double workMs, double per
         if (p.fastMs >= MC_PACE_BACK_MS) p.half = false, p.winMs = 0, p.late = 0;
     }
     return p.half;
+}
+
+// ---- the world turned on between two of the game's frames (vr.cpp) ----
+// A rotation matrix (3x3, row-major, on column vectors) as a quaternion x y z w
+static inline void mcQuatFromM(const float *m, float *q) {
+    float tr = m[0] + m[4] + m[8];
+    if (tr > 0) {
+        float s = sqrtf(tr + 1) * 2;
+        q[0] = (m[7] - m[5]) / s, q[1] = (m[2] - m[6]) / s, q[2] = (m[3] - m[1]) / s, q[3] = 0.25f * s;
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        float s = sqrtf(1 + m[0] - m[4] - m[8]) * 2;
+        q[0] = 0.25f * s, q[1] = (m[1] + m[3]) / s, q[2] = (m[2] + m[6]) / s, q[3] = (m[7] - m[5]) / s;
+    } else if (m[4] > m[8]) {
+        float s = sqrtf(1 + m[4] - m[0] - m[8]) * 2;
+        q[0] = (m[1] + m[3]) / s, q[1] = 0.25f * s, q[2] = (m[5] + m[7]) / s, q[3] = (m[2] - m[6]) / s;
+    } else {
+        float s = sqrtf(1 + m[8] - m[0] - m[4]) * 2;
+        q[0] = (m[2] + m[6]) / s, q[1] = (m[5] + m[7]) / s, q[2] = 0.25f * s, q[3] = (m[3] - m[1]) / s;
+    }
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (l > 1e-6f)
+        q[0] /= l, q[1] /= l, q[2] /= l, q[3] /= l;
+    else
+        q[0] = q[1] = q[2] = 0, q[3] = 1;
+}
+// The turn of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world), as
+// the quaternion a picture drawn at Be is turned by to lie where the world is at Bn - in the runtime's view axes
+// (x right, y up, z back). A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcTurnQuat(const float *Bn, const float *Be, const float *A, float *q) {
+    float Dl[9], T1[9], Dx[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) Dl[i * 3 + j] = Bn[i] * Be[j] + Bn[4 + i] * Be[4 + j] + Bn[8 + i] * Be[8 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) T1[i * 3 + j] = A[i] * Dl[j] + A[3 + i] * Dl[3 + j] + A[6 + i] * Dl[6 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float v = T1[i * 3] * A[j] + T1[i * 3 + 1] * A[3 + j] + T1[i * 3 + 2] * A[6 + j];
+            Dx[i * 3 + j] = ((i == 2) != (j == 2)) ? -v : v; // z forward -> z back
+        }
+    mcQuatFromM(Dx, q);
+}
+// The same turn f times as far (f = 0.5: half of it, 2: twice, below 0: back)
+static inline void mcQuatPow(const float *q, float f, float *out) {
+    float s = q[3] < 0 ? -1.0f : 1.0f; // the short way round
+    float v = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (v < 1e-9f) {
+        out[0] = out[1] = out[2] = 0, out[3] = 1;
+        return;
+    }
+    float half = atan2f(v, s * q[3]) * f, k = s * sinf(half) / v;
+    out[0] = q[0] * k, out[1] = q[1] * k, out[2] = q[2] * k, out[3] = cosf(half);
+}
+// How far the world is turned on for a picture shown aheadMs after the time its frame stands for: in parts of
+// the turn between the last two frames, dtMs apart. 0 where the game's rate tells nothing (a hitch, a pause);
+// at most MC_TURN_MAX frames on and MC_TURN_BACK back.
+static const double MC_TURN_DT_MIN = 2, MC_TURN_DT_MAX = 100;
+static const float MC_TURN_MAX = 2.0f, MC_TURN_BACK = -0.5f;
+static inline float mcTurnFactor(double dtMs, double aheadMs) {
+    if (!(dtMs >= MC_TURN_DT_MIN && dtMs <= MC_TURN_DT_MAX)) return 0;
+    double f = aheadMs / dtMs;
+    return f > MC_TURN_MAX ? MC_TURN_MAX : f < MC_TURN_BACK ? MC_TURN_BACK : (float)f;
+}
+// A turn as a vector: its axis, as long as its angle in degrees (the short way round). Small turns add up as
+// their vectors do - how far a picture shown lies from where the world was is reckoned so (vr.cpp, turnJudge).
+static inline void mcQuatRotVec(const float *q, float *v) {
+    float s = q[3] < 0 ? -1.0f : 1.0f;
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (l < 1e-9f) {
+        v[0] = v[1] = v[2] = 0;
+        return;
+    }
+    float k = s * 2 * atan2f(l, s * q[3]) * 57.29578f / l;
+    v[0] = q[0] * k, v[1] = q[1] * k, v[2] = q[2] * k;
+}
+// The way of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world; the
+// fourth column the camera's place), in the view axes of Bn as the runtime has them (x right, y up, z back) and
+// in the world's units. A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcCamWay(const float *Bn, const float *Be, const float *A, float *out) {
+    const float dw[3] = {Bn[3] - Be[3], Bn[7] - Be[7], Bn[11] - Be[11]};
+    float loc[3];
+    for (int i = 0; i < 3; ++i) loc[i] = Bn[i] * dw[0] + Bn[4 + i] * dw[1] + Bn[8 + i] * dw[2];
+    for (int k = 0; k < 3; ++k) out[k] = A[k] * loc[0] + A[3 + k] * loc[1] + A[6 + k] * loc[2];
+    out[2] = -out[2];
 }

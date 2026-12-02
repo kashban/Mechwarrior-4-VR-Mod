@@ -19,6 +19,7 @@ static void eyeLearnLayout(const float *m) {
         idx = 3;
         p00 = len3(m[0], m[1], m[2]);
         if (g_camInMain) rpLearnProj(m);
+        if (g_camInMain && (g_camPassEye == 0 || g_camPassEye == 1)) maskView(m);
         if (p00 > 0) {
             g_right[0] = m[0] / p00;
             g_right[1] = m[1] / p00;

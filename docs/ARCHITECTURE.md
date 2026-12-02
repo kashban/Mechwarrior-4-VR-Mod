@@ -44,7 +44,10 @@ other; each unit includes `mod.h` and nothing else. (So a header is not meant to
 
 The units share state through those variables: what the game has bound, which eye a pass is for, the head's pose.
 All drawing happens on the game's one render thread, so that state is not locked; what other threads touch (the
-log, the shaders' table, the contexts' table) has a mutex. The build optimises across the units at link time
+log, the shaders' table, the contexts' table) has a mutex. With `[vr] world_turn` one more thread hands the frames
+to the headset (`vr`): it has a graphics device of its own and never touches the game's - the game's thread fills
+shared textures and tells the layers under one lock, which the thread holds from `xrBeginFrame` to `xrEndFrame`.
+(The game's device must not be made safe for two threads: its context then no longer goes through the hooks.) The build optimises across the units at link time
 (`/GL`, `/LTCG`), so a call between two of them costs what a call inside one file costs.
 
 | Unit | What it holds |
@@ -66,6 +69,7 @@ log, the shaders' table, the contexts' table) has a mutex. The build optimises a
 | `mw5` | A cockpit mesh of our own (`.mwc`): loading, drawing, its monitors, the HUD's parts on its glass, the hot keys that place them. |
 | `arms` | `[vr] arms=1`: the player's own mech beside the cockpit. Its parts are read once from the picture seen from outside (the parts' constant buffer and vertex buffers), kept in `mw4vr_arms\<mech>.mwa`, and those beside or above the seat are drawn with the cockpit; the arms go forth and back with the sway's steps. |
 | `cross` | The cross-hair taken out of the HUD's picture by its colour, as a layer of its own. |
+| `mask` | The mask of each eye's picture, told by depth: what is the cockpit and how far the world is. With `world_turn` the thread in `vr` turns and shifts the world by it and leaves the cockpit. |
 | `sway`, `note`, `help`, `shot` | The sway's values for its users, and the cockpit's place read where the game hands its cockpit to its renderer; a line of text in the headset; the page of keys (Ctrl+F1); pictures for diagnosis (Ctrl+F12). |
 | `rec` | A video of both eyes with the game's sound (Ctrl+F5): the frame's layers drawn side by side into a texture shared with a device of the video's own, where Media Foundation's writer hands it to the graphics card's HEVC encoder on a thread of its own; the sound from this process's loopback. No picture passes through the processor's memory, and the render thread never waits for the encoder. |
 | `e2e` | The test mode for the end-to-end test: only with `MW4VR_E2E` set, plays a plan of keys and records every frame. |

@@ -45,6 +45,11 @@ extern ID3D11DepthStencilView *g_m5LateDs[2];
 extern D3D11_VIEWPORT g_m5LateVp[2];
 extern Mw5PFN_DrawIdx g_m5LateDraw;
 extern unsigned g_m5DrawnFrame[2];
+// The mech's arms (arms.cpp) as they were drawn for each eye, for the cockpit's mask (mask.cpp): the rows of
+// shape -> view space without an arm's swing, then P00, P11, the near plane, above 0 = nearer is larger; the
+// swing (m); the frame they were drawn in
+extern float g_m5ArmM[2][16], g_m5ArmSw[2];
+extern unsigned g_m5ArmFrame[2];
 extern bool g_m5LateNow; // mw5Draw is called from mw5Late
 void mw5Late(ID3D11DeviceContext *c);
 // The part the keys change, for some seconds after it was chosen, placed or changed: a yellow frame around it in

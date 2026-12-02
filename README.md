@@ -181,6 +181,12 @@ Each player sets this for their own machine:
 - `clutter_density` in `mw4hook.ini` (1.0 = all grass and trees, 0 = none; read again when the file is saved),
 - fewer enemies and smaller maps.
 
+The mod renders at the resolution set there (`render_height=auto`). Where the game still makes fewer pictures than
+the headset shows, edges double as the mech turns: `world_turn=1` in `mw4vr.ini` carries the picture on between
+the game's frames - the world turns and moves on smoothly, the cockpit stays
+([how it works and what it costs](docs/PERFORMANCE.md#below-the-headsets-rate-the-picture-carried-on-world_turn)).
+If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
+
 Short freezes over WiFi are mostly the network; a cable to the PC cured them in our test.
 
 ## Share your settings, report faults

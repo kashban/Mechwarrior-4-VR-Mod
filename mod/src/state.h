@@ -72,6 +72,7 @@ struct GlassItem {
 };
 extern bool g_renderOverride;        // the game renders larger than its window ([vr] render_height)
 extern void *volatile g_foreignDev;  // the VR runtime's device (shares the vtable with the game's)
+extern void *volatile g_turnDev;     // the device of the thread that hands the frames over (vr.cpp, world_turn)
 extern volatile bool g_inHud;        // inside the top-level "after 3D: HUD, 2D" label
 extern volatile bool g_smallCamSide; // the small camera being drawn is a window at the picture's side (the target's
 extern volatile float g_hudPx; // HUD shift per eye in back-buffer pixels (VR), 0 = none // VR session running: the eyes

@@ -196,6 +196,12 @@ The window stops responding at the start, with Meta Quest Link     mw4vr.log end
                               SteamVR instead - the Steam Link app in the headset, and in SteamVR's
                               settings: OpenXR, set SteamVR as the OpenXR runtime - or Virtual Desktop.
 The picture is one frame late or smeared      taa=0 in mw4hook.ini.
+Edges double as the mech turns                The game makes fewer pictures than the headset shows. A lower
+                              quality in the headset's software (the mod renders at its resolution),
+                              or world_turn=1 in mw4vr.ini: the mod carries the picture on between
+                              the game's frames.
+The water's reflections flicker               water_reflection=0.3 and water_reflection_scale=0.5 in
+                              mw4hook.ini (the mirrored scene is drawn without anti-aliasing).
 Things vanish at the picture's edge           fov=130 in mw4hook.ini.
 The game dies at start-up     Is the mod's dinput.dll in the game's folder?
 Windows asks for administrator rights         Start with mw4vr_start.cmd, not the exe.
@@ -431,6 +437,12 @@ Fenster reagiert beim Start nicht mehr, mit Meta Quest Link       mw4vr.log ende
                               Einstellungen: OpenXR, SteamVR als OpenXR-Laufzeit festlegen - oder
                               Virtual Desktop.
 Bild hängt ein Bild nach oder schmiert        taa=0 in mw4hook.ini.
+Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, als das Headset zeigt.
+                              Niedrigere Qualität in der Software des Headsets (der Mod rendert in
+                              deren Auflösung) oder world_turn=1 in mw4vr.ini: Der Mod führt das Bild
+                              zwischen den Bildern des Spiels weiter.
+Spiegelungen auf dem Wasser flimmern          water_reflection=0.3 und water_reflection_scale=0.5 in
+                              mw4hook.ini (die gespiegelte Szene wird ohne Kantenglättung gezeichnet).
 Dinge verschwinden am Bildrand                fov=130 in mw4hook.ini.
 Spiel stürzt beim Start ab    Liegt die dinput.dll des Mods im Spielordner?
 Windows fragt nach Administratorrechten       Mit mw4vr_start.cmd starten, nicht mit der exe.

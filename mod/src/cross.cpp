@@ -203,15 +203,16 @@ static ID3D11RenderTargetView *crView(ID3D11Texture2D *tex, bool *lin) {
 }
 
 // The runtime's own Draw: the mod's hook sits in its code, and looks at the game's shaders the mod remembers.
-static void crDraw3(ID3D11DeviceContext *c, UINT first) {
+void crDrawN(ID3D11DeviceContext *c, UINT count, UINT first) {
     void *fn = (*(void ***)c)[13]; // ID3D11DeviceContext::Draw
     for (int v = 0; v < HP_VARS; ++v)
         if (g_hpAddr[SL_DRAW][v] == fn && g_tr[SL_DRAW][v]) {
-            ((CrPFN_Draw)g_tr[SL_DRAW][v])(c, 3, first);
+            ((CrPFN_Draw)g_tr[SL_DRAW][v])(c, count, first);
             return;
         }
-    ((CrPFN_Draw)fn)(c, 3, first); // not one the mod hooked
+    ((CrPFN_Draw)fn)(c, count, first); // not one the mod hooked
 }
+void crDraw3(ID3D11DeviceContext *c, UINT first) { crDrawN(c, 3, first); }
 
 // part: the cross-hair's part of the HUD picture (w x h), readable by a shader. crossTex: the cross-hair's image
 // (w x h). hudTex: the HUD layer's image; the part lies at x0, y0 in it. fmt: both images' format.

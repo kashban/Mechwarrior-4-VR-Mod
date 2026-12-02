@@ -224,6 +224,7 @@ bool eyeGrab(int e, bool twin) {
     if (ok) {
         g_imm->CopyResource(g_eyeTex[e], from);
         g_eyeTexFrame[e] = g_frame;
+        maskWrite(g_imm, e, twin, g_eyeTex[e]);
     }
     t->Release();
     return ok;

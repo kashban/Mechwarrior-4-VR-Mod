@@ -1293,6 +1293,8 @@ ID3D11DepthStencilView *g_m5LateDs[2];
 D3D11_VIEWPORT g_m5LateVp[2];
 Mw5PFN_DrawIdx g_m5LateDraw;
 unsigned g_m5DrawnFrame[2] = {~0u, ~0u};
+float g_m5ArmM[2][16], g_m5ArmSw[2];
+unsigned g_m5ArmFrame[2] = {~0u, ~0u};
 bool g_m5LateNow;
 struct M5Seq {
     unsigned at; // g_m5AllDraws
@@ -1617,6 +1619,9 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
             for (int i = 0; i < 8; ++i) cb[92 + i * 4 + 3] = 0;
             const float m3[3] = {cb[3], cb[7], cb[11]};
             const float sw = armsSwing();
+            memcpy(g_m5ArmM[e], cb, 12 * sizeof(float)); // (for the cockpit's mask)
+            g_m5ArmM[e][12] = g_P00, g_m5ArmM[e][13] = g_P11, g_m5ArmM[e][14] = g_near, g_m5ArmM[e][15] = (float)rev;
+            g_m5ArmSw[e] = sw, g_m5ArmFrame[e] = g_frame;
             if (put()) {
                 int shifted = 0;
                 for (int i = 0; i < g_armN; ++i) {

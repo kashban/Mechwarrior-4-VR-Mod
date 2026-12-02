@@ -25,6 +25,7 @@
 #include "draws.h"
 #include "replay.h"
 #include "cross.h"
+#include "mask.h"
 #include "main.h"
 
 #endif // MW4VR_MOD_H
