@@ -499,8 +499,8 @@ static bool vrInit(IDXGISwapChain *swap) {
         return false;
 
     XrGraphicsBindingD3D11KHR gb = {XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};
-    // ([vr] world_turn, read at the start: the session on a device of the mod's own)
-    int wt = GetPrivateProfileIntW(L"vr", L"world_turn", 0, (g_dir + L"mw4vr.ini").c_str());
+    // ([vr] world_turn, read at the start: the session on a device of the mod's own. On unless the file says 0.)
+    int wt = GetPrivateProfileIntW(L"vr", L"world_turn", 1, (g_dir + L"mw4vr.ini").c_str());
     if (wt) turnDevice();
     s_tnoTurn = wt == 2;
     // the cockpit not turned with the world: told from it by a mask of the eyes' pictures (mask.cpp)

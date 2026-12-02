@@ -182,8 +182,9 @@ Each player sets this for their own machine:
 - fewer enemies and smaller maps.
 
 The mod renders at the resolution set there (`render_height=auto`). Where the game still makes fewer pictures than
-the headset shows, edges double as the mech turns: `world_turn=1` in `mw4vr.ini` carries the picture on between
-the game's frames - the world turns and moves on smoothly, the cockpit stays
+the headset shows, edges would double as the mech turns: the mod carries the picture on between the game's frames
+(`world_turn=1` in `mw4vr.ini`, the default; 0 turns it off) - the world turns and moves on smoothly, the cockpit
+stays
 ([how it works and what it costs](docs/PERFORMANCE.md#below-the-headsets-rate-the-picture-carried-on-world_turn)).
 If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
 
