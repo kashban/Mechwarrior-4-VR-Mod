@@ -575,7 +575,12 @@ $bSet.Add_Click({
     $ini = Join-Path $tGame.Text.Trim() 'mw4vr.ini'
     if (-not (Test-Path $ps) -or -not (Test-Path $ini)) { return }
     Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $ps + '"'), '-Ini', ('"' + $ini + '"'))
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $ps + '"'), '-Ini',
+        ('"' + $ini + '"'))
+    # (Hidden twice: started hidden so that no console window flashes up, and PowerShell told to hide its console
+    # itself. Without the second the settings window never showed - Windows hands a process started hidden that
+    # wish for the first window it shows, and that was the settings window; PowerShell's own hiding of the console
+    # takes it instead.)
 })
 # what stands in the three fields is kept when the installation starts and when the window closes
 function Save-Field {
