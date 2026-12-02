@@ -426,8 +426,15 @@ plan, `[debug] level=1`, one run each):
   | The renderer beside the eyes (HUD, small cameras, `Present`, the game's own work) | 10.5 | 65 % together |
 
   Of the time beside the eyes 84 % is the render thread waiting in `ntdll.dll` (three quarters at one place):
-  the processor's part of a frame is some 7 ms, the rest it waits - for the graphics card, by all that was
-  measured above (the card's 14.7 ms a frame). What it waits in is not named yet.
+  the processor's part of a frame is some 7 ms, the rest it waits. What it waits in: the renderer's `Present`.
+  The sampler keeps the top of the thread's stack with a sample since, and names who called a wait
+  (`mw4vr_perf_samples.txt`): 69 % of the time beside the eyes, 7 ms a frame, is `ZwWaitForSingleObject` under
+  `WaitForSingleObject`, called by the system's `d3d11.dll` inside the swap chain's `Present` (`dxgi.dll`), which
+  `mw4hook.dll` calls - Direct3D holding the game until the graphics card has caught up. The game is bound by
+  the card here, not by the processor. (Next after it: 2 % waiting for the lock of world_turn's thread.)
+  The renderer already lets one frame at most queue for the card (`GetMaximumFrameLatency` tells 1): set to 1
+  again nothing changes (58.8 pictures a second, 36 ms from a frame's start to the headset), with 2 the picture
+  is 49 ms old at the same rate. So there is no setting of the mod's for it.
   `[debug] level=1` logs every 600th frame's phases with their times.
 - Not seen in the headset by an eye yet. And in the test's run the mod's own way (`api=0`, this branch and v11.101
   as released alike) turned nothing on: no mask in any frame, the camera's way never known - not looked into.
