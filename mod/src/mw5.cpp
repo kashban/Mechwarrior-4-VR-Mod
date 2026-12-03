@@ -373,7 +373,7 @@ static void mw5ReadIni() {
     // the mech's own hull beside a narrow cockpit did (the Archer's launchers, within 2 m). At least 0.9.
     g_mw5DepthFront = mw5GetF(L"mw5_depth_front", 0.92f);
     if (!(g_mw5DepthFront >= 0.9f && g_mw5DepthFront <= 0.98f)) g_mw5DepthFront = 0.92f;
-    g_mw5LinearOut = GetPrivateProfileIntW(L"vr", L"mw5_linear_output", 0, ini.c_str());
+    g_mw5LinearOut = GetPrivateProfileIntW(L"vr", L"mw5_linear_output", 1, ini.c_str());
     g_mw5Reversed = GetPrivateProfileIntW(L"vr", L"mw5_reversed_depth", 1, ini.c_str());
     g_mw5ScreensWanted =
         GetPrivateProfileIntW(L"vr", L"mw5_screens", 1, ini.c_str()) && mw5CockpitF(L"screens", 1) != 0;

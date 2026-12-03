@@ -7,22 +7,6 @@
 enabled=1
 ; 1 = head tracking: the game's camera follows the headset (Ctrl+Home recentres); 0 = a fixed stereo screen
 tracking=1
-; 1 = both eyes are drawn in every frame (no trails on moving things, no ghosting; costs GPU time);
-; 0 = the eyes alternate frame by frame
-double_draw=1
-; 0 = the game draws the world twice, once for each eye; 1 = it draws the world for the left eye only, and
-; each of its draws is made a second time for the right eye by the mod: much faster where the processor is
-; the limit, a little slower where the graphics card is (docs/PERFORMANCE.md); 2 = the mod takes whichever
-; of the two is faster where the battle is - it begins with the mod's way (on missions measured to be faster
-; the game's way: with that) and changes when the other is clearly faster. Only with double_draw=1.
-; (8, 9: diagnosis - a file mw4vr_replay.txt, see mod/src/replay.cpp.) Read at the start
-replay_right=2
-; 1 = nothing is drawn beyond the map's fog (what lies there has the fog's colour alone; mw4hook's far_scale
-; draws four kilometres far, most of it unseen - up to twice the pictures a second); 0 = all of it
-fog_cull=1
-; 1 = a battle's picture stays dark until the new terrain, grass and trees are there (two or three seconds),
-; then it comes up; 0 = shown from the first frame, the old terrain first. Read at the start
-load_hold=1
 ; the game renders at this height whatever the size of its window (the width follows the window's shape);
 ; auto = the height the VR runtime recommends (the resolution set in Virtual Desktop or SteamVR); 0 = at the
 ; window's size. More pixels = sharper and slower: where the game falls below the headset's rate (72 or 90 a
@@ -42,8 +26,22 @@ rec_audio=1
 rec_light=1
 ; the rendered field of view: the headset's, times this (smaller = sharper)
 fov_scale=1.0
-; 1 = the water mirrors the scene in both eyes (drawn a second time for the right eye); 0 = in the left eye only
-water_both_eyes=1
+; 1 = where the game is slower than the headset, the mod carries the picture on between the game's frames, for
+; every period of the headset: the world is turned on with the mech and shifted as it walks, the cockpit stays
+; where it is and goes on with its own sway - no doubled edges as the mech turns (as the headset does it for the
+; head's movement). The views from outside the mech are carried on too. A thread and a graphics device of the
+; mod's own hand the frames to the headset then. 0 = every frame goes when the game has it: set that if the
+; headset shows no picture or a worse one (it was tried with Virtual Desktop and with SteamVR, where it costs
+; the game about a quarter of its rate), or if the game makes as many pictures as the headset shows anyway.
+; 2 = the thread alone, nothing carried on - to compare (docs/PERFORMANCE.md). Read at the start
+world_turn=1
+; with world_turn: 1 = what moves by its own - other mechs, vehicles, helicopters, and from outside the mech
+; the camera follows - is carried on between the game's frames by its own way, pixel by pixel as the renderer
+; tells it; 0 = from the seat it is carried on as if it stood (and doubles as it crosses the view), from outside
+; it stays as it was drawn. 2 = as 1, and for looking into it what is carried on is coloured by how far it goes
+; a frame (red above 4 pixels, yellow above 2, else green; blue: counted as moving but not carried on).
+; Read at the start
+world_move=1
 ; 1 = in a battle the cursor is kept inside the game's window (no loss of keyboard input at full stick)
 mouse_capture=1
 
@@ -58,10 +56,9 @@ cockpit_range_m=8.0
 seat_forward_m=-0.60
 seat_up_m=0.00
 ; cockpit profiles (mw4vr_mechs.ini): the mech is recognised at the start of a battle and gets its own cockpit
-; scale, seat and HUD places. Ctrl+F10 = this cockpit fits as it is (it becomes a measure for the others).
-; mech_auto_fit: cockpits not set by hand are fitted from those that are. mech_profiles=0: the values above for all
+; scale, seat and HUD places. Ctrl+F10 = this cockpit fits as it is (it becomes a measure for the others:
+; cockpits not set by hand are fitted from those that are). mech_profiles=0: the values above for all
 mech_profiles=1
-mech_auto_fit=1
 
 ; --- the HUD ---
 ; 1 = the HUD as layers of its own, fixed to the mech; 0 = left in the picture
@@ -74,9 +71,6 @@ hud_top=0.12
 hud_bottom=0.77
 hud_left=0.25
 hud_right=0.72
-; the game's HUD runs past the right edge of a square picture (weapon list, damage display): the HUD picture is
-; this much wider than the game's (1 = not). Read at the start
-hud_extra_width=1.02
 ; 1 = without a cockpit mesh of our own the HUD's parts (radar, target, damage, lance list, weapons, top strip) are
 ; panes of their own before the pilot, in a row below the view ahead (the compass above it). In a battle: look somewhere and press
 ; Ctrl+Alt+1..6 to put a part there; Ctrl+Alt+Shift+1..6 chooses one, then Ctrl+Alt+Shift + arrows move it,
@@ -87,30 +81,21 @@ hud_extra_width=1.02
 ; hud_out_<name>, set with the same keys while outside.
 ; 0 = the flat frame of hud_parts=0 instead: the picture's edge strips near, at hud_panel_distance_m
 hud_parts=1
+; the flat frame of hud_parts=0: its distance in metres, and its size against the game's view (0.2 .. 1)
 hud_panel_distance_m=1.5
 hud_panel_scale=0.6
 ; Esc in a battle: the game's menu (the whole HUD picture) as one flat screen straight ahead, at this size
 ; against the game's view. 0 = off (the menu stays in the HUD's parts)
 menu_scale=1.5
+; the flat frame of hud_parts=0 moved right / up, metres
 hud_panel_x_m=0
 hud_panel_y_m=0
 ; 1 = the near HUD and a MechWarrior 5 cockpit sway with the mech's steps, as the game's own cockpit does;
 ; hud_sway_gain: how much (1 = as the game's cockpit)
 hud_sway=1
 hud_sway_gain=1.0
-; the torso mark (below the cross-hair) is cut out of the HUD picture (u0 v0 u1 v1) and shown higher by
-; hud_twist_shift (negative = up; 0 = left where it is)
-hud_twist_rect=0.42 0.585 0.58 0.665
-hud_twist_shift=-0.045
-; the cross-hair with its range, pitch scale and weapon groups: that part of the HUD picture (u0 v0 u1 v1, about the
-; picture's middle) is shown at hud_cross_scale of its size (0.1..1; 1 = as the game draws it), as a layer of its
-; own. What is green or yellow there is the cross-hair; a target's mark (red, blue) keeps its size and place. Not
-; while the zoom window is open.
-hud_cross_rect=0.39 0.415 0.61 0.585
-hud_cross_scale=0.25
-; zoomed in: the zoom window's size against the game's picture, and the zoomed picture's share of the full view
+; zoomed in: the zoom window's size against the game's picture
 zoom_window_scale=0.45
-zoom_scale=0.9
 
 ; --- MechWarrior 5 cockpits: a mesh of our own in place of the game's (mw4vr_cockpits\<name>.mwc - see the README) ---
 ; mw5_on=1: the cockpits are used where there is one (mw4vr_cockpit_map.ini names one per mech; Ctrl+Alt+F11 in a
@@ -118,7 +103,7 @@ zoom_scale=0.9
 ; mw5_cockpit: the cockpit for mechs nothing else names one for (empty: the game's own cockpit there)
 mw5_on=1
 mw5_cockpit=
-; brightness of its lit displays; its base light (0..1); mw5_linear_output=1 if it looks washed out
+; brightness of its lit displays; its base light (0..1)
 mw5_emissive=1.5
 mw5_ambient=0.45
 ; the world's light on the cockpit, read from the picture: bright under a bright sky, dark at night, lighter from
@@ -146,25 +131,11 @@ arms=1
 arms_swing=0.25
 ; mechs whose arms have no joints and stay put (their names as in mw4vr_arms, with commas)
 arms_rigid=urbanmech,urbanmech_iic,rifleman,catapult,catapultk2,jenner2c,locust2c,raven,stalker,madcat_mkii
-; which parts are drawn: a part's middle at least arms_side m to the side and not lower than arms_low m, or at
-; least arms_above m over the eye; lower down, to arms_deep of the way to the feet, only a part arms_wide m out
-; or long and slim; nothing nearer to the eye than arms_near m. arms_all=1: every part
-arms_side=1.2
-arms_low=-2.5
-arms_deep=0.45
-arms_wide=2.4
-arms_above=0.8
-arms_near=1.3
-arms_all=0
-mw5_linear_output=1
-mw5_reversed_depth=1
-; share of the depth range kept for the cockpit alone (0.9 .. 0.98): the ground and the mech's own hull cannot
-; cut through it
-mw5_depth_front=0.92
 ; 1 = the cockpit's monitors show parts of the HUD (each cockpit's own file says which; Ctrl+Alt+9 in a battle
 ; switches one cockpit's monitors off); mw5_glass=1 = what no monitor shows is on the cockpit's glass
 mw5_screens=1
 mw5_glass=1
+; the monitors' brightness (1 = as the HUD's picture is)
 mw5_screen_gain=1.0
 ; dark red on the monitors (an enemy's weapon list) is shown up to this many times brighter; 1 = as it is
 mw5_screen_red_boost=6
@@ -177,52 +148,37 @@ help_clock=1
 ; help_size: the page's size, per cent (30..96) of the middle of the view
 help_size=60
 
-; --- for finding faults ---
-; mw4hook_any_build=1: use the parts that reach into mw4hook.dll although it is not the build this was made for
+; --- the mod's own way of drawing (a MW4Engine without the interface the mod uses, or [vr] api=0) ---
+; These do nothing where the mod draws through MW4Engine's interface (mw4hook 1.0.8 and later).
+; 0 = the game draws the world twice, once for each eye; 1 = it draws the world for the left eye only, and
+; each of its draws is made a second time for the right eye by the mod: much faster where the processor is
+; the limit, a little slower where the graphics card is (docs/PERFORMANCE.md); 2 = the mod takes whichever
+; of the two is faster where the battle is. (8, 9: diagnosis - a file mw4vr_replay.txt, see mod/src/replay.cpp.)
+; Read at the start
+replay_right=2
+; the game's HUD runs past the right edge of a square picture (weapon list, damage display): the HUD picture is
+; this much wider than the game's (1 = not). Read at the start
+hud_extra_width=1.02
+; zoomed in: the zoomed picture's share of the full view
+zoom_scale=0.9
+; where the game's own depth state does not tell: 1 = the nearer of two has the larger depth, 0 = the smaller
+mw5_reversed_depth=1
 ; cam_planes=1: the game culls trees and tiles with the head's view (0 = with the mech's own: things vanish)
 cam_planes=1
 cam_keep=0
 cam_local=0
 ; the older eye's picture is turned by what the mech turned since (only with double_draw=0)
 mech_reproject=1
-; 1 = where the game cannot keep up with the headset (72 or 90 Hz), every frame stands two of the headset's
-; periods (36 or 45 a second, evenly) and not one or two by turns, which jerks as the mech turns; back to the
-; full rate when the game is fast enough again for two seconds. Even, but every edge doubles as the mech turns,
-; and a game a little under the rate (68 of 72) is halved too - fewer pixels (render_height) help more.
-; 0 = every frame goes when it is ready
-half_rate=0
-; 1 = where the game is slower than the headset, the mod carries the picture on between the game's frames, for
-; every period of the headset: the world is turned on with the mech and shifted as it walks, the cockpit goes on
-; with its own sway - no doubled edges as the mech turns (as the headset does it for the head's movement). (The views
-; from outside: world_outside, below.) A thread and a
-; graphics device of the mod's own hand the frames to the headset then. 0 = every frame goes when the game has
-; it: set that if the headset shows no picture or a worse one since this was added (it was tried with Virtual
-; Desktop and with SteamVR, where it costs the game about a quarter of its rate), or if the game makes as many
-; pictures as the headset shows anyway. Read at the start.
-; (docs/PERFORMANCE.md; 2: the thread alone, nothing carried on - to compare)
-world_turn=1
-; with world_turn: 1 = the cockpit is told from the world (by its depth) and stays where it is while the world
-; turns; 0 = it turns with the world's picture and jerks. With the game's own cockpit, not one of MechWarrior 5,
-; the ground nearer than the cockpit's range counts as cockpit too. Read at the start
-cockpit_mask=1
-; with world_turn and cockpit_mask: 1 = the world is shifted by its distance as the mech walks (near things more
-; than far ones); 0 = it is only turned. Leaves drawn without depth (a tree right at the camera) still jump.
-; Read at the start
-world_walk=1
-; with world_turn and cockpit_mask: the views from outside the mech (the third person, a mission's intro and end)
-; are carried on too, 0 = they go as the game draws them. What moves - the mech the camera follows, other mechs -
-; is told by the game's own data and stays as it was drawn, in steps of the game's frames; the rest is turned and
-; shifted with the camera. That needs replay_right=1 or 2. With replay_right=0 the world is turned only, and what
-; is nearer than this number (the world's units, about metres) stays: the mech and the ground around it. Nearer
-; than the mech it must not be - the mech would turn with the world and double. Read at the start
-world_outside=70
-; with world_turn and cockpit_mask, on MW4Engine's own interface ([vr] api): 1 = what moves by its own - other
-; mechs, vehicles, helicopters, and from outside the mech the camera follows - is carried on between the game's
-; frames by its own way, pixel by pixel as the renderer tells it; 0 = from the seat it is carried on as if it
-; stood (and doubles as it crosses the view), from outside it stays as it was drawn. 2 = as 1, and for looking
-; into it what is carried on is coloured by how far it goes a frame (red above 4 pixels, yellow above 2, else
-; green; blue: counted as moving but not carried on). Read at the start
-world_move=1
+
+; Switches that have no line here any more: each works as before if you write it under [vr], and has the value
+; shown where there is none. They were made to compare one way with another; the game runs well as they are.
+;   double_draw=1  fog_cull=1  load_hold=1  water_both_eyes=1  half_rate=0  mech_auto_fit=1
+;   cockpit_mask=1  world_walk=1  world_outside=70  (parts of world_turn)
+;   hud_twist_rect=0.42 0.585 0.58 0.665  hud_twist_shift=-0.045  hud_cross_rect=0.39 0.415 0.61 0.585
+;   hud_cross_scale=0.25  mw5_linear_output=1  mw5_depth_front=0.92
+;   arms_side=1.2  arms_low=-2.5  arms_deep=0.45  arms_wide=2.4  arms_above=0.8  arms_near=1.3  arms_all=0
+;   mw4hook_any_build=0 (1: use the parts that reach into mw4hook.dll although it is not the build this was
+;   made for)
 
 [debug]
 ; 0 = the log (mw4vr.log) alone and short; 1 = everything: all log lines, every shader (mw4vr_shaders.txt,

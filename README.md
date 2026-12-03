@@ -52,8 +52,10 @@ What the files are:
 - `dinput.dll` - on some PCs the game often dies or hangs right at start-up: the system's old DirectInput damages
   the heap while it lists "other HID devices" (light controllers, receivers). This one lists only mice, keyboards
   and joysticks. It writes `mw4vr_dinput.log`. Leave it out if you never had that trouble.
-- `mw4vr_settings.cmd` - a window for `mw4vr.ini`: every setting with its explanation, tick boxes and fields
-  (`tools/setup/mw4vr_settings.ps1`; it is made from the file itself, so a new key needs no change there).
+- `mw4vr_settings.cmd` - a window for `mw4vr.ini`: the settings a player needs, each with a name, its
+  explanation and a tick box, a list or a field; "Show advanced settings" brings the rest
+  (`tools/setup/mw4vr_settings.ps1`: a table there says which page a key is on; a key it does not know shows
+  up on a page "Other"). Switches that were made to compare one way with another are not in it.
 - `mw4vr_start.cmd` - starts the game without the administrator prompt its manifest asks for (the game does not
   need the rights while its folder is writable).
 - `mw4vr_cockpit_map.ini` - which MechWarrior 5 cockpit each mech gets (only used with converted cockpits, below).
@@ -162,7 +164,8 @@ Mechs whose arms have no joints - guns fixed to the body, as the Rifleman's or t
 They do not follow the game's glance keys, and they do not recoil. A release has the files of all MekPak 3.1c mechs
 as `MW4VR-arms-<version>.zip` beside the package: put the zip beside the unpacked package (or unpack it there as
 `arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
-(see `mw4vr.ini.example`); `arms_all=1` draws every part, to see what there is.
+(no lines in `mw4vr.ini` - write them under `[vr]`; their values are at the end of `mw4vr.ini.example`);
+`arms_all=1` draws every part, to see what there is.
 
 The converter turns the larger faces of the material `Panels*` into monitors and writes a `<name>.ini` beside
 each `.mwc`: which part of the HUD each monitor shows (`screen_<n>`; `screen_<n>_turn`: its picture turned by so
