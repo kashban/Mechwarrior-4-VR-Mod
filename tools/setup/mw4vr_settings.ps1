@@ -1,6 +1,8 @@
 # MW4VR settings: a window for mw4vr.ini - a setting with a name, what its comment in the file says, and a tick
 # box, a list or a field for its value. Started by mw4vr_settings.cmd from the game's folder, or by the setup's
 # button. It opens with the few settings a player needs; "Show advanced settings" brings the rest.
+# The text's size: the slider and the - / + buttons at the top, Ctrl with the mouse wheel, Ctrl with + / - / 0
+# (100 to 200 per cent; remembered in mw4vr_settings.view beside the ini).
 # Which page a key is on, its name and how its value is shown: the table below. A key a later version adds and
 # the table does not know shows up by itself, on the page "Other" of the advanced settings.
 #   -Ini <file>: another mw4vr.ini than the one beside this script
@@ -209,43 +211,98 @@ if (Test-Path $defaultsFile) {
 # what the fields hold for keys whose value was changed and not saved (it outlives a change of the view)
 $script:Pending = @{}
 
+# the text's size in per cent (100 .. 200 in steps of 10), as it was left the last time
+$viewFile = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Ini))) 'mw4vr_settings.view'
+$script:Size = 100
+if ($env:MW4VR_SETTINGS_TEST_SIZE) { $script:Size = [int]$env:MW4VR_SETTINGS_TEST_SIZE }
+elseif (Test-Path $viewFile) { if ((Get-Content $viewFile -Raw) -match 'text_size=(\d+)') { $script:Size = [int]$Matches[1] } }
+$script:Size = [Math]::Min(200, [Math]::Max(100, [int][Math]::Round($script:Size / 10.0) * 10))
+# a length of the window as drawn at 100 per cent -> at the size chosen
+function Z([double]$n) { return [int][Math]::Round($n * $script:Size / 100.0) }
+
 $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Settings'
-$f.ClientSize = New-Object Drawing.Size(900, 720)
+$f.AutoScaleMode = 'None' # (every place and size is reckoned here, by the text's size)
 $f.StartPosition = 'CenterScreen'
 $f.MinimumSize = New-Object Drawing.Size(760, 480)
-$f.Font = New-Object Drawing.Font('Segoe UI', 9)
-$bold = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$f.KeyPreview = $true
 $top = New-Object Windows.Forms.Label
-$top.Text = "$Ini`r`nMost settings work within two seconds while the game runs; where a text says ""read at the start"", at the next start."
-$top.Location = New-Object Drawing.Point(12, 8); $top.Size = New-Object Drawing.Size(690, 36); $top.Anchor = 'Top, Left, Right'
+$top.Text = "$Ini`r`nMost settings work within two seconds while the game runs; where a text says it needs a restart, at the next start."
+$lSize = New-Object Windows.Forms.Label
+$lSize.Text = 'Text size'; $lSize.TextAlign = 'MiddleLeft'
+$bLess = New-Object Windows.Forms.Button
+$bLess.Text = '-'
+$track = New-Object Windows.Forms.TrackBar
+$track.AutoSize = $false; $track.TickStyle = 'None'
+$track.Minimum = 100; $track.Maximum = 200; $track.SmallChange = 10; $track.LargeChange = 10; $track.Value = $script:Size
+$bMore = New-Object Windows.Forms.Button
+$bMore.Text = '+'
 $cAdv = New-Object Windows.Forms.CheckBox
-$cAdv.Text = 'Show advanced settings'; $cAdv.Location = New-Object Drawing.Point(718, 14); $cAdv.Size = New-Object Drawing.Size(170, 22); $cAdv.Anchor = 'Top, Right'
+$cAdv.Text = 'Show advanced settings'
 $tabs = New-Object Windows.Forms.TabControl
-$tabs.Location = New-Object Drawing.Point(12, 48); $tabs.Size = New-Object Drawing.Size(876, 620); $tabs.Anchor = 'Top, Bottom, Left, Right'
 $bSave = New-Object Windows.Forms.Button
-$bSave.Text = 'Save'; $bSave.Location = New-Object Drawing.Point(12, 678); $bSave.Size = New-Object Drawing.Size(110, 30); $bSave.Anchor = 'Bottom, Left'
+$bSave.Text = 'Save'
 $bDef = New-Object Windows.Forms.Button
-$bDef.Text = 'Defaults (this page)'; $bDef.Location = New-Object Drawing.Point(130, 678); $bDef.Size = New-Object Drawing.Size(150, 30); $bDef.Anchor = 'Bottom, Left'
+$bDef.Text = 'Defaults (this page)'
 $bDef.Enabled = [bool]$script:Defaults.Count
 $status = New-Object Windows.Forms.Label
-$status.Location = New-Object Drawing.Point(292, 685); $status.Size = New-Object Drawing.Size(470, 20); $status.Anchor = 'Bottom, Left, Right'
 $bClose = New-Object Windows.Forms.Button
-$bClose.Text = 'Close'; $bClose.Location = New-Object Drawing.Point(778, 678); $bClose.Size = New-Object Drawing.Size(110, 30); $bClose.Anchor = 'Bottom, Right'
-$f.Controls.AddRange(@($top, $cAdv, $tabs, $bSave, $bDef, $status, $bClose))
+$bClose.Text = 'Close'
+$f.Controls.AddRange(@($top, $lSize, $bLess, $track, $bMore, $cAdv, $tabs, $bSave, $bDef, $status, $bClose))
 $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 30000
+$tip.SetToolTip($track, 'Text size (also: Ctrl with the mouse wheel, Ctrl with + / - / 0)')
+
+# the fonts for the size chosen, and the window's own parts put where they belong in the window as large as it is
+function Set-Frame {
+    $script:bold = New-Object Drawing.Font('Segoe UI', (9 * $script:Size / 100.0), [Drawing.FontStyle]::Bold)
+    $script:small = New-Object Drawing.Font('Segoe UI', (7.5 * $script:Size / 100.0))
+    $f.Font = New-Object Drawing.Font('Segoe UI', (9 * $script:Size / 100.0))
+    $w = $f.ClientSize.Width; $h = $f.ClientSize.Height
+    $rx = $w - 12 - (Z 240) # (the right block: the text's size above, the advanced settings' box below)
+    $top.SetBounds(12, 8, [Math]::Max(100, $rx - 24), (Z 52))
+    $lSize.SetBounds($rx, 8, (Z 72), (Z 26))
+    $bLess.SetBounds($rx + (Z 74), 8, (Z 28), (Z 26))
+    $track.SetBounds($rx + (Z 104), 8, (Z 100), (Z 26))
+    $bMore.SetBounds($rx + (Z 206), 8, (Z 28), (Z 26))
+    $cAdv.SetBounds($rx, 8 + (Z 30), (Z 240), (Z 24))
+    $ty = 14 + (Z 56); $by = $h - 12 - (Z 30)
+    $tabs.SetBounds(12, $ty, $w - 24, [Math]::Max(50, $by - 10 - $ty))
+    $bSave.SetBounds(12, $by, (Z 110), (Z 30))
+    $bDef.SetBounds(12 + (Z 118), $by, (Z 150), (Z 30))
+    $bClose.SetBounds($w - 12 - (Z 110), $by, (Z 110), (Z 30))
+    $sx = 12 + (Z 280)
+    $status.SetBounds($sx, $by + (Z 6), [Math]::Max(10, $w - 24 - (Z 110) - $sx), (Z 20))
+}
+
+# what the file says at a key, in a window of its own in the text's size
+function Show-SettingNote([string]$Title, [string]$Text) {
+    $d = New-Object Windows.Forms.Form
+    $d.Text = $Title; $d.Font = $f.Font; $d.AutoScaleMode = 'None'
+    $d.StartPosition = 'CenterParent'; $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+    $l = New-Object Windows.Forms.Label
+    $l.Text = $Text; $l.MaximumSize = New-Object Drawing.Size((Z 520), 0); $l.AutoSize = $true
+    $l.Location = New-Object Drawing.Point((Z 14), (Z 12))
+    $ok = New-Object Windows.Forms.Button
+    $ok.Text = 'OK'; $ok.DialogResult = 'OK'
+    $d.Controls.AddRange(@($l, $ok))
+    $ok.SetBounds((Z 14) + (Z 520) - (Z 90), $l.PreferredHeight + (Z 26), (Z 90), (Z 30))
+    $d.ClientSize = New-Object Drawing.Size(((Z 520) + (Z 28)), ($l.PreferredHeight + (Z 68)))
+    $d.AcceptButton = $ok; $d.CancelButton = $ok
+    [void]$d.ShowDialog($f)
+    $d.Dispose()
+}
 
 # one row for each setting: its name (the key below it), the control for its value, an "i" for the comment the file
 # has at the key, and what the setting does in short (a key the table does not know: the file's comment)
 $script:Rows = New-Object Collections.Generic.List[object]
-$small = New-Object Drawing.Font('Segoe UI', 7.5)
-$noteW = 450
 function Show-SettingRows {
     $was = if ($tabs.SelectedTab) { $tabs.SelectedTab.Text } else { '' }
     $tabs.SuspendLayout()
     foreach ($tp in @($tabs.TabPages)) { $tabs.TabPages.Remove($tp); $tp.Dispose() }
     $script:Rows.Clear()
+    $script:RowsWidth = $tabs.Width
+    $noteW = [Math]::Max((Z 200), $tabs.Width - (Z 398) - 50) # (what the page leaves beside the fields, less a scroll bar)
     $pages = [ordered]@{}
     foreach ($v in (Get-SettingView $script:Entries -Advanced:$cAdv.Checked)) {
         $e = $v.Entry
@@ -255,25 +312,24 @@ function Show-SettingRows {
             $tp.AutoScroll = $true
             $tp.Padding = New-Object Windows.Forms.Padding(6)
             $tabs.TabPages.Add($tp)
-            $pages[$v.Page] = @{ Page = $tp; Y = 10 }
+            $pages[$v.Page] = @{ Page = $tp; Y = (Z 10) }
         }
         $pg = $pages[$v.Page]
         $id = Get-SettingId $e
         $val = if ($script:Pending.ContainsKey($id)) { $script:Pending[$id] } else { $e.Value }
         $name = New-Object Windows.Forms.Label
-        $name.Text = $v.Label; $name.Font = $bold
-        $name.Location = New-Object Drawing.Point(10, ($pg.Y + 3)); $name.Size = New-Object Drawing.Size(190, 18)
+        $name.Text = $v.Label; $name.Font = $script:bold
+        $name.SetBounds((Z 10), $pg.Y + (Z 3), (Z 190), (Z 18))
         $key = New-Object Windows.Forms.Label
-        $key.Text = $e.Key; $key.Font = $small; $key.ForeColor = [Drawing.SystemColors]::GrayText
-        $key.Location = New-Object Drawing.Point(10, ($pg.Y + 21)); $key.Size = New-Object Drawing.Size(190, 15)
+        $key.Text = $e.Key; $key.Font = $script:small; $key.ForeColor = [Drawing.SystemColors]::GrayText
+        $key.SetBounds((Z 10), $pg.Y + (Z 21), (Z 190), (Z 15))
         if ($v.Kind -eq 'check') {
             $c = New-Object Windows.Forms.CheckBox
             $c.Checked = ($val -eq '1'); $c.Text = 'on'
-            $c.Size = New-Object Drawing.Size(150, 22)
         } elseif ($v.Kind -eq 'choice') {
             $c = New-Object Windows.Forms.ComboBox
             $c.DropDownStyle = 'DropDownList'
-            $c.Size = New-Object Drawing.Size(150, 23); $c.DropDownWidth = 420
+            $c.DropDownWidth = (Z 420)
             $ch = $script:Choices[$id]
             foreach ($k in $ch.Keys) { [void]$c.Items.Add($ch[$k]) }
             if (-not $ch.Contains($val)) { [void]$c.Items.Add("$val - (as in the file)") }
@@ -281,24 +337,23 @@ function Show-SettingRows {
         } else {
             $c = New-Object Windows.Forms.TextBox
             $c.Text = $val
-            $c.Size = New-Object Drawing.Size(150, 23)
         }
-        $c.Location = New-Object Drawing.Point(206, $pg.Y)
+        $c.SetBounds((Z 206), $pg.Y, (Z 150), (Z 23))
         $note = New-Object Windows.Forms.Label
         $note.Text = if ($v.Short) { $v.Short } else { $e.Note }
         $note.MaximumSize = New-Object Drawing.Size($noteW, 0); $note.AutoSize = $true
-        $note.Location = New-Object Drawing.Point(398, ($pg.Y + 3))
+        $note.Location = New-Object Drawing.Point((Z 398), ($pg.Y + (Z 3)))
         $pg.Page.Controls.AddRange(@($name, $key, $c, $note))
         if ($v.Short -and $e.Note) {
             $info = New-Object Windows.Forms.Button
-            $info.Text = 'i'; $info.Font = $bold
-            $info.Location = New-Object Drawing.Point(364, ($pg.Y - 1)); $info.Size = New-Object Drawing.Size(24, 24)
-            $info.Tag = "$($v.Label)  ($($e.Key))`r`n`r`n$($e.Note)"
-            $info.Add_Click({ param($b) [void][Windows.Forms.MessageBox]::Show($f, "$($b.Tag)", 'MW4VR Settings') })
+            $info.Text = 'i'; $info.Font = $script:bold
+            $info.SetBounds((Z 364), $pg.Y - 1, (Z 24), (Z 24))
+            $info.Tag = @("$($v.Label)  ($($e.Key))", $e.Note)
+            $info.Add_Click({ param($b) Show-SettingNote $b.Tag[0] $b.Tag[1] })
             $tip.SetToolTip($info, 'More about this setting')
             $pg.Page.Controls.Add($info)
         }
-        $pg.Y += [Math]::Max(44, $note.PreferredHeight + 12)
+        $pg.Y += [Math]::Max((Z 44), $note.PreferredHeight + (Z 12))
         $script:Rows.Add([pscustomobject]@{ Entry = $e; Id = $id; Kind = $v.Kind; Control = $c; Page = $pg.Page })
     }
     foreach ($tp in $tabs.TabPages) { if ($tp.Text -eq $was) { $tabs.SelectedTab = $tp } }
@@ -359,6 +414,71 @@ $cAdv.Add_CheckedChanged({
     Show-SettingRows
     $status.Text = if ($cAdv.Checked) { 'All settings.' } else { 'The settings most players need.' }
 })
+
+# Another size for the text: the window grows or shrinks with it (not beyond the screen), every part is put anew.
+function Set-TextSize([int]$Percent) {
+    $n = [Math]::Min(200, [Math]::Max(100, [int][Math]::Round($Percent / 10.0) * 10))
+    if ($track.Value -ne $n) { $track.Value = $n }
+    if ($n -eq $script:Size) { return }
+    Update-PendingList
+    $script:Size = $n
+    if ($f.WindowState -eq 'Normal') {
+        $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
+        $edge = $f.Size - $f.ClientSize
+        $cw = [Math]::Min($area.Width - $edge.Width, (Z $script:Base.Width))
+        $chh = [Math]::Min($area.Height - $edge.Height, (Z $script:Base.Height))
+        $f.ClientSize = New-Object Drawing.Size($cw, $chh)
+        $script:Made = $f.ClientSize
+        $x = [Math]::Max($area.Left, [Math]::Min($f.Left, $area.Right - $f.Width))
+        $y = [Math]::Max($area.Top, [Math]::Min($f.Top, $area.Bottom - $f.Height))
+        $f.Location = New-Object Drawing.Point($x, $y)
+    }
+    Set-Frame
+    Show-SettingRows
+    $status.Text = "Text size: $n %"
+    if (-not $env:MW4VR_SETTINGS_TEST) { try { [IO.File]::WriteAllText($viewFile, "text_size=$n`r`n") } catch { $status.Text += ' (not remembered: the folder cannot be written)' } }
+}
+$track.Add_ValueChanged({ Set-TextSize $track.Value })
+$bLess.Add_Click({ Set-TextSize ($script:Size - 10) })
+$bMore.Add_Click({ Set-TextSize ($script:Size + 10) })
+$f.Add_KeyDown({
+    param($s, $ev)
+    [void]$s
+    if (-not $ev.Control) { return }
+    if ($ev.KeyCode -in 'Add', 'Oemplus') { Set-TextSize ($script:Size + 10); $ev.SuppressKeyPress = $true }
+    elseif ($ev.KeyCode -in 'Subtract', 'OemMinus') { Set-TextSize ($script:Size - 10); $ev.SuppressKeyPress = $true }
+    elseif ($ev.KeyCode -in 'D0', 'NumPad0') { Set-TextSize 100; $ev.SuppressKeyPress = $true }
+})
+# Ctrl with the mouse wheel, wherever in the window the pointer is: the wheel's message is taken before the field or
+# page below it gets it. (Without the small class - no compiler at hand - the other ways still work.)
+try {
+    Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+public class Mw4vrWheelFilter : IMessageFilter {
+    public event Action<int> Turned;
+    public bool PreFilterMessage(ref Message m) {
+        if (m.Msg != 0x020A || (Control.ModifierKeys & Keys.Control) == 0) return false;
+        int d = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+        if (Turned != null && d != 0) Turned(d > 0 ? 1 : -1);
+        return true;
+    }
+}
+'@
+    $wheel = New-Object Mw4vrWheelFilter
+    $wheel.add_Turned({ param($d) if ([Windows.Forms.Form]::ActiveForm -eq $f) { Set-TextSize ($script:Size + 10 * $d) } })
+    [Windows.Forms.Application]::AddMessageFilter($wheel)
+} catch { $wheel = $null }
+# the window made larger or smaller: its parts follow at once, the rows' texts are wrapped anew when it is done
+$f.Add_Resize({ if ($f.WindowState -ne 'Minimized') { Set-Frame; if ($f.WindowState -ne $script:WinState) { $script:WinState = $f.WindowState; Update-PendingList; Show-SettingRows } } })
+$f.Add_ResizeEnd({
+    # (a size the player has drawn is the window's from now on, reckoned back to 100 per cent)
+    if ($f.ClientSize -ne $script:Made) {
+        $script:Made = $f.ClientSize
+        $script:Base = New-Object Drawing.Size([int]($f.ClientSize.Width * 100 / $script:Size), [int]($f.ClientSize.Height * 100 / $script:Size))
+    }
+    if ($tabs.Width -ne $script:RowsWidth) { Update-PendingList; Show-SettingRows }
+})
 $bClose.Add_Click({ $f.Close() })
 $f.Add_FormClosing({
     param($s, $ev)
@@ -371,6 +491,13 @@ $f.Add_FormClosing({
     }
 })
 
+$area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+# the window's size at 100 per cent; the text's size makes it larger, as far as the screen goes
+$script:Base = New-Object Drawing.Size(900, 720)
+$f.ClientSize = New-Object Drawing.Size([Math]::Min($area.Width - 40, (Z 900)), [Math]::Min($area.Height - 60, (Z 720)))
+$script:Made = $f.ClientSize
+$script:WinState = $f.WindowState
+Set-Frame
 # (a test can ask for the advanced view at once)
 if ($env:MW4VR_SETTINGS_TEST_ADVANCED) { $cAdv.Checked = $true } else { Show-SettingRows }
 if ($env:MW4VR_SETTINGS_TEST) { # (a test: the window is built and shown, then closed again; a .png: its picture)
@@ -386,3 +513,4 @@ if ($env:MW4VR_SETTINGS_TEST) { # (a test: the window is built and shown, then c
     })
 }
 [void]$f.ShowDialog()
+if ($wheel) { [Windows.Forms.Application]::RemoveMessageFilter($wheel) }
