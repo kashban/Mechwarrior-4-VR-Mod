@@ -93,12 +93,13 @@ float4 ps_move(float4 p : SV_Position) : SV_Target {
 // The same for the thread, which carries what moves on by its own way (mask.h, g_maskMv): into a picture half as
 // large, the way itself. p: the half picture's pixel - the four of the mask's it covers meet at twice its place.
 Texture2D<float> mk : register(t2); // the eye's mask, as made above
-float4 ps_mv(float4 p : SV_Position) : SV_Target {
-    float2 q = p.xy * 2;
+// one pixel of the eye's picture (q: its middle): its own way and a 1, or nothing
+float4 mv1(float2 q) {
+    float2 uv = q * mv.zw;
+    if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1) return float4(0, 0, 0, 0);
     if (mk.Load(int3(q, 0)) > 0.95) return float4(0, 0, 0, 0); // the cockpit, an arm
     float d = zt.Load(int3(q * k.zw, 0));
     if ((k.y > 0.5 ? d : 1 - d) < 0.000001) return float4(0, 0, 0, 0); // the sky
-    float2 uv = q * mv.zw;
     float4 c = mul(back, float4(uv.x * 2 - 1, 1 - uv.y * 2, d, 1));
     if (c.w <= 0) return float4(0, 0, 0, 0);
     float2 was = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
@@ -106,6 +107,18 @@ float4 ps_mv(float4 p : SV_Position) : SV_Target {
     float2 off = own / mv.zw;
     if (dot(off, off) < lim.y * lim.y) return float4(0, 0, 0, 0);
     return float4(own, 0, 1);
+}
+// A pixel of the half picture moves if any of its four does, or one beside them: the mean way of those. (With
+// one of the four asked alone, a moving thing's rim fell through where that one was the ground behind it - and
+// the thread left the rim where it was drawn while the thing went on: a thin line beside the mech, every frame
+// carried on. The ground's pixel next to a thing goes with it now, which does not show.)
+float4 ps_mv(float4 p : SV_Position) : SV_Target {
+    float2 b = floor(p.xy) * 2;
+    float4 s = float4(0, 0, 0, 0);
+    for (int y = -1; y <= 2; ++y)
+        for (int x = -1; x <= 2; ++x) s += mv1(b + float2(x, y) + 0.5);
+    if (s.w < 0.5) return float4(0, 0, 0, 0);
+    return float4(s.xy / s.w, 0, 1);
 }
 float4 ps_arm(VA i) : SV_Target {
     float v = i.a.y >= 1 ? 1 : i.a.y + i.a.z * min(1, 1 / max(i.a.x, 1));

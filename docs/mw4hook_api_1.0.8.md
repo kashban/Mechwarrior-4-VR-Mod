@@ -402,6 +402,10 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   as moving. At a mission's end, the camera flying about the mech that stands, the mech flickered (seen in the
   headset, 2026-12-03): its pixels were now just above the mark for moving and now below, and taken now whole and
   now mixed.
+- A pixel of the half picture moves if any of the four it covers does, or one beside them (the mean way of
+  those). With one of the four asked alone, the rim of the mech the camera follows fell through where that one
+  was the ground behind it, and stayed where it was drawn while the mech went on: a thin line beside its arms in
+  every picture carried on, a flicker at its edges (seen in the headset and in its recording, 2026-12-03).
 - A moving thing is looked for by its own distance all the way, beginning at a place of it: where the pixel's
   picture came from as the world's, the pixel's own place, or what the mean way near by points to. Looked for by
   the distance of whatever lay at the place tried - as the world is - the mech the camera follows doubled again
