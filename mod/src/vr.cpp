@@ -1852,6 +1852,9 @@ float4 ps(V i) : SV_Target {
         float px = length(m.xy * float2(tw, th)); // its way a frame, pixels
         if (carried) c = lerp(c, px > 4 ? float3(1, 0, 0) : px > 2 ? float3(1, 1, 0) : float3(0, 1, 0), 0.5);
         else if (mo.x > 0.5 && m.w > 0.5) c = lerp(c, float3(0, 0, 1), 0.5);
+        // (what moves too slowly in the world to be carried on - a bough in the wind, a part of a mech that
+        // stands for a moment -, by its share of the limit: white above 2/3, magenta above 1/3, cyan above 1/6)
+        else if (mo.x > 0.5 && m.z > 0.167) c = lerp(c, m.z > 0.667 ? float3(1, 1, 1) : m.z > 0.333 ? float3(1, 0, 1) : float3(0, 1, 1), 0.5);
     }
     return float4(c, 1);
 }
