@@ -406,6 +406,10 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   those). With one of the four asked alone, the rim of the mech the camera follows fell through where that one
   was the ground behind it, and stayed where it was drawn while the mech went on: a thin line beside its arms in
   every picture carried on, a flicker at its edges (seen in the headset and in its recording, 2026-12-03).
+- The mask's distance for the world is the nearest of a pixel and the eight about it. The picture's edges are
+  smoothed and the depth's are not, so a thing's rim is mixed into a pixel whose depth is the ground's behind;
+  shifted by that, the rim of a mech that stands stayed back as the camera flew about it at a mission's end - a
+  thin line along its edge (the headset's recording, 2026-12-03). Not seen at a mission's end since.
 - A moving thing is looked for by its own distance all the way, beginning at a place of it: where the pixel's
   picture came from as the world's, the pixel's own place, or what the mean way near by points to. Looked for by
   the distance of whatever lay at the place tried - as the world is - the mech the camera follows doubled again

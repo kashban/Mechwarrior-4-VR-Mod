@@ -34,7 +34,20 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 float4 ps(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
     float nd = k.y > 0.5 ? d : 1 - d; // the near plane over the distance (the far plane is far away)
-    float v = nd > k.x ? 1 : 0.9 * min(1, nd / q.x);
+    if (nd > k.x) return float4(1, 1, 1, 1);
+    // The world: the nearest of the pixel and the eight about it. The picture's edges are smoothed, the depth's
+    // are not: a thing's rim is mixed into the pixel beside it, whose depth is the ground's behind. Shifted by
+    // that, the rim stayed back as the camera flew about a mech that stands - a thin line along its edge in
+    // every picture carried on (seen in the headset's recording of a mission's end, 2026-12-03).
+    uint w, h;
+    zt.GetDimensions(w, h);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            float e = zt.Load(int3(clamp((p.xy + float2(x, y)) * k.zw, float2(0, 0), float2(w - 1, h - 1)), 0));
+            e = k.y > 0.5 ? e : 1 - e;
+            if (e <= k.x) nd = max(nd, e);
+        }
+    float v = 0.9 * min(1, nd / q.x);
     return float4(v, v, v, v);
 }
 // the mech's arms into the mask: the shapes as mw5.cpp drew them, a little nearer, so that they pass the test
