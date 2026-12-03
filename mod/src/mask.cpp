@@ -35,14 +35,16 @@ float4 ps(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
     float nd = k.y > 0.5 ? d : 1 - d; // the near plane over the distance (the far plane is far away)
     if (nd > k.x) return float4(1, 1, 1, 1);
-    // The world: the nearest of the pixel and the eight about it. The picture's edges are smoothed, the depth's
+    // The world: the nearest of the pixel and those about it. The picture's edges are smoothed, the depth's
     // are not: a thing's rim is mixed into the pixel beside it, whose depth is the ground's behind. Shifted by
     // that, the rim stayed back as the camera flew about a mech that stands - a thin line along its edge in
     // every picture carried on (seen in the headset's recording of a mission's end, 2026-12-03).
     uint w, h;
     zt.GetDimensions(w, h);
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x) {
+    // (Two pixels each way: a thing a pixel thin - a mech's aerial - is in the depth as a broken line, a little
+    // beside where the smoothed picture has it, and with one pixel each way it still bent and doubled.)
+    for (int y = -2; y <= 2; ++y)
+        for (int x = -2; x <= 2; ++x) {
             float e = zt.Load(int3(clamp((p.xy + float2(x, y)) * k.zw, float2(0, 0), float2(w - 1, h - 1)), 0));
             e = k.y > 0.5 ? e : 1 - e;
             if (e <= k.x) nd = max(nd, e);
@@ -121,15 +123,15 @@ float4 mv1(float2 q) {
     if (dot(off, off) < lim.y * lim.y) return float4(0, 0, 0, 0);
     return float4(own, 0, 1);
 }
-// A pixel of the half picture moves if any of its four does, or one beside them: the mean way of those. (With
+// A pixel of the half picture moves if any of its four does, or one within two pixels of them: the mean way of those. (With
 // one of the four asked alone, a moving thing's rim fell through where that one was the ground behind it - and
 // the thread left the rim where it was drawn while the thing went on: a thin line beside the mech, every frame
 // carried on. The ground's pixel next to a thing goes with it now, which does not show.)
 float4 ps_mv(float4 p : SV_Position) : SV_Target {
     float2 b = floor(p.xy) * 2;
     float4 s = float4(0, 0, 0, 0);
-    for (int y = -1; y <= 2; ++y)
-        for (int x = -1; x <= 2; ++x) s += mv1(b + float2(x, y) + 0.5);
+    for (int y = -2; y <= 3; ++y)
+        for (int x = -2; x <= 3; ++x) s += mv1(b + float2(x, y) + 0.5);
     if (s.w < 0.5) return float4(0, 0, 0, 0);
     return float4(s.xy / s.w, 0, 1);
 }
