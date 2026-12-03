@@ -387,7 +387,7 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
 
 - The game's side (`mask.cpp`, `ps_mv`): for each eye a picture half as large, 16 bit floats - a pixel's own
   way, which is the renderer's motion less what the camera's own step makes of a point that stands at its depth
-  (more than 1.5 pixels of a picture 2576 wide, else nothing), and a 1 beside it. The cockpit and the arms are
+  (more than 1 pixel of a picture 2576 wide, else nothing), and a 1 beside it. The cockpit and the arms are
   left out. It goes to the thread in a shared texture beside the mask's.
 - The thread makes smaller copies of it once a frame (each half the one before: the ways times their share,
   summed), and for every pixel of the picture shown looks where its picture was drawn - turned and shifted as
@@ -397,6 +397,11 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   follows stood soft in the third person (seen in the headset).
 - Where nothing moved but something moves near by (the copy a sixteenth as large), the thing's front may have
   come here: tried with the mean way there, taken if the place found is of a moving thing.
+- Whether a pixel is taken whole or mixed from its neighbours goes by how far it has gone from its place (less
+  than half a pixel: whole; a pixel and a half: mixed), for the world's pixels too - not by whether it counts
+  as moving. At a mission's end, the camera flying about the mech that stands, the mech flickered (seen in the
+  headset, 2026-12-03): its pixels were now just above the mark for moving and now below, and taken now whole and
+  now mixed.
 - A moving thing is looked for by its own distance all the way, beginning at a place of it: where the pixel's
   picture came from as the world's, the pixel's own place, or what the mean way near by points to. Looked for by
   the distance of whatever lay at the place tried - as the world is - the mech the camera follows doubled again
@@ -413,7 +418,7 @@ moves was carried on in 880 to 900 of 900 periods. In the headset: helicopters n
 mended, by a recording the next morning (the Laplacian's variance over the mech's part of the picture, a mean of
 800 frames): 119 with each pixel's own way and mixed, 165 with the mean way and whole pixels, 144 with what moves
 left as it was drawn; the frames one by one show the mech crisp and whole. Not seen in the headset by an eye yet.
-Not done: a moving thing slower than those 1.5 pixels a frame counts as standing; what is drawn without depth
+Not done: a moving thing slower than that pixel a frame counts as standing; what is drawn without depth
 or through glass has no motion of its own.
 
 The mech's arms are in the mask since (their place in the picture with the view's axis where the headset has it;

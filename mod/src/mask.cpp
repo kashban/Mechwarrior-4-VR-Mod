@@ -450,7 +450,7 @@ static const float MK_MOVE_PX = 3.0f; // the renderer's motion: this far off the
                                       // of a picture 2576 wide)
 // The same for what the thread carries on: a thing just above goes on by next to nothing, so less will do - and
 // a slow thing is carried on too.
-static const float MK_CARRY_PX = 1.5f;
+static const float MK_CARRY_PX = 1.0f;
 static unsigned g_mkNoteFrame[2] = {~0u, ~0u}; // the frame a draw of the cockpit told the depth buffer in
 
 // The depth a view was last cleared to (draws.cpp). In the views from outside the game binds two depth buffers as

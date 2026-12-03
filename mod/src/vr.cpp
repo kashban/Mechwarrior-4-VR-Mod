@@ -1820,10 +1820,14 @@ float4 ps(V i) : SV_Target {
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
     if (k.x > 0.5 && mask(uv) > 0.95) return float4(here.rgb, 1);
-    // (What moves by its own is taken pixel by pixel: it is often nearly where it was drawn - the mech the camera
-    // follows - and mixed from its neighbours at every half pixel of a step it stood soft.)
-    if (carried) return float4(texel(uv), 1);
-    return float4(t.SampleLevel(sm, uv, 0).rgb, 1);
+    // What has hardly gone from its place is taken pixel by pixel, the rest mixed from its neighbours. (The mech
+    // the camera follows is nearly where it was drawn: mixed at every half pixel of a step it stood soft. But
+    // not by whether a thing counts as moving: a mech that stands while the camera flies about it - a mission's
+    // end - is now a little above that mark and now below, and taken now whole and now mixed it flickered.)
+    uint tw, th;
+    t.GetDimensions(tw, th);
+    float off = length((uv - i.uv) * float2(tw, th));
+    return float4(lerp(texel(uv), t.SampleLevel(sm, uv, 0).rgb, saturate(off - 0.5)), 1);
 }
 )HLSL";
 static ID3D11VertexShader *s_tdVS;
