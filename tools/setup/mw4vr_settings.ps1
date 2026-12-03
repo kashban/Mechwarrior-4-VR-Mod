@@ -412,7 +412,7 @@ function Select-SettingPage([string]$Name) {
 $script:Rows = New-Object Collections.Generic.List[object]
 $script:Pages = [ordered]@{}
 $script:Current = ''
-function Show-SettingRows {
+function Show-SettingList {
     $was = $script:Current
     $f.SuspendLayout()
     foreach ($c in @($body.Controls)) { $body.Controls.Remove($c); $c.Dispose() }
@@ -536,7 +536,7 @@ $bDef.Add_Click({
 })
 $cAdv.Add_CheckedChanged({
     Update-PendingList
-    Show-SettingRows
+    Show-SettingList
     $status.Text = if ($cAdv.Checked) { 'All settings.' } else { 'The settings most players need.' }
 })
 
@@ -559,7 +559,7 @@ function Set-TextSize([int]$Percent) {
         $f.Location = New-Object Drawing.Point($x, $y)
     }
     Set-Frame
-    Show-SettingRows
+    Show-SettingList
     $status.Text = "Text size: $n %"
     if (-not $env:MW4VR_SETTINGS_TEST) { try { [IO.File]::WriteAllText($viewFile, "text_size=$n`r`n") } catch { $status.Text += ' (not remembered: the folder cannot be written)' } }
 }
@@ -579,14 +579,14 @@ if ($wheel) {
     [Windows.Forms.Application]::AddMessageFilter($wheel)
 }
 # the window made larger or smaller: its parts follow at once, the rows' texts are wrapped anew when it is done
-$f.Add_Resize({ if ($f.WindowState -ne 'Minimized') { Set-Frame; if ($f.WindowState -ne $script:WinState) { $script:WinState = $f.WindowState; Update-PendingList; Show-SettingRows } } })
+$f.Add_Resize({ if ($f.WindowState -ne 'Minimized') { Set-Frame; if ($f.WindowState -ne $script:WinState) { $script:WinState = $f.WindowState; Update-PendingList; Show-SettingList } } })
 $f.Add_ResizeEnd({
     # (a size the player has drawn is the window's from now on, reckoned back to 100 per cent)
     if ($f.ClientSize -ne $script:Made) {
         $script:Made = $f.ClientSize
         $script:Base = New-Object Drawing.Size([int]($f.ClientSize.Width * 100 / $script:Size), [int]($f.ClientSize.Height * 100 / $script:Size))
     }
-    if ($body.Width -ne $script:RowsWidth) { Update-PendingList; Show-SettingRows }
+    if ($body.Width -ne $script:RowsWidth) { Update-PendingList; Show-SettingList }
 })
 $bClose.Add_Click({ $f.Close() })
 $f.Add_FormClosing({
@@ -609,7 +609,7 @@ $script:WinState = $f.WindowState
 if ($script:Native) { [Mw4vrLook]::DarkTitle($f.Handle) }
 Set-Frame
 # (a test can ask for the advanced view at once)
-if ($env:MW4VR_SETTINGS_TEST_ADVANCED) { $cAdv.Checked = $true } else { Show-SettingRows }
+if ($env:MW4VR_SETTINGS_TEST_ADVANCED) { $cAdv.Checked = $true } else { Show-SettingList }
 if ($env:MW4VR_SETTINGS_TEST) { # (a test: the window is built and shown, then closed again; a .png: its picture)
     $f.Add_Shown({
         Write-Host "settings window ok: $($script:Rows.Count) settings on $($script:Pages.Count) pages, defaults: $($script:Defaults.Count)"

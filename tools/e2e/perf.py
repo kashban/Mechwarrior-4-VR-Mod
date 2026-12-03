@@ -97,7 +97,10 @@ def main() -> int:
         return 0
     api = is_api(rows)
     names = API_NAMES if api else NAMES
-    print(f'{len(rows)} frames in the mech, {1e6 / s["us"]["mean"]:.1f} a second' + (" (mw4hook's interface)" if api else ''))
+    print(
+        f'{len(rows)} frames in the mech, {1e6 / s["us"]["mean"]:.1f} a second'
+        + (" (mw4hook's interface)" if api else '')
+    )
     print(f'{"":32}{"mean":>8}{"median":>8}{"p95":>8}{"p99":>8}')
     for p in API_PARTS if api else PARTS:
         k = 1.0 if p == 'draws' else 1e-3
