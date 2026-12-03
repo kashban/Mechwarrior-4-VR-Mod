@@ -410,8 +410,16 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   smoothed and the depth's are not, so a thing's rim is mixed into a pixel whose depth is the ground's behind;
   shifted by that, the rim of a mech that stands stayed back as the camera flew about it at a mission's end - a
   thin line along its edge (the headset's recording, 2026-12-03). Not seen at a mission's end since.
-- What moves is what goes more than a pixel a frame and faster than 1.5 m a second across the view, in the
-  world. The renderer tells the wind in the plants as motion too: a bough right before the camera goes many
+- What moves is what goes more than a pixel a frame and faster than 0.75 m a second across the view, in the
+  world; from there to 1.5 m a second a growing share of its way is carried on, above that all of it. (One
+  limit of 1.5 at first: a mech that turns stands in the world about the place it turns on, and had a hole
+  there - a shoulder, an arm not carried on for some frames, its edge flickering beside what was; the same on
+  an artillery vehicle in the headset's recording. `world_move=2` colours what is too slow as well, by its
+  share of the lower limit - white above 2/3, magenta above 1/3, cyan above 1/6 - and showed the hole as rings
+  and the plants near the ground at a quarter to three quarters of a metre a second, the boughs below an
+  eighth. With the share the rings run from red through yellow and green into a small spot not carried on;
+  some of the fastest plants are carried on by under two pixels. Four recorded runs, 2026-12-03; not yet
+  looked at in the headset.) The renderer tells the wind in the plants as motion too: a bough right before the camera goes many
   pixels a frame and a third of a metre a second. Carried on by that swaying, the trees jumped and the plants
   about a mech flickered (seen in the headset at 3072 x 3264 an eye and 20 pictures a second, 2026-12-03;
   `world_move=2` colours what is carried on, and showed boughs and ferns coloured with the mech standing).
