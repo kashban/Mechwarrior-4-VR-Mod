@@ -811,6 +811,23 @@ static void testGlassPose() {
 
 static void testGlassScale() {
     g_test = "glass scale";
+    CHECK(mcEyeSide(3200, -1.376f, 0.839f) == 2576); // a Quest 3's eye: 2.215 of 2.752
+    CHECK(mcEyeSide(3200, -0.839f, 1.376f) == 2576); // the other eye, mirrored
+    CHECK(mcEyeSide(3200, -1.428f, 0.966f) == 2682);
+    CHECK(mcEyeSide(3200, -1, 1) == 3200);           // the same to both sides: as it is
+    CHECK(mcEyeSide(3201, -1, 1) == 3202);           // even
+    CHECK(mcEyeSide(1000, -1, 0.5f) == 750);
+    CHECK(mcEyeSide(1000, -1, 0.002f) == 502);       // rounded, then even
+    CHECK(mcEyeSide(1000, -1, -0.5f) == 500);        // never less than half
+    CHECK(mcEyeSide(1000, -1, 0) == 500);
+    CHECK(mcEyeSide(1000, -4, -1) == 500);
+    CHECK(mcEyeSide(1000, 0, 0) == 1000);            // no view told: as it is
+    CHECK(mcEyeSide(1000, 1, -1) == 1000);
+    CHECK(mcEyeSide(1000, 1, 1) == 1000);
+    CHECK(mcEyeSide(1000, 0, 1) == 500);
+    CHECK(mcEyeSide(1000, -1, 0.5f) != mcEyeSide(1000, -1, 0.6f));
+    CHECK(mcEyeSide(1000, -3, 2) == 834);            // the wider side is the lower one's
+    CHECK(mcEyeSide(1000, -2, 3) == 834);
     CHECK(nearly(mcGlassScale(90, 1, 0.5f), 4));
     CHECK(nearly(mcGlassScale(60, 2, 0.25f), 9.23760f));
     CHECK(nearly(mcGlassScale(20, 1.2f, 0.37f), 1.14371f));

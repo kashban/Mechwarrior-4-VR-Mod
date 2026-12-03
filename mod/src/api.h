@@ -1,0 +1,45 @@
+// What api.cpp gives the other units. Read through mod.h, which brings the headers in their order.
+#ifndef MW4VR_API_H
+#define MW4VR_API_H
+
+#include "mw4hook_api.h"
+
+// mw4hook offers its own interface (MW4Hook_GetApi, its SDK) and it is in use: the renderer draws both eyes into
+// our images itself, and nothing of the mod's own way - the camera hook, the draws repeated, the patched
+// matrices, the HUD's own target, the hooks of Direct3D - is installed.
+extern bool g_apiMode;
+extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
+
+// main.cpp, before the game's device is made: is the interface there, and wanted ([vr] api, 1 unless 0)?
+bool apiProbe();
+// main.cpp, once the game's device is there: the callback for the frame's phases is handed over
+void apiRegister();
+
+// vr.cpp: the session on the renderer's device (once; false: no VR)
+bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx);
+// the game camera's view of the frame that begins (the interface's: 4x4, the world -> the eye's space); null:
+// none. For [vr] world_turn: the picture is carried on by the camera's turn and way between the game's frames
+void vrApiCamera(const float *view);
+// a frame begins. 0: nothing begun (no session); 1: begun, nothing to draw; 2: begun, and eyes holds both eyes'
+// views and images. camera: the frame has a battle's camera
+int vrApiBegin(MW4Eye *eyes, bool camera);
+// what a frame's end shows beside the eyes
+struct ApiEnd {
+    bool stereo;           // the renderer drew both eyes
+    bool dark;             // ... but they are not shown yet (the world is not complete)
+    ID3D11Texture2D *flat; // no eyes: the game's picture (a menu, a film), shown as a screen
+    ID3D11Texture2D *hud;  // with the eyes: the HUD's picture (premultiplied), shown far ahead
+    float p00, p11;        // the game camera's projection: what the HUD's picture spans
+    bool paused;           // a paused battle: the HUD's picture is its menu, shown as one screen
+    int nCam;              // the small cameras' windows in the HUD's picture (zoom, the target's view) ...
+    float cam[4][4];       // ... each left, top, right, bottom, parts of the picture
+    float hold;            // a battle's first pictures come up: a black sheet this dark over the view (0: none)
+};
+// the tangents an eye of this frame is drawn with - left, right, up, down - as vrApiBegin told the renderer
+extern float g_apiTan[2][4];
+// the frame ends: the images go back, and on to the headset
+void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end);
+// an eye's image of this frame while it is held (between vrApiBegin and vrApiEnd); null: none
+ID3D11Texture2D *vrApiEyeTex(int e);
+
+#endif // MW4VR_API_H

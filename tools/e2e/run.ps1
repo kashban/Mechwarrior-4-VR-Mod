@@ -1,11 +1,11 @@
 # An end-to-end test of the mod in the game, without a headset on anybody's head:
 #   powershell -File tools\e2e\run.ps1 -Game <the game's folder> -Pilot <pilot> [-Mech 'Mad Cat'] [-Map <number>] [-Perf [-Samples]] [-Cockpit madcat]
 #       [-Runtime steamvr-null|active] [-Seconds 62] [-Yaw '7:0 10:45 14:45 17:0'] [-Shots '1 19.2 26 35 43 46'] [-KeepDll]
-#       [-Keys '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.459 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1']
+#       [-Keys '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.42 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1']
 #       [-Walk 23:31] [-Fire 19:22] [-Outside 33:38] [-Menu 42:44] [-Options 44:48.5] [-Off 55.2:58.2]      (what the keys are to do, for the judge; the
 #       view key steps through four views, three of them outside;
 #       'none' leaves a check out. The two clicks (MOVE, LMB) open the options' screen from the paused battle's menu and
-#       close it; the pointer's places are measured for a window of 1300 x 1300 with its title bar. Ctrl+F7 at 53.7 s is a key for diagnosis that must do nothing: with it the eyes go off and the
+#       close it; the pointer's places are measured for a window of 1300 x 1300 with its title bar, on MW4Engine DX11 v1.0.8 (it draws the menu larger than the builds before: 'OPTIONS' lay at 0.459). Ctrl+F7 at 53.7 s is a key for diagnosis that must do nothing: with it the eyes go off and the
 #       run ends short. The keys are the game's own defaults - another pilot's keys need another -Keys.)
 # What it does:
 #   1. puts mod\build\d3d11.dll into the game's folder (the one that was there comes back at the end);
@@ -13,7 +13,8 @@
 #      32-bit OpenXR for this start alone (XR_RUNTIME_JSON) - SteamVR's settings come back at the end;
 #      -Runtime active: the machine's active OpenXR runtime as it is (the headset must be on and connected);
 #   3. starts a battle through MW4Engine's "instant action by code" with the test plan (mod\src\e2e.cpp),
-#      waits until the battle has run -Seconds, ends the game;
+#      waits until the battle has run -Seconds, ends the game. While it waits it keeps the game's window in front:
+#      behind another window (SteamVR's own come up as it starts) the game stands still and takes no key;
 #   4. judges the run (tools\e2e\judge.py) and keeps everything in mod\build\e2e\<time>.
 #   -Perf: a performance run instead - the mod records every frame's time and its parts (mod\src\perf.cpp),
 #      tools\e2e\perf.py prints where the time goes; nothing is judged. -Samples: also where the render thread
@@ -32,7 +33,7 @@ param(
     [string]$Yaw = '7:0 10:45 14:45 17:0',
     [string]$Pitch = '',
     [string]$Shots = '1 19.2 26 35 43 46',
-    [string]$Keys = '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.459 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1',
+    [string]$Keys = '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.42 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1',
     [string]$Walk = '23:31',
     [string]$Fire = '19:22',
     [string]$Outside = '33:38',
@@ -54,6 +55,19 @@ $log = Join-Path $Game 'mw4vr.log'
 $out = Join-Path $root ('mod\build\e2e\' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $vrProcs = 'vrserver', 'vrmonitor', 'vrcompositor', 'vrdashboard', 'vrwebhelper', 'vrstartup', 'steamtours'
 function Say([string]$t) { Write-Host ("{0}  {1}" -f (Get-Date -Format 'HH:mm:ss'), $t) }
+# The game's window to the front. Windows lets a process do that only after it has had input: a tap on Alt counts.
+Add-Type -Namespace E2e -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+public static bool Front(IntPtr h) {
+    if (h == IntPtr.Zero || GetForegroundWindow() == h) return false;
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    SetForegroundWindow(h);
+    return true;
+}
+'@
 function Stop-All([string[]]$names, [int]$waitSec = 60) {
     for ($i = 0; $i -lt $waitSec * 2; $i++) {
         $left = @(Get-Process -Name $names -ErrorAction SilentlyContinue)
@@ -115,10 +129,12 @@ try {
     $started = Get-Date
     $p = Start-Process -FilePath $exe -WorkingDirectory $Game -PassThru
     $why = "no end after $TimeoutSec s"
+    $fronted = 0
     while ($true) {
         Start-Sleep -Seconds 1
         $p.Refresh()
         if ($p.HasExited) { $why = "the game ended by itself (code $('{0:x8}' -f $p.ExitCode))"; break }
+        if ([E2e.Win]::Front($p.MainWindowHandle)) { $fronted++ }
         $t = -1.0
         if (Test-Path $csv) {
             # the newest whole line's third field: seconds since the camera sat down
@@ -135,6 +151,7 @@ try {
         if (((Get-Date) - $started).TotalSeconds -ge $TimeoutSec) { break }
     }
     Say "the run: $why after $([int]((Get-Date) - $started).TotalSeconds) s"
+    if ($fronted) { Say "the game's window was behind another $fronted time(s) and was brought to the front" }
     [void](Stop-All @('MW4Mercs') 90)
 
     foreach ($f in $csv, $perfCsv, (Join-Path $Game 'mw4vr_perf_samples.txt'), $log, (Join-Path $Game 'mw4hook.log')) { if (Test-Path $f) { Copy-Item $f $out } }

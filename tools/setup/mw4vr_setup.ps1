@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $script:Pkg = $PSScriptRoot
 $script:LogFile = Join-Path $env:TEMP 'mw4vr_setup.log'
 $script:Say = { param($t) Write-Host $t }
-$KnownHookStamp = 0x6b06a117   # MW4Engine DX11 build 20261125_d0cbae4 (the PE header's time stamp)
+$KnownHookStamp = 0x6b06a117   # MW4Engine DX11 v1.0.8, build 20261125_d0cbae4 (the PE header's time stamp)
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
 
 function Say([string]$t) {
@@ -15,7 +15,9 @@ function Say([string]$t) {
     & $script:Say $t
 }
 
-# 'ok' / 'other' / 'none': is MW4Engine DX11 there, and is it the build MW4VR was made for?
+# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it the build MW4VR was made for (v1.0.8)?
+# 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
+# 'other': a build without it, older than v1.0.8.
 function Get-HookState([string]$Game) {
     $p = Join-Path $Game 'mw4hook.dll'
     if (-not (Test-Path $p)) { return 'none' }
@@ -27,6 +29,10 @@ function Get-HookState([string]$Game) {
     $pe = [BitConverter]::ToInt32($b, 0x3c)
     if ($pe -lt 0 -or $pe -gt 4000) { return 'other' }
     if ([BitConverter]::ToUInt32($b, $pe + 8) -eq $KnownHookStamp) { return 'ok' }
+    # the interface's entry, by its name among the file's exports
+    try {
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p)).Contains('MW4Hook_GetApi')) { return 'api' }
+    } catch { [void]$_ }
     return 'other'
 }
 
@@ -390,19 +396,79 @@ if ($NoGui) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Windows' dark title bar, and the window reckons the screen's scale itself: its text would be drawn at 100 per
+# cent and stretched - blurred - on a screen set to 125 or 150. (Without these - no compiler at hand, an older
+# Windows - the window works all the same.)
+$look = $false
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Mw4vrSetupLook {
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
+}
+'@
+    [Mw4vrSetupLook]::Sharp() # (before anything of Windows' own drawing is asked for: later it does not take)
+    $look = $true
+} catch { $look = $false }
+$g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$dpi = $g.DpiX / 96.0 # (1 where Windows goes on stretching the window)
+$g.Dispose()
 [Windows.Forms.Application]::EnableVisualStyles()
+# The window's look: the colours and the type of the mod's site (site/style.css) and its logo, as the settings
+# window has them - dark steel, the HUD's green, Bahnschrift where Windows has it.
+function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
+$hue = @{
+    Bg = Get-Hue '#0c1013'; Panel = Get-Hue '#141a1e'; Line = Get-Hue '#2a3238'; Steel = Get-Hue '#8d98a1'
+    Text = Get-Hue '#d9dfe3'; Dim = Get-Hue '#98a3ab'; Hud = Get-Hue '#3dff55'; Amber = Get-Hue '#ffb43d'
+    Bad = Get-Hue '#ff7062'; Ink = Get-Hue '#060b08'; White = Get-Hue '#e6eaed'
+}
+$face = 'Segoe UI'
+$try = New-Object Drawing.Font('Bahnschrift', 9.5)
+if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift' }
+$try.Dispose()
+$facePt = if ($face -eq 'Bahnschrift') { 9.5 } else { 9 }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Setup'
+$f.AutoScaleMode = 'None' # (the places below are for 96 dots an inch; the whole is scaled once, at the end)
 $f.ClientSize = New-Object Drawing.Size(720, 770)
 $f.StartPosition = 'CenterScreen'
 $f.FormBorderStyle = 'FixedDialog'
 $f.MaximizeBox = $false
-$f.Font = New-Object Drawing.Font('Segoe UI', 9)
-$script:y = 12
+$f.Font = New-Object Drawing.Font($face, $facePt)
+$f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
+# the name as the logo writes it, "SETUP" in the banner's spaced capitals, the green rule below
+$big = New-Object Drawing.Font($face, 20, [Drawing.FontStyle]::Bold)
+$mark = New-Object Windows.Forms.Panel
+$mark.SetBounds(14, 8, 692, 36)
+$mark.Add_Paint({
+    param($s, $ev)
+    $g = $ev.Graphics
+    $g.TextRenderingHint = 'AntiAliasGridFit'
+    $fmt = [Drawing.StringFormat]::GenericTypographic
+    $b1 = New-Object Drawing.SolidBrush($hue.White); $b2 = New-Object Drawing.SolidBrush($hue.Hud); $b3 = New-Object Drawing.SolidBrush($hue.Steel)
+    $w = $g.MeasureString('MW4', $big, 1000, $fmt).Width
+    $w2 = $g.MeasureString('VR', $big, 1000, $fmt).Width
+    $g.DrawString('MW4', $big, $b1, 0, 0, $fmt)
+    $g.DrawString('VR', $big, $b2, $w, 0, $fmt)
+    $x = $w + $w2 + 14 * $dpi
+    foreach ($ch in 'SETUP'.ToCharArray()) {
+        $g.DrawString("$ch", $f.Font, $b3, $x, $s.Height - $f.Font.Height - 6 * $dpi, $fmt)
+        $x += $g.MeasureString("$ch", $f.Font, 100, $fmt).Width + 4 * $dpi
+    }
+    $b1.Dispose(); $b2.Dispose(); $b3.Dispose()
+})
+$rule = New-Object Windows.Forms.Panel
+$rule.BackColor = $hue.Hud; $rule.SetBounds(14, 48, 692, 2)
+$f.Controls.AddRange(@($mark, $rule))
+$script:y = 60
 function Add-Label([string]$t, [int]$x = 14, [int]$w = 690, [bool]$bold = $false) {
     $l = New-Object Windows.Forms.Label
     $l.Text = $t; $l.Location = New-Object Drawing.Point($x, $script:y); $l.Size = New-Object Drawing.Size($w, 18)
-    if ($bold) { $l.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold) }
+    if ($bold) { $l.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold); $l.ForeColor = $hue.Hud }
     $f.Controls.Add($l); $script:y += 20; return $l
 }
 function Add-PathRow([string]$text) {
@@ -483,6 +549,35 @@ $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
 $log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (770 - $script:y - 12))
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 $f.Controls.Add($log)
+# every part in the window's colours: flat buttons ("Install" in green), dark fields, the log dimmer
+foreach ($c in $f.Controls) {
+    if ($c -is [Windows.Forms.Button]) {
+        $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
+        $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
+        $c.FlatAppearance.BorderColor = $hue.Line; $c.FlatAppearance.MouseOverBackColor = $hue.Line
+    } elseif ($c -is [Windows.Forms.TextBox]) {
+        $c.BorderStyle = 'FixedSingle'; $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
+    } elseif ($c -is [Windows.Forms.CheckBox]) {
+        $c.FlatStyle = 'Flat'
+        # (a box that cannot be chosen: Windows writes its text nearly as dark as the window - written anew, in grey)
+        $c.Add_Paint({
+            param($s, $ev)
+            if ($s.Enabled) { return }
+            $ev.Graphics.Clear($hue.Bg)
+            $n = [int](12 * $dpi)
+            $pen = New-Object Drawing.Pen($hue.Line)
+            $ev.Graphics.DrawRectangle($pen, 0, [int](($s.Height - $n) / 2), $n, $n)
+            $pen.Dispose()
+            $r = New-Object Drawing.Rectangle([int](16 * $dpi), 0, ($s.Width - [int](16 * $dpi)), $s.Height)
+            [Windows.Forms.TextRenderer]::DrawText($ev.Graphics, $s.Text, $s.Font, $r, $hue.Steel, $hue.Bg, [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, NoPadding')
+        })
+    }
+}
+$log.ForeColor = $hue.Dim
+$bGo.BackColor = $hue.Hud; $bGo.ForeColor = $hue.Ink; $bGo.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold)
+$bGo.FlatAppearance.BorderColor = $hue.Hud; $bGo.FlatAppearance.MouseOverBackColor = Get-Hue '#8dff9a'
+if ($dpi -ne 1) { $f.Scale((New-Object Drawing.SizeF($dpi, $dpi))) }
+if ($look) { [Mw4vrSetupLook]::DarkTitle($f.Handle) }
 $script:Say = { param($t) $log.AppendText($t + "`r`n") }
 
 $script:Py = $null
@@ -490,7 +585,7 @@ $script:PyMods = $false
 $script:ModsDir = ''
 function Show-Game {
     $g = $tGame.Text.Trim()
-    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = 'Firebrick'; $bSet.Enabled = $false; return }
+    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = $hue.Bad; $bSet.Enabled = $false; return }
     # an update? the button and the line say so
     $was = Get-ModVersion (Join-Path $g 'd3d11.dll')
     $now = Get-ModVersion (Join-Path $script:Pkg 'game\d3d11.dll')
@@ -498,9 +593,10 @@ function Show-Game {
     $bSet.Enabled = (Test-Path (Join-Path $g 'mw4vr.ini')) # (settings: once the mod's file is there)
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
-        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 in the build MW4VR was made for.$ver"; $lGame.ForeColor = 'DarkGreen' }
-        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is another build than MW4VR was made for: parts of MW4VR will stay off.' + $ver; $lGame.ForeColor = 'DarkOrange' }
-        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = 'Firebrick' }
+        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 v1.0.8, the build MW4VR was made for.$ver"; $lGame.ForeColor = $hue.Hud }
+        'api' { $lGame.Text = 'Found the game. MW4Engine DX11 is another build than v1.0.8, which MW4VR was made for: it should work, but is not tested.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
+        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
     }
 }
 function Show-Python {
@@ -508,9 +604,9 @@ function Show-Python {
     $script:Py = Find-Python ([ref]$m)
     $script:PyMods = $m
     # red: something for the player to do; green: nothing (missing packages are the setup's work)
-    if (-not $script:Py) { $lPy.Text = 'Python 3 is MISSING - needed for the cockpits only. Install it (with "Add to PATH"), then "Look again":'; $lPy.ForeColor = 'Firebrick' }
-    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = 'DarkGreen' }
-    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = 'DarkGreen' }
+    if (-not $script:Py) { $lPy.Text = 'Python 3 is MISSING - needed for the cockpits only. Install it (with "Add to PATH"), then "Look again":'; $lPy.ForeColor = $hue.Bad }
+    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = $hue.Hud }
+    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = $hue.Hud }
     $bPyGet.Visible = $bPySite.Visible = $bPyAgain.Visible = (-not $script:Py)
     $bPyGet.Enabled = [bool](Get-Command winget -ErrorAction SilentlyContinue)
 }
@@ -524,8 +620,8 @@ function Show-Mw5 {
     $have = [bool]($p -and (Test-Path $p) -and @(Get-ChildItem $p -Filter *.pak -ErrorAction SilentlyContinue).Count)
     $cMw5.Enabled = $have
     if (-not $have) { $cMw5.Checked = $false }
-    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = 'DarkGreen' }
-    else { $lMw5.Text = 'MechWarrior 5: Mercenaries was not found on this PC. Buy or install it, then choose its Paks folder or start the setup again:'; $lMw5.ForeColor = 'DarkOrange' }
+    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = $hue.Hud }
+    else { $lMw5.Text = 'MechWarrior 5: Mercenaries was not found on this PC. Buy or install it, then choose its Paks folder or start the setup again:'; $lMw5.ForeColor = $hue.Amber }
     $bEpic.Visible = $bSteam.Visible = (-not $have) # the stores only for who has not got it
     # mods: the folder Mods beside Content, with something in it
     $script:ModsDir = ''

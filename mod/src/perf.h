@@ -21,6 +21,8 @@ enum {
 };
 extern bool g_perfOn;
 extern LONGLONG g_perfAcc[PF_N]; // ticks of QueryPerformanceCounter, since the last line
+// mw4hook's interface: the eye the renderer draws now (api.cpp; -1: none) - where the sampler counts a sample
+extern volatile LONG g_perfEye;
 
 static inline LONGLONG perfNow() {
     LARGE_INTEGER q;

@@ -461,9 +461,12 @@ float armsSwing() {
     sq += (x * x - sq) * 0.01f;
     const float size = 1.5f * sqrtf(max(sq, 0.0f));                  // (a sine's peak is 1.41 of its root mean square)
     const float walk = min(1.0f, max(0.0f, (size - 0.01f) / 0.02f)); // (1 cm: standing; 3 cm and more: walking)
-    // -1 .. 1, and eased at both ends: an arm slows down before it turns, it does not stop at a wall
-    const float u = size > 1e-4f ? max(-1.0f, min(1.0f, x / size)) : 0;
-    const float want = g_armsSwing * walk * sinf(1.5707963f * u);
+    // The steps are not all of one size: a longer one went past the usual size, and cut off there the arm hit a wall
+    // and stood until the sway came back. So nothing is cut off - the arm goes on beyond the usual size, ever more
+    // slowly (an arc tangent: 0.8 of the swing at the usual size, the whole swing only far beyond it), and turns
+    // when the sway turns.
+    const float u = size > 1e-4f ? x / size : 0;
+    const float want = g_armsSwing * walk * 0.8f * atanf(1.5707963f * u);
     out += (want - out) * 0.25f; // (the measure has a little noise in it)
     return out;
 }

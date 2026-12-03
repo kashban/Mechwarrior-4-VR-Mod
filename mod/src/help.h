@@ -8,6 +8,8 @@ extern bool g_helpPause, g_helpClock;
 void helpDraw(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, UINT w, UINT h, float L, float R, float T, float B);
 // while the page is up and has been drawn: where it lies in that picture, in pixels (left, top, right, bottom)
 bool helpBox(UINT *box);
+// the page's place in that picture (u0 v0 u1 v1, parts of it)
+void helpRect(float L, float R, float T, float B, float *rc);
 extern volatile LONGLONG g_helpOffQpc; // what the page's time adds up to, in the counter's units
 extern volatile DWORD g_helpOffMs;     // and in milliseconds
 // once, in the first battle frame (the game is unpacked and mw4hook loaded by then)
@@ -17,7 +19,9 @@ void helpClocks();
 // our dinput.dll, if it is the one loaded). The releases stay, so no key the game knew as held stays held -
 // only in DirectInput's buffer they go too: a key held before the page and let go while it was up counts as
 // held until it is pressed again.
-void helpForgetKeys();
+void helpForgetKeys(bool tell = true);
+// mw4hook's own interface, at every frame's end: the game's clocks nearly stand still while the page is up
+void helpSlow(bool on);
 // Ctrl+F1, once a frame: the page on / off (on only in a battle, where it can be seen); Esc closes it too
 void helpKey(bool battle);
 

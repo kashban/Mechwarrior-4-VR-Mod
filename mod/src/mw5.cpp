@@ -142,7 +142,7 @@ cbuffer C : register(b13) {
     float4 rot;           // the monitor's uv (about its middle) -> the part's (about its middle): xy the row for u, zw for v
     float4 rot2;          // as rot, for the second part
     float4 eye;           // xyz: the eye in the mesh; w > 0: painted metal, as strongly
-    float4 pnt;           // x: how much of the paint is worn off
+    float4 pnt;           // x: how much of the paint is worn off; yz: the view's middle off the eye's axis (clip x, y for z = 1)
     float4 env[6];        // the world's light from the mesh's right, left, above, below, ahead, behind (rgb, as the
                           // picture has it); [0].w: how much of it is used (0: none), [1].w: the least light
     float4 key;           // xyz: towards the brightest place of the picture (mesh space); w: how much it stands out
@@ -158,7 +158,7 @@ VSOut vs(VSIn v) {
     // depth: the mesh is drawn larger than life (the cockpit's scale), so the ground would cut through its floor;
     // its depth is pressed into the nearest part of the range, in front of everything of the world
     float k = lamp.w;
-    o.pos = float4(proj.x * p.x, proj.y * p.y, proj.w > 0 ? k * p.z + (1 - k) * proj.z : (1 - k) * (p.z - proj.z), p.z);
+    o.pos = float4(proj.x * p.x + pnt.y * p.z, proj.y * p.y + pnt.z * p.z, proj.w > 0 ? k * p.z + (1 - k) * proj.z : (1 - k) * (p.z - proj.z), p.z);
     if (g_screen.z > 0) o.pos.xy += g_rtJitter.zw * p.z;
     o.nrm = v.nrm;
     o.uv = v.uv;
@@ -373,7 +373,7 @@ static void mw5ReadIni() {
     // the mech's own hull beside a narrow cockpit did (the Archer's launchers, within 2 m). At least 0.9.
     g_mw5DepthFront = mw5GetF(L"mw5_depth_front", 0.92f);
     if (!(g_mw5DepthFront >= 0.9f && g_mw5DepthFront <= 0.98f)) g_mw5DepthFront = 0.92f;
-    g_mw5LinearOut = GetPrivateProfileIntW(L"vr", L"mw5_linear_output", 0, ini.c_str());
+    g_mw5LinearOut = GetPrivateProfileIntW(L"vr", L"mw5_linear_output", 1, ini.c_str());
     g_mw5Reversed = GetPrivateProfileIntW(L"vr", L"mw5_reversed_depth", 1, ini.c_str());
     g_mw5ScreensWanted =
         GetPrivateProfileIntW(L"vr", L"mw5_screens", 1, ini.c_str()) && mw5CockpitF(L"screens", 1) != 0;
@@ -1021,6 +1021,28 @@ static bool m5Pixel(DXGI_FORMAT f, const uint8_t *p, float *rgb) {
     }
 }
 
+// The sun as the host tells it (mw4hook's own interface, api.cpp): where it stands, in the game camera's space -
+// the mesh's but for the sway - and its colour beside the sky's. It takes the place of the picture's brightest
+// spot, which is known only while it is in view. on: 0 no sun .. 1.
+static unsigned g_m5ToldFrame = ~0u;
+// The host tells where the sun stands, not whether the mech stands in a shadow. The picture does: the ground about
+// the mech is much darker there than it was in the sun (g_m5Ground: the ground's brightness in the sun, the
+// brightest of the last half minute). g_m5Lit: 1 in the sun .. 0 in a shadow; the sun's light on the cockpit goes
+// with it, and the world's light a part of the way.
+static float g_m5Lit = 1, g_m5Ground, g_m5GroundNow;
+void mw5SunTold(const float *dir, const float *rgb, float on) {
+    const bool first = g_m5ToldFrame == ~0u;
+    g_m5ToldFrame = g_frame;
+    const float w = first ? 1 : 0.1f;
+    if (on > 0)
+        for (int k = 0; k < 3; ++k) {
+            const float c = rgb[k] / 0.55f;
+            g_m5Key[k] = dir[k], g_m5KeyRgb[k] += ((c < 2.5f ? c : 2.5f) - g_m5KeyRgb[k]) * w;
+        }
+    g_m5KeyOn += (on - g_m5KeyOn) * w;
+}
+static bool mw5SunIsTold() { return g_m5ToldFrame != ~0u && g_frame - g_m5ToldFrame < 4; }
+
 // the patches read two frames ago, into the six colours
 static void mw5LightRead(ID3D11DeviceContext *c, int slot) {
     const M5LShot &s = g_m5LShot[slot];
@@ -1109,16 +1131,30 @@ static void mw5LightRead(ID3D11DeviceContext *c, int slot) {
         on = on < 0 ? 0 : on > 1 ? 1 : on;
         const float len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         const float up = 1 - expf(-dt / 0.08f), down = 1 - expf(-dt / 1.5f);
-        if (on > 0 && len > 0) {
+        const bool told = mw5SunIsTold(); // (then the key light is the host's, not the picture's)
+        if (!told && on > 0 && len > 0) {
             for (int k = 0; k < 3; ++k) {
                 g_m5Key[k] += (dir[k] / len - g_m5Key[k]) * up;
                 float c = rgb[k] / W / 0.55f;
                 g_m5KeyRgb[k] += ((c < 2.5f ? c : 2.5f) - g_m5KeyRgb[k]) * up;
             }
         }
-        g_m5KeyOn += (on - g_m5KeyOn) * (on > g_m5KeyOn ? up : down);
+        if (!told) g_m5KeyOn += (on - g_m5KeyOn) * (on > g_m5KeyOn ? up : down);
         const float day = m / 0.55f;
         g_m5Day += ((day < 2 ? day : 2) - g_m5Day) * (g_m5CubeHave ? 1 - expf(-dt / 0.5f) : 1);
+    }
+    { // the ground: the patches seen below the horizon
+        float g = 0;
+        int n = 0;
+        for (int i = 0; i < np; ++i)
+            if (pd[i][1] < -0.15f) g += (pc[i][0] + pc[i][1] + pc[i][2]) / 3, ++n;
+        if (n >= 4 && dt > 0) {
+            g_m5GroundNow = g /= (float)n;
+            g_m5Ground = max(g, g_m5Ground * (1 - dt / 30));
+            const float x = g_m5Ground > 0.02f ? g / g_m5Ground : 1; // (0.45 of the sunlit ground: a shadow; 0.8: sun)
+            const float lit = min(1.0f, max(0.0f, (x - 0.45f) / 0.35f));
+            g_m5Lit += (lit - g_m5Lit) * (1 - expf(-dt / 0.4f));
+        }
     }
     g_m5CubeHave = true;
     static unsigned told;
@@ -1127,10 +1163,11 @@ static void mw5LightRead(ID3D11DeviceContext *c, int slot) {
         const float(*q)[3] = g_m5Cube;
         logf("mw5: the world's light (frame %u) - mean %.2f %.2f %.2f; right %.2f left %.2f above %.2f below %.2f "
              "ahead %.2f behind %.2f (each rgb's mean; 0.55: a day's picture); the brightest place stands out %.2f, "
-             "lies %.2f right %.2f up %.2f ahead",
+             "lies %.2f right %.2f up %.2f ahead; the ground %.2f, in the sun it was %.2f - how much in the sun: %.2f",
              g_frame, mean[0], mean[1], mean[2], (q[0][0] + q[0][1] + q[0][2]) / 3, (q[1][0] + q[1][1] + q[1][2]) / 3,
              (q[2][0] + q[2][1] + q[2][2]) / 3, (q[3][0] + q[3][1] + q[3][2]) / 3, (q[4][0] + q[4][1] + q[4][2]) / 3,
-             (q[5][0] + q[5][1] + q[5][2]) / 3, g_m5KeyOn, g_m5Key[0], g_m5Key[1], g_m5Key[2]);
+             (q[5][0] + q[5][1] + q[5][2]) / 3, g_m5KeyOn, g_m5Key[0], g_m5Key[1], g_m5Key[2], g_m5GroundNow,
+             g_m5Ground, g_m5Lit);
     }
 }
 
@@ -1218,14 +1255,17 @@ static void mw5Light(ID3D11DeviceContext *c, int e, float *cb, float p00, float 
     // A face looking ahead or up looks out of the windows: the world lights it. One looking back at the pilot or
     // down looks into the cockpit - the panel's front, the undersides: little of the world's light gets there
     // ([vr] mw5_light_inside). The sides lie between.
+    const bool told = mw5SunIsTold();
+    const float shade =
+        told ? 0.55f + 0.45f * g_m5Lit : 1; // (in a shadow the cockpit is darker than its windows' view)
     const float open[6] = {0.5f + 0.5f * g_m5LightIn, 0.5f + 0.5f * g_m5LightIn, 0.9f, g_m5LightIn, 1, g_m5LightIn};
     for (int a = 0; a < 6; ++a)
-        for (int k = 0; k < 3; ++k) cb[60 + a * 4 + k] = g_m5Cube[a][k] * open[a];
+        for (int k = 0; k < 3; ++k) cb[60 + a * 4 + k] = g_m5Cube[a][k] * open[a] * shade;
     cb[63] = g_m5LightOn, cb[67] = g_m5LightFloor;
     const float kl = sqrtf(g_m5Key[0] * g_m5Key[0] + g_m5Key[1] * g_m5Key[1] + g_m5Key[2] * g_m5Key[2]);
     if (kl > 0.05f && g_m5Sun > 0) {
         for (int k = 0; k < 3; ++k) cb[84 + k] = g_m5Key[k] / kl, cb[88 + k] = g_m5KeyRgb[k];
-        cb[87] = g_m5KeyOn * g_m5Sun * (kl < 1 ? kl : 1);
+        cb[87] = g_m5KeyOn * g_m5Sun * (kl < 1 ? kl : 1) * (told ? g_m5Lit : 1);
     }
     cb[125] = g_m5Reflect;
 }
@@ -1293,7 +1333,7 @@ ID3D11DepthStencilView *g_m5LateDs[2];
 D3D11_VIEWPORT g_m5LateVp[2];
 Mw5PFN_DrawIdx g_m5LateDraw;
 unsigned g_m5DrawnFrame[2] = {~0u, ~0u};
-float g_m5ArmM[2][16], g_m5ArmSw[2];
+float g_m5ArmM[2][16], g_m5ArmSw[2], g_m5ArmOff[2][2];
 unsigned g_m5ArmFrame[2] = {~0u, ~0u};
 bool g_m5LateNow;
 struct M5Seq {
@@ -1302,6 +1342,12 @@ struct M5Seq {
     void *rtv;
     int vpW, ours; // ours: 1 - our cockpit was drawn at this draw
 };
+struct Mw5View {
+    float p00, p11, ox, oy; // clip x = p00 x + ox z, clip y = p11 y + oy z (view space: x right, y up, z ahead)
+    float nearD;
+    int rev; // the depth runs from 1 (near) to 0
+};
+static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, const Mw5View *view);
 void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     int e = g_camPassEye;
     if (e < 0 || e > 1 || !g_camInMain || !g_kTlOnly || mw5Waiting()) return;
@@ -1431,7 +1477,13 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     }
     g_m5PassOrd[e] = trDraws[e], g_m5PassCk[e] = ckTris;
     if (trDraws[e] >= 1 && trDraws[e] <= 32) seq[e][trDraws[e] - 1].ours = 1;
+    mw5DrawMesh(c, draw, e, nullptr);
+}
 
+// The mesh drawn for an eye into what is bound. view: the eye's projection as told (mw4hook's own interface,
+// mw5DrawApi); null: the game's own, as the mod reads it on its own way - and the depth's direction from the
+// game's state.
+static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, const Mw5View *view) {
     // what is bound now
     ID3D11InputLayout *oIL = nullptr;
     D3D11_PRIMITIVE_TOPOLOGY oTopo;
@@ -1471,6 +1523,7 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
         if (dd.DepthEnable && (dd.DepthFunc == D3D11_COMPARISON_LESS || dd.DepthFunc == D3D11_COMPARISON_LESS_EQUAL))
             rev = 0;
     }
+    if (view) rev = view->rev;
     static bool told;
     if (!told) {
         told = true;
@@ -1535,11 +1588,13 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     }
     // the mesh has a near plane of its own, 2 cm of the cockpit: the game's (1 m of its world) cuts the ceiling above
     // the head
-    cb[16] = g_P00, cb[17] = g_P11, cb[18] = min(g_near, 0.02f * S), cb[19] = (float)rev;
+    cb[16] = view ? view->p00 : g_P00, cb[17] = view ? view->p11 : g_P11;
+    cb[18] = min(view ? view->nearD : g_near, 0.02f * S), cb[19] = (float)rev;
+    cb[57] = view ? view->ox : 0, cb[58] = view ? view->oy : 0;
     cb[20] = 0.25f, cb[21] = 0.85f, cb[22] = 0.45f; // the lamp: above, a little ahead and to the right
     cb[23] = g_mw5DepthFront;
     cb[24] = g_mw5Ems, cb[25] = g_mw5Amb, cb[26] = (float)g_mw5LinearOut;
-    mw5Light(c, e, cb, g_P00, g_P11, 0, 0);
+    mw5Light(c, e, cb, cb[16], cb[17], cb[57], cb[58]);
     mw5LightOwn(cb);
     auto put = [&]() {
         D3D11_MAPPED_SUBRESOURCE m;
@@ -1615,12 +1670,14 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
                 cb[i * 4 + 3] = R[0 * 3 + i] * ob[0] + R[1 * 3 + i] * ob[1] + R[2 * 3 + i] * ob[2];
             }
             mcEyeInMesh(cb, 1, cb + 52);
-            cb[18] = g_near, cb[23] = 0, cb[27] = 0, cb[55] = 0;
+            cb[18] = view ? view->nearD : g_near, cb[23] = 0, cb[27] = 0, cb[55] = 0;
             for (int i = 0; i < 8; ++i) cb[92 + i * 4 + 3] = 0;
             const float m3[3] = {cb[3], cb[7], cb[11]};
             const float sw = armsSwing();
             memcpy(g_m5ArmM[e], cb, 12 * sizeof(float)); // (for the cockpit's mask)
-            g_m5ArmM[e][12] = g_P00, g_m5ArmM[e][13] = g_P11, g_m5ArmM[e][14] = g_near, g_m5ArmM[e][15] = (float)rev;
+            g_m5ArmM[e][12] = view ? view->p00 : g_P00, g_m5ArmM[e][13] = view ? view->p11 : g_P11;
+            g_m5ArmM[e][14] = view ? view->nearD : g_near, g_m5ArmM[e][15] = (float)rev;
+            g_m5ArmOff[e][0] = view ? view->ox : 0, g_m5ArmOff[e][1] = view ? view->oy : 0;
             g_m5ArmSw[e] = sw, g_m5ArmFrame[e] = g_frame;
             if (put()) {
                 int shifted = 0;
@@ -1661,6 +1718,29 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
                        oSRV[1], oSRV[2], oSRV[3], oSamp, oBlend, oDS,  oRS};
     for (IUnknown *u : rel)
         if (u) u->Release();
+}
+
+// mw4hook's own interface (api.cpp), in WORLD_DONE for an eye: the lit picture and its depth are told, nothing is
+// bound. The eye's view is the headset's own - not symmetric about its axis.
+static void STDMETHODCALLTYPE mw5DrawIdx(ID3D11DeviceContext *c, UINT n, UINT start, INT base) {
+    c->DrawIndexed(n, start, base);
+}
+void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
+    if (e < 0 || e > 1 || !c || !g_mw5On || mw5Waiting()) return;
+    if (g_helpOn) return; // (the page of keys is up: nothing of the cockpit before or behind it)
+    if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
+    if (g_mw5State != 1 || !g_vrPoseOk[e] || !info->colourRtv || !info->depthDsv || !info->width) return;
+    const float tl = g_apiTan[e][0], tr = g_apiTan[e][1], tu = g_apiTan[e][2], td = g_apiTan[e][3];
+    if (!(tr > tl && tu > td)) return;
+    Mw5View v;
+    v.p00 = 2 / (tr - tl), v.ox = -(tr + tl) / (tr - tl);
+    v.p11 = 2 / (tu - td), v.oy = -(tu + td) / (tu - td);
+    v.nearD = info->viewNearDistance > 0 ? info->viewNearDistance : 0.1f;
+    v.rev = info->reversedDepth ? 1 : 0;
+    c->OMSetRenderTargets(1, &info->colourRtv, info->depthDsv);
+    D3D11_VIEWPORT vp = {0, 0, (float)info->width, (float)info->height, 0, 1};
+    c->RSSetViewports(1, &vp);
+    mw5DrawMesh(c, mw5DrawIdx, e, &v);
 }
 
 // another cockpit file: what is loaded goes, the new one is loaded at its first use
@@ -1938,14 +2018,15 @@ static void mw5GlassPut(int p) {
 
 // The part the keys change, for some seconds after it was chosen, placed or changed: a yellow frame around it in
 // the HUD picture of this frame - seen wherever the part is shown, on a monitor, on the glass or in the row.
-void mw5HighlightDraw(ID3D11DeviceContext *c) {
+void mw5HighlightDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *into) {
     int p = g_m5GlassLast;
     if (p < 0 || p >= M5_PARTS || !g_m5HiUntil || !c) return;
     if (GetTickCount64() > g_m5HiUntil) {
         g_m5HiUntil = 0;
         return;
     }
-    if (!(mw5Active() || mw5Plain()) || !g_hudRtv || !g_hudW || !g_hudH) return;
+    ID3D11RenderTargetView *rtv = into ? into : g_hudRtv; // (into: the HUD's picture as mw4hook's interface gave it)
+    if (!(mw5Active() || mw5Plain()) || !rtv || !g_hudW || !g_hudH) return;
     float rc[4];
     int mon = p < 5 ? mw5MonitorOf(p) : -1;
     if (mon >= 0) {
@@ -1957,7 +2038,7 @@ void mw5HighlightDraw(ID3D11DeviceContext *c) {
         if (p == 4) rc[0] = g_m5WeaponsLeft, rc[3] = g_m5LanceMenu;
         if (p == 5) rc[3] = g_vr.hudTop, rc[2] = g_m5WeaponsLeft;
     }
-    LONG W = (LONG)g_hudTexW, H = (LONG)g_hudH, t = max(3L, H / 400);
+    LONG W = (LONG)(into ? g_hudW : g_hudTexW), H = (LONG)g_hudH, t = max(3L, H / 400);
     LONG x0 = (LONG)(rc[0] * g_hudW), y0 = (LONG)(rc[1] * g_hudH), x1 = (LONG)(rc[2] * g_hudW),
          y1 = (LONG)(rc[3] * g_hudH);
     x0 = max(0L, x0), y0 = max(0L, y0), x1 = min(W, x1), y1 = min(H, y1);
@@ -1966,7 +2047,7 @@ void mw5HighlightDraw(ID3D11DeviceContext *c) {
     if (FAILED(c->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&c1)) || !c1) return;
     const D3D11_RECT r[4] = {{x0, y0, x1, y0 + t}, {x0, y1 - t, x1, y1}, {x0, y0, x0 + t, y1}, {x1 - t, y0, x1, y1}};
     const float yellow[4] = {1.0f, 0.8f, 0.0f, 1.0f};
-    c1->ClearView(g_hudRtv, yellow, r, 4);
+    c1->ClearView(rtv, yellow, r, 4);
     c1->Release();
 }
 

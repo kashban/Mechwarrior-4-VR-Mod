@@ -130,7 +130,7 @@ void *origOf(void *self, int idx) {
         if (g_vts[i].vt == vt) return g_vts[i].o[idx];
     for (LONG i = 0; i < n; ++i) // vtable copied by the runtime with our pointer in it
         if (g_vts[i].o[idx]) return g_vts[i].o[idx];
-    return nullptr;
+    return g_nvts ? nullptr : vt[idx]; // (nothing hooked at all - mw4hook's own interface: the object's own method)
 }
 
 void *g_lastReplaced;

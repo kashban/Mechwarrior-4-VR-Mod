@@ -7,6 +7,13 @@ extern unsigned g_maskFrame[2]; // the frame this eye's mask was made in
 // each eye's mask, as large as its picture, 16 bits: 1 is the cockpit; below 0.95 it is the world and tells how
 // far - 0.9 * MASK_NEAR over the distance (0: far away; nearer than MASK_NEAR: as if there)
 extern ID3D11Texture2D *g_maskZ[2];
+// What moves, carried on (mw4hook's interface, vr.cpp's thread): for each eye a picture half as large as the
+// mask, 16 bit floats. Where a thing has moved by its own - the renderer's motion of the pixel is not what the
+// camera's own step makes of a point that stands at its depth - xy is that difference, in parts of the picture
+// (y down) for the one frame, and w is 1; else all of it is 0. The cockpit and the arms are 0.
+extern ID3D11Texture2D *g_maskMv[2];
+extern unsigned g_maskMvFrame[2]; // the frame it was made in
+extern bool g_maskCarry;          // vr.cpp has textures to hand it to the thread in: it is made
 // the distance the cockpit ends at for the mask where the game's own cockpit is drawn, in the world's units
 float maskRange();
 // From outside the mech (vr.cpp, [vr] world_outside): what is nearer than this, in the world's units, is the mech
@@ -39,5 +46,13 @@ void maskObject(ID3D11DeviceContext *c);
 bool maskMoveKnown();
 // after an eye's picture was copied to its texture (hud.cpp, eyeGrab): that eye's mask is made
 void maskWrite(ID3D11DeviceContext *c, int e, bool twin, ID3D11Texture2D *eyeTex);
+// mw4hook's interface (api.cpp, in WORLD_DONE for an eye, our cockpit drawn): that eye's mask, w x h as its
+// picture, from the depth buffer the renderer tells. depthSrv: that buffer as a shader reads it (null: a view is
+// made), depthDsv: as the arms are tested against it; reversed: nearer is larger; nearD: the near plane's
+// distance; seated: the camera sits in the mech. motion, worldToClip: the renderer's motion of the picture and
+// this view's world -> clip matrix (null: none) - from outside, what moves is told by them
+void maskWriteApi(ID3D11DeviceContext *c, int e, ID3D11Texture2D *depth, ID3D11ShaderResourceView *depthSrv,
+                  ID3D11DepthStencilView *depthDsv, bool reversed, float nearD, bool seated, UINT w, UINT h,
+                  ID3D11Texture2D *motion, const float *worldToClip);
 
 #endif // MW4VR_MASK_H

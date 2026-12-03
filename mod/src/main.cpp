@@ -642,11 +642,14 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter *a, D3D_DRIVER_TYP
                                                  const D3D_FEATURE_LEVEL *fls, UINT nfl, UINT sdk, ID3D11Device **dev,
                                                  D3D_FEATURE_LEVEL *ofl, ID3D11DeviceContext **ctx) {
     if (!loadReal() || !r_CreateDevice) return E_FAIL;
-    if (!g_dev && !g_vrInitRunning) renderSizeApply();
+    const bool api = apiProbe(); // (mw4hook's own interface: nothing of ours is hooked or patched)
+    if (!api && !g_dev && !g_vrInitRunning) renderSizeApply();
     HRESULT hr = r_CreateDevice(a, dt, sw, fl, fls, nfl, sdk, dev, ofl, ctx);
     logf("D3D11CreateDevice(adapter %p, driver %d, flags 0x%x, %u levels) -> 0x%08lx", a, (int)dt, fl, nfl, hr);
     if (SUCCEEDED(hr) && dev && *dev) {
-        if (g_vrInitRunning) {
+        if (api) {
+            if (!g_vrInitRunning) apiRegister();
+        } else if (g_vrInitRunning) {
             ID3D11DeviceContext *ic = nullptr;
             (*dev)->GetImmediateContext(&ic);
             if (ic) {
@@ -670,6 +673,10 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(IDXGIAdapter *a, D3
     if (!loadReal() || !r_CreateDeviceAndSwapChain) return E_FAIL;
     HRESULT hr = r_CreateDeviceAndSwapChain(a, dt, sw, fl, fls, nfl, sdk, scd, sc, dev, ofl, ctx);
     logf("D3D11CreateDeviceAndSwapChain -> 0x%08lx", hr);
+    if (apiProbe()) {
+        if (SUCCEEDED(hr) && !g_vrInitRunning) apiRegister();
+        return hr;
+    }
     if (SUCCEEDED(hr) && dev && *dev) hookDevice(*dev);
     if (SUCCEEDED(hr) && sc && *sc) hookSwapChain(*sc);
     return hr;
@@ -689,7 +696,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         if (g_dbg) g_shlog = _wfsopen((g_dir + L"mw4vr_shaders.txt").c_str(), L"w", _SH_DENYNO);
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        logf("MW4VR v11.101 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
+        logf("MW4VR v12.0 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
         if (!loadReal()) logf("ERROR: the system d3d11.dll could not be loaded");
         rpReadIni();
     }

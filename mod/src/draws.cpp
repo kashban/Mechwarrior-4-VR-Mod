@@ -306,6 +306,10 @@ static void hudSheetPost(ID3D11DeviceContext *c) {
 }
 
 void e2eState(int *v) {
+    if (g_apiMode) { // (the host tells a paused battle; its menu is the HUD's whole picture as one screen)
+        v[0] = v[3] = g_apiPaused ? 1 : 0, v[1] = v[2] = 0;
+        return;
+    }
     static unsigned last, lastFrame = ~0u;
     static int hud;
     v[0] =

@@ -1,0 +1,450 @@
+// ---------------------------------------------------------------------------------------------
+// mw4hook's own interface for a VR client (its SDK: mw4/hook_api.h), in place of the mod's way from outside.
+//
+// A build of mw4hook that exports MW4Hook_GetApi draws both eyes itself: at the beginning of a frame it asks
+// for the eyes' views and the images to draw into, and tells when each is done. Then nothing of the mod's own
+// way is needed - and nothing of it may run beside the interface (the SDK says so): no camera hook, no draws
+// repeated, no matrices patched, no targets of our own. In this mode the mod installs no hook of Direct3D at
+// all; what is left of it is OpenXR (vr.cpp) and this unit.
+//
+// What the mod's own way has and this one cannot: a size of its own for the game's cockpit, and reading the
+// mech's arms from the view from outside (docs/mw4hook_api_1.0.8.md).
+
+#include "mod.h"
+
+bool g_apiMode, g_apiPaused;
+static const MW4HookApi *g_api;
+static bool g_apiRegistered;
+static bool g_apiFog = true; // [vr] fog_cull
+static bool g_apiFar;        // the host has SetFarDistance (the extended interface)
+// Fields the extended interface appended to the frame's information: an older host's structure ends before them.
+#define API_HAS(info, field) ((info)->size >= offsetof(MW4FrameInfo, field) + sizeof((info)->field))
+// what WORLD_DONE told for the left eye in this frame
+static bool g_apiCkKnown, g_apiCkView; // the host tells whether the camera sits in the cockpit; it does
+static LONGLONG g_apiT;                // when the part of the frame that is being timed began (perf.cpp)
+// The game camera's projection as the frame began: what the HUD's picture spans. (At the frame's end the camera
+// told is no longer the main one - a target's window was drawn since: the HUD came out a fifth of its size.)
+static float g_apiP00, g_apiP11;
+// the small cameras' windows of this frame (SMALL_CAMERA_BEGIN tells each)
+static int g_apiCamN;
+static float g_apiCam[4][4];
+static int g_apiCamWasN; // the frame before's: where the HUD's picture comes before the windows are told
+static float g_apiCamWas[4][4];
+static int g_apiHold = 1;  // [vr] load_hold
+static int g_apiWater = 1; // [vr] water_both_eyes
+
+// The HUD's picture has the size of the game's window - half an eye's picture and less. The renderer scales it
+// into a target of ours when given one: the HUD is no sharper for that, but what the mod writes into the picture
+// (the page of keys, notes) is, and the monitors and the glass sample a finer picture. As high as [vr]
+// render_height says - an eye's picture on the mod's own way -, in the window's shape. (It was the next whole multiple of the window's size
+// once, 3900 x 3900 for an eye of 3200: half as many pixels again to fill and to copy, 0.3 to 0.7 ms of the
+// graphics card's time a frame.)
+static ID3D11Texture2D *g_apiHudTarget;
+static UINT g_apiDeskW, g_apiDeskH; // the game's picture as it goes to the window (told at a frame's end)
+static ID3D11Texture2D *apiHudTarget(const MW4FrameInfo *info, UINT eyeH) {
+    if (!g_apiDeskW || !g_apiDeskH || !info->device) return nullptr;
+    const UINT h = eyeH < g_apiDeskH ? g_apiDeskH : eyeH > 4 * g_apiDeskH ? 4 * g_apiDeskH : eyeH;
+    const UINT w = (UINT)((unsigned long long)g_apiDeskW * h / g_apiDeskH + 1) & ~1u;
+    D3D11_TEXTURE2D_DESC have = {};
+    if (g_apiHudTarget) g_apiHudTarget->GetDesc(&have);
+    if (!g_apiHudTarget || have.Width != w || have.Height != h) {
+        if (g_apiHudTarget) g_apiHudTarget->Release();
+        g_apiHudTarget = nullptr;
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = w, d.Height = h, d.MipLevels = 1, d.ArraySize = 1, d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1, d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(info->device->CreateTexture2D(&d, nullptr, &g_apiHudTarget))) g_apiHudTarget = nullptr;
+        logf("api: a target for the HUD, %u x %u (the window's picture is %u x %u)%s", w, h, g_apiDeskW, g_apiDeskH,
+             g_apiHudTarget ? "" : " - NOT made");
+    }
+    return g_apiHudTarget;
+}
+
+static void apiFrameBegin(const MW4FrameInfo *info) {
+    static bool told;
+    if (!told) {
+        told = true;
+        logf("api: the first frame - device %p, screen %d, map '%s'", info->device, (int)info->screen,
+             info->map ? info->map : "");
+    }
+    g_apiP00 = g_apiP11 = 0;
+    g_apiCamN = 0;
+    // The HUD's picture spans the game camera's view at its widest, as on the mod's own way (vr.cpp, baseP00): a
+    // camera zoomed in tells a narrower one, and the HUD is not drawn smaller for that. Forgotten between battles.
+    static float base00, base11;
+    if (info->cameraValid) {
+        const float p00 = info->mainCamera.projection[0], p11 = info->mainCamera.projection[5];
+        if (p00 > 0 && p11 > 0 && (base00 <= 0 || p00 < base00 * 0.995f)) base00 = p00, base11 = p11;
+        g_apiP00 = base00 > 0 ? base00 : p00, g_apiP11 = base00 > 0 ? base11 : p11;
+        static float told;
+        if (fabsf(p00 - told) > 0.01f * fabsf(told)) {
+            told = p00;
+            logf("api: frame %u: the game camera's projection is %.3f x %.3f (%.1f x %.1f degrees)%s", g_frame, p00, p11,
+                 p00 > 0 ? 114.59f * atanf(1 / p00) : 0.0f, p11 > 0 ? 114.59f * atanf(1 / p11) : 0.0f,
+                 base00 > 0 && p00 > base00 * 1.05f ? " - zoomed in: the HUD keeps the wide view's span" : "");
+        }
+    } else {
+        base00 = base11 = 0;
+    }
+    if (!vrApiInit(info->device, info->context)) return;
+    vrApiCamera(info->cameraValid ? info->mainCamera.view : nullptr); // (for [vr] world_turn)
+    MW4Eye eyes[2] = {};
+    if (vrApiBegin(eyes, info->cameraValid != 0) != 2) return;
+    static unsigned refused;
+    if (!g_api->SetEyes(eyes, 2) && refused++ < 8) logf("api: frame %u: the renderer did not take the eyes", g_frame);
+    // Nothing is drawn beyond the fog: the far plane where the map's fog is whole, as the mod's own way has it
+    // (core.h, mcFogCut) - the host takes a distance of the client's. An older host cuts only where it calls it safe.
+    if (g_apiFar) {
+        const float cut = g_apiFog ? mcFogCut(info->fogStart, info->fogEnd, info->farDistance) : 0;
+        static float told = -1;
+        const int ok = g_api->SetFarDistance(cut);
+        if (cut != told) {
+            told = cut;
+            logf("api: frame %u: fog %.0f..%.0f m, the game's far plane %.0f m - %s%s", g_frame, info->fogStart,
+                 info->fogEnd, info->farDistance, cut > 0 ? "drawn as far as the fog is whole" : "no cut",
+                 ok ? "" : " (NOT TAKEN)");
+        }
+    } else if (g_apiFog && info->fogCullSafe && g_api->SetFogCull) {
+        g_api->SetFogCull(1);
+    }
+    g_apiCkKnown = g_apiCkView = false;
+    if (g_api->SetHudTarget) {
+        static unsigned refusedHud;
+        ID3D11Texture2D *target = apiHudTarget(info, g_vr.h);
+        if (target && !g_api->SetHudTarget(target) && refusedHud++ < 4)
+            logf("api: frame %u: the renderer did not take the HUD's target", g_frame);
+    }
+    // The water's mirrored picture for both eyes ([vr] water_both_eyes; the host's settings are reset each frame).
+    if (g_api->SetWaterReflection) {
+        static int told = -1;
+        const int ok = g_api->SetWaterReflection(g_apiWater) != 0;
+        if (ok != told)
+            logf("api: frame %u: the water's reflection %s - %s", g_frame, g_apiWater ? "wanted" : "not wanted",
+                 ok ? "taken" : "NOT TAKEN");
+        told = ok;
+    }
+    // a cockpit of our own is drawn (mw5.cpp, in WORLD_DONE): the game's is not
+    if (mw5Active() && g_api->SetCockpitVisible) g_api->SetCockpitVisible(0);
+}
+
+// The HUD's picture is lent for HUD_DONE alone: a copy of our own is kept for the frame's end.
+static ID3D11Texture2D *g_apiHud;
+static ID3D11RenderTargetView *g_apiHudRtv; // (the chosen part's frame is drawn into the copy)
+static bool g_apiHudNow;                    // this frame has one
+static void apiHudKeep(const MW4FrameInfo *info) {
+    if (!info->colour || !info->device || !info->context) return;
+    D3D11_TEXTURE2D_DESC d, have = {};
+    info->colour->GetDesc(&d);
+    if (g_apiHud) g_apiHud->GetDesc(&have);
+    if (!g_apiHud || have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) {
+        if (g_apiHudRtv) g_apiHudRtv->Release();
+        g_apiHudRtv = nullptr;
+        if (g_apiHud) g_apiHud->Release();
+        g_apiHud = nullptr;
+        D3D11_TEXTURE2D_DESC n = d;
+        n.MipLevels = 1, n.ArraySize = 1, n.Usage = D3D11_USAGE_DEFAULT;
+        n.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, n.CPUAccessFlags = 0, n.MiscFlags = 0;
+        if (FAILED(info->device->CreateTexture2D(&n, nullptr, &g_apiHud)) || !g_apiHud) return;
+        if (FAILED(info->device->CreateRenderTargetView(g_apiHud, nullptr, &g_apiHudRtv))) g_apiHudRtv = nullptr;
+        logf("api: the HUD's picture is %u x %u, format %d (separate: %d)", d.Width, d.Height, (int)d.Format,
+             info->hudSeparate);
+    }
+    info->context->CopySubresourceRegion(g_apiHud, 0, 0, 0, 0, info->colour, info->arraySlice, nullptr);
+    g_apiHudNow = true;
+    g_hudW = d.Width, g_hudH = d.Height;
+    { // the small cameras' windows, for what goes by them as on the mod's own way (the monitors' picture, mw5.cpp)
+        const int n = g_apiCamN ? g_apiCamN : g_apiCamWasN;
+        const float(*cam)[4] = g_apiCamN ? g_apiCam : g_apiCamWas;
+        for (int i = 0; i < n; ++i)
+            hudCamRect((int)(cam[i][0] * d.Width), (int)(cam[i][1] * d.Height),
+                       (int)((cam[i][2] - cam[i][0]) * d.Width), (int)((cam[i][3] - cam[i][1]) * d.Height));
+    }
+    if (g_apiHudRtv && info->screen == MW4_BATTLE) mw5HighlightDraw(info->context, g_apiHudRtv);
+    if (info->screen != MW4_PAUSED) mw5HudCopy(info->context, g_apiHud); // (the monitors keep the battle's HUD)
+}
+
+// a frame is over: its pictures go to the headset, then the test run's record (e2e.cpp, perf.cpp) and a line for
+// the log now and then
+static void apiFrameEnd(const MW4FrameInfo *info) {
+    const bool stereo = info->stereo != 0;
+    if (info->colour) { // (the picture for the window: its size is the HUD's own)
+        D3D11_TEXTURE2D_DESC dd;
+        info->colour->GetDesc(&dd);
+        g_apiDeskW = dd.Width, g_apiDeskH = dd.Height;
+    }
+    const bool battle = stereo && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
+    // A screen opened from the paused battle's menu (the options) comes as the HUD's picture too, in a shape of its
+    // own; the test's record tells it from the menu by that.
+    static UINT battleW, battleH;
+    if (stereo && info->screen == MW4_BATTLE && g_apiHudNow) battleW = g_hudW, battleH = g_hudH;
+    const bool paused = stereo && info->screen == MW4_PAUSED;
+    const bool screenUp = paused && g_apiHudNow && battleW && (g_hudW != battleW || g_hudH != battleH);
+    g_apiPaused = paused && !screenUp;
+    // (what the test's clock goes by.) Seen from outside: the host tells that no cockpit shape of the player's was
+    // in the view.
+    {
+        const bool outside = battle && g_apiCkKnown && !g_apiCkView;
+        static int told;
+        if (battle && outside != g_mechSeat.outside && told++ < 100)
+            logf(outside ? "api: frame %u - no cockpit in the view: seen from outside, ours is not drawn"
+                         : "api: frame %u - the cockpit is in the view again: back in the mech",
+                 g_frame);
+        g_mechSeated = battle, g_mechSeat.outside = outside;
+    }
+    if (API_HAS(info, mission)) { // the mission (several share a map), told once
+        static char told[64];
+        const char *m = info->mission ? info->mission : "";
+        if (m[0] && strncmp(told, m, sizeof told - 1) != 0) {
+            strncpy_s(told, m, _TRUNCATE);
+            logf("api: the mission is '%s' (map '%s')", m, info->map ? info->map : "");
+        }
+    }
+    mechSwayStep();
+    armsOnPresent(); // (the mech's own arms: their file is read; they are drawn with our cockpit)
+    {                // a battle begins: which mech - its profile, its cockpit (asked until the game tells the name)
+        static bool was, known;
+        if (battle && !was) known = false;
+        if (battle && !known) known = mechByName();
+        was = battle;
+    }
+    mw5OnPresent();
+    if (battle) helpClocks();
+    { // Ctrl+F1: the page of keys. While it is up the game's time nearly stands still (help.cpp) and what is
+        // typed does not reach the game; the picture goes on.
+        const bool was = g_helpOn;
+        helpKey(battle);
+        helpSlow(g_helpOn && g_helpPause);
+        if (g_helpOn) helpForgetKeys(false);
+        if (was && !g_helpOn) {
+            for (int i = 0; i < 100 && (GetAsyncKeyState(VK_ESCAPE) & 0x8000); ++i)
+                Sleep(10); // Esc let go: its release is not the game's either
+            helpForgetKeys();
+        }
+    }
+    // (the cursor is kept in the game's window while a battle runs; not in a menu, the pause menu's among them)
+    g_srcCamActive = battle, g_menuMode = !battle || info->screen == MW4_PAUSED;
+    mouseCapture();
+    e2eKeysStep();
+    {
+        ID3D11Texture2D *l = vrApiEyeTex(0), *r = vrApiEyeTex(1);
+        if (screenUp)
+            e2eFrame(info->context, g_apiHud, nullptr);
+        else if (stereo && l && r)
+            e2eFrame(info->context, l, r);
+        else if (info->colour)
+            e2eFrame(info->context, info->colour, nullptr);
+    }
+    shotKeys();
+    recKeys(); // Ctrl+F5: a video of both eyes (rec.cpp)
+    {
+        PerfScope perf(PF_OURS);
+        ApiEnd end = {};
+        end.stereo = stereo;
+        // A battle's first pictures (the old terrain, no trees yet) are held back and then come up, as on the mod's
+        // own way (core.h, mcHoldStep): not for ever where the world never says it is complete. [vr] load_hold=0: not.
+        static McHold hold;
+        end.hold = g_apiHold ? mcHoldStep(hold, battle, info->worldComplete != 0, (double)GetTickCount64()) : 0;
+        end.dark = stereo && end.hold >= 1;
+        end.flat = stereo ? nullptr : info->colour;
+        end.hud = stereo && g_apiHudNow ? g_apiHud : nullptr;
+        end.p00 = g_apiP00, end.p11 = g_apiP11;
+        end.paused = info->screen == MW4_PAUSED;
+        end.nCam = g_apiCamN;
+        memcpy(end.cam, g_apiCam, sizeof end.cam);
+        vrApiEnd(info->context, end);
+    }
+    g_apiCamWasN = g_apiCamN;
+    memcpy(g_apiCamWas, g_apiCam, sizeof g_apiCamWas);
+    g_apiHudNow = false;
+    perfFrame(e2eTime());
+    ++g_frame;
+    static LONGLONG t0;
+    static unsigned n, both;
+    static int screenWas = -1;
+    ++n, both += stereo ? 1 : 0;
+    const LONGLONG now = perfNow();
+    if (!t0) t0 = now;
+    const double s = (double)(now - t0) / (double)perfFreq();
+    if (s >= 5 || (int)info->screen != screenWas) {
+        if (n > 1)
+            logf("api: %.1f pictures a second (%u frames, %u with both eyes), screen %d, map '%s', night %d, world "
+                 "complete %d, fog %.0f..%.0f m (cut %s), far %.0f m",
+                 n / (s > 0 ? s : 1), n, both, (int)info->screen, info->map ? info->map : "", info->night,
+                 info->worldComplete, info->fogStart, info->fogEnd, info->fogCullSafe ? "safe" : "not safe",
+                 info->farDistance);
+        t0 = now, n = both = 0, screenWas = (int)info->screen;
+    }
+}
+
+static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, void *) {
+    if (!info) return;
+    if (g_dbg && g_frame % 600 == 450) { // [debug] level=1: now and then a frame's phases in their order
+        static LONGLONG t0;
+        const LONGLONG now = perfNow();
+        if (phase == MW4_FRAME_BEGIN) t0 = now;
+        logf("api: frame %u: phase %d, eye %d, %.2f ms after the frame began (thread %lu)", g_frame, (int)phase, eye,
+             (double)(now - t0) * 1000 / (double)perfFreq(), GetCurrentThreadId());
+    }
+    if (phase == MW4_FRAME_BEGIN) {
+        {
+            PerfScope perf(PF_OURS);
+            apiFrameBegin(info);
+        }
+        g_apiT = perfNow();
+        g_perfEye = 0;
+    } else if (phase == MW4_WORLD_DONE) {
+        const bool known = API_HAS(info, cockpitPoseValid);
+        if (eye == 0 && known) {
+            g_apiCkKnown = true, g_apiCkView = info->cockpitView != 0;
+            static int told;
+            if (API_HAS(info, ambientColour) && info->environmentValid && told++ < 3)
+                logf("api: frame %u: sun %s towards %.2f %.2f %.2f, colour %.2f %.2f %.2f; ambient %.2f %.2f %.2f; "
+                     "cockpit pose %s",
+                     g_frame, info->sunValid ? "there" : "none", info->sunDirection[0], info->sunDirection[1],
+                     info->sunDirection[2], info->sunColour[0], info->sunColour[1], info->sunColour[2],
+                     info->ambientColour[0], info->ambientColour[1], info->ambientColour[2],
+                     info->cockpitPoseValid ? "told" : "not told");
+        }
+        // the cockpit against the game's camera: what our cockpit and the arms sway by (sway.cpp). The camera's view
+        // looks along -z; the mod's along +z.
+        if (eye == 0 && known && info->cockpitPoseValid && info->cameraValid) {
+            const float *v = info->mainCamera.view;
+            const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
+            float rel[12];
+            mcMul34(view, info->cockpitToWorld, rel);
+            swayPoseTold(rel);
+        }
+        // the sun: towards it in the camera's space (the mod's: +z ahead), and how much of the light is its own
+        if (eye == 0 && API_HAS(info, ambientColour) && info->environmentValid && info->cameraValid) {
+            const float *v = info->mainCamera.view, *sd = info->sunDirection, *sc = info->sunColour;
+            const float dir[3] = {v[0] * sd[0] + v[1] * sd[1] + v[2] * sd[2],
+                                  v[4] * sd[0] + v[5] * sd[1] + v[6] * sd[2],
+                                  -(v[8] * sd[0] + v[9] * sd[1] + v[10] * sd[2])};
+            const float sun = (sc[0] + sc[1] + sc[2]) / 3,
+                        sky = (info->ambientColour[0] + info->ambientColour[1] + info->ambientColour[2]) / 3;
+            const float on = info->sunValid && sun > 0 ? sun / (sun + sky) : 0;
+            mw5SunTold(dir, sc, on);
+            static unsigned told;
+            if (told < 4 && g_frame % 240 == 0) {
+                ++told;
+                logf("api: frame %u: the sun lies %.2f right %.2f up %.2f ahead of the camera, its share %.2f", g_frame,
+                     dir[0], dir[1], dir[2], on);
+            }
+        }
+        // Do both eyes of a frame look the same way? The view's forward axis in the world is the last row of
+        // worldToClip. Told every five seconds: how far the eyes' axes were apart at most, and how far the left
+        // eye's turned from one frame to the next at most - eyes drawn from two camera states differ by a frame's turn.
+        if (g_e2eOn && (eye == 0 || eye == 1) && info->size >= offsetof(MW4FrameInfo, jitterPixels)) {
+            static float f0[3], was[3], maxApart, maxTurn, maxCam;
+            static float cam0[16];
+            static unsigned n, lastFrame;
+            static LONGLONG t0;
+            const float *w = info->worldToClip + 12;
+            const float len = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+            if (len > 1e-6f) {
+                const float f[3] = {w[0] / len, w[1] / len, w[2] / len};
+                auto apart = [](const float *x, const float *y) {
+                    const float d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+                    return 57.2958f * acosf(d > 1 ? 1 : d < -1 ? -1 : d);
+                };
+                if (eye == 0) {
+                    if (n) maxTurn = fmaxf(maxTurn, apart(f, was));
+                    memcpy(f0, f, sizeof f0), memcpy(was, f, sizeof was);
+                    memcpy(cam0, info->mainCamera.view, sizeof cam0);
+                    lastFrame = info->frame;
+                } else {
+                    maxApart = fmaxf(maxApart, apart(f, f0));
+                    float d = 0;
+                    for (int i = 0; i < 16; ++i) d = fmaxf(d, fabsf(cam0[i] - info->mainCamera.view[i]));
+                    maxCam = fmaxf(maxCam, d);
+                    if (lastFrame != info->frame) maxCam = 999;
+                    ++n;
+                    const LONGLONG now = perfNow();
+                    if (!t0) t0 = now;
+                    if ((double)(now - t0) / (double)perfFreq() >= 5) {
+                        logf("api: eyes in step? %u frames: the eyes' axes at most %.3f degrees apart, the left eye "
+                             "turned at most %.3f degrees a frame, the main camera differed by %.5f between the eyes",
+                             n, maxApart, maxTurn, maxCam);
+                        t0 = now, n = 0, maxApart = maxTurn = maxCam = 0;
+                    }
+                }
+            }
+        }
+        // (ours only where the game has its own: not in the view from outside)
+        if ((eye == 0 || eye == 1) && (!known || info->cockpitView)) mw5DrawApi(info->context, eye, info);
+        // [vr] world_turn: the eye's mask - what is the cockpit, how far the world is - from the depth as it is now
+        if (g_maskOn && (eye == 0 || eye == 1) && info->depth && g_vr.eyeW) {
+            static bool told;
+            if (!told) {
+                D3D11_TEXTURE2D_DESC zd;
+                info->depth->GetDesc(&zd);
+                logf("api: the depth for the cockpit's mask is %u x %u, format %d, %u samples, %s, near %.3f m%s",
+                     zd.Width, zd.Height, (int)zd.Format, zd.SampleDesc.Count,
+                     info->reversedDepth ? "nearer is larger" : "nearer is smaller", info->viewNearDistance,
+                     info->depthSrv ? "" : " - no view of it told");
+                told = true;
+            }
+            maskWriteApi(info->context, eye, info->depth, info->depthSrv, info->depthDsv, info->reversedDepth != 0,
+                         info->viewNearDistance > 0 ? info->viewNearDistance : 0.1f, !known || info->cockpitView != 0,
+                         g_vr.eyeW, g_vr.eyeH, info->motion,
+                         info->size >= offsetof(MW4FrameInfo, jitterPixels) ? info->worldToClip : nullptr);
+        }
+    } else if (phase == MW4_EYE_DONE) {
+        g_perfEye = eye == 0 ? 1 : -1;
+        if (g_perfOn && (eye == 0 || eye == 1)) { // (the left eye's time holds what is made once for both)
+            const LONGLONG now = perfNow();
+            g_perfAcc[eye ? PF_EYE1 : PF_EYE0] += now - g_apiT;
+            g_apiT = now;
+        }
+    } else if (phase == MW4_SMALL_CAMERA_BEGIN) {
+        const float *r = info->smallRect;
+        if (g_apiCamN < 4 && r[2] > r[0] && r[3] > r[1]) memcpy(g_apiCam[g_apiCamN++], r, sizeof g_apiCam[0]);
+    } else if (phase == MW4_HUD_DONE) {
+        apiHudKeep(info);
+    } else if (phase == MW4_BEFORE_PRESENT) {
+        apiFrameEnd(info);
+    }
+}
+
+bool apiProbe() {
+    static int state = -1;
+    if (state >= 0) return state == 1;
+    state = 0;
+    const std::wstring ini = g_dir + L"mw4vr.ini";
+    HMODULE hk = GetModuleHandleW(L"mw4hook.dll");
+    typedef const MW4HookApi *(__cdecl * GetApi)(uint32_t);
+    GetApi get = hk ? (GetApi)GetProcAddress(hk, "MW4Hook_GetApi") : nullptr;
+    if (!get) return false; // (an mw4hook without the interface: the mod's own way)
+    if (!GetPrivateProfileIntW(L"vr", L"api", 1, ini.c_str())) {
+        logf("api: mw4hook offers its interface, [vr] api=0 - the mod's own way is used");
+        return false;
+    }
+    const MW4HookApi *a = get(MW4HOOK_API_VERSION);
+    // (the table as the first interface 1 had it is enough; what was appended since is asked for by its size)
+    if (!a || a->version != MW4HOOK_API_VERSION || a->size < offsetof(MW4HookApi, SetFarDistance) ||
+        !a->SetPhaseCallback || !a->SetEyes) {
+        logf("api: mw4hook's interface is not version %u as known here (table %p, version %u, %u bytes) - the mod's "
+             "own way is used",
+             MW4HOOK_API_VERSION, (const void *)a, a ? a->version : 0, a ? a->size : 0);
+        return false;
+    }
+    g_api = a;
+    g_apiMode = true;
+    g_apiFar = a->size >= offsetof(MW4HookApi, SetFarDistance) + sizeof a->SetFarDistance && a->SetFarDistance;
+    g_apiFog = GetPrivateProfileIntW(L"vr", L"fog_cull", 1, ini.c_str()) != 0;
+    g_apiHold = GetPrivateProfileIntW(L"vr", L"load_hold", 1, ini.c_str()) != 0;
+    g_apiWater = GetPrivateProfileIntW(L"vr", L"water_both_eyes", 1, ini.c_str()) != 0;
+    state = 1;
+    logf("api: mw4hook's interface, version %u, build '%s' - the renderer draws both eyes itself; no hooks of "
+         "Direct3D",
+         a->version, a->build ? a->build : "");
+    logf("api: the host %s a far distance of the client's", g_apiFar ? "takes" : "does not take");
+    return true;
+}
+
+void apiRegister() {
+    if (!g_api || g_apiRegistered) return;
+    g_apiRegistered = g_api->SetPhaseCallback(apiPhase, nullptr) != 0;
+    logf("api: the callback for the frame's phases %s", g_apiRegistered ? "is registered" : "WAS NOT TAKEN");
+}

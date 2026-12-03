@@ -49,12 +49,18 @@ extern unsigned g_m5DrawnFrame[2];
 // shape -> view space without an arm's swing, then P00, P11, the near plane, above 0 = nearer is larger; the
 // swing (m); the frame they were drawn in
 extern float g_m5ArmM[2][16], g_m5ArmSw[2];
+// ... and where the view's axis lies in the picture (mw4hook's interface: an eye's view is not the same to both
+// sides): clip x = P00 x + [0] z, clip y = P11 y + [1] z
+extern float g_m5ArmOff[2][2];
 extern unsigned g_m5ArmFrame[2];
 extern bool g_m5LateNow; // mw5Draw is called from mw5Late
 void mw5Late(ID3D11DeviceContext *c);
+// mw4hook's own interface, in WORLD_DONE for eye e: our cockpit into the lit picture
+void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info);
+void mw5SunTold(const float *dir, const float *rgb, float on);
 // The part the keys change, for some seconds after it was chosen, placed or changed: a yellow frame around it in
 // the HUD picture of this frame - seen wherever the part is shown, on a monitor, on the glass or in the row.
-void mw5HighlightDraw(ID3D11DeviceContext *c);
+void mw5HighlightDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *into = nullptr);
 // hot keys, once a frame
 void mw5OnPresent();
 

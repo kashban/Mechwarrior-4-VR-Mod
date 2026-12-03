@@ -34,7 +34,10 @@ static bool vrCheck(XrResult r, const char *what) {
 // runtime's images belong to it. The game's thread fills textures of its own device in their place - TURN_SETS of
 // them for every swap chain, taken in turn, shared with the thread's device - and the thread copies a filled set
 // into the runtime's images when the graphics card is done with it (an event query of the game's device says so).
-enum { TURN_SETS = 3 };
+// (On mw4hook's interface the renderer draws an eye's picture straight into its texture, a whole frame long and
+// not under the lock: a fourth set, so that one is always free - neither waiting nor the one shown.)
+enum { TURN_SETS = 4 };
+static int s_tsetN = 3; // the sets in use
 struct TurnChain {
     XrSwapchain sc;
     std::vector<ID3D11Texture2D *> real; // the runtime's images (the thread's device)
@@ -43,17 +46,26 @@ struct TurnChain {
     int last;                            // the set copied into the runtime's image last (-1: none)
     // an eye's: the mask of its picture (mask.h) beside it, the same way (the runtime gets none of it)
     ID3D11Texture2D *zstage[TURN_SETS], *zopen[TURN_SETS];
+    // ... and what moves in it, with its own way (mask.h, g_maskMv), half as large
+    ID3D11Texture2D *vstage[TURN_SETS], *vopen[TURN_SETS];
 };
 static ID3D11Device *s_tdDev;
 static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
+static bool s_tMoveShow;             // [vr] world_move=2: what is carried on is shown in red
+static bool s_tMove;                 // [vr] world_move, as it was at the start: what moves is carried on by its own way
 static float s_tOutside;             // [vr] world_outside, as it was at the start: above 0, the views from outside
                                      // the mech are turned on with the camera too, but for what is nearer than this
 static bool s_tnoTurn;               // world_turn=2 (diagnosis): the thread hands the frames over, nothing is turned
 static unsigned s_twrote;            // the swap chains (bits, places in s_tc) that frame has filled so far
 static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is done with what filled the set
+// The same told by a fence where Direct3D has one (11.4): the game's thread signals it after a frame's draws, the
+// thread reads on its own device how far the graphics card has come - and the game need not wait to find out.
+static ID3D11Fence *s_tfence, *s_tfenceOpen; // on the game's device; the same, opened on the thread's
+static ID3D11DeviceContext4 *s_tctx4;
+static UINT64 s_tfenceV;
 
 static TurnChain *turnChainOf(XrSwapchain sc) {
     if (sc != XR_NULL_HANDLE)
@@ -68,6 +80,10 @@ static void turnChainDrop(XrSwapchain sc) {
     for (int i = 0; i < TURN_SETS; ++i) {
         if (c->open[i]) c->open[i]->Release();
         if (c->stage[i]) c->stage[i]->Release();
+        if (c->zopen[i]) c->zopen[i]->Release();
+        if (c->zstage[i]) c->zstage[i]->Release();
+        if (c->vopen[i]) c->vopen[i]->Release();
+        if (c->vstage[i]) c->vstage[i]->Release();
     }
     *c = {};
 }
@@ -91,7 +107,7 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
     // memory held before - pieces of old pictures, trees - stood in the HUD's layers, another piece every frame)
     std::vector<uint8_t> zero((size_t)rd.Width * rd.Height * 4);
     D3D11_SUBRESOURCE_DATA init = {zero.data(), rd.Width * 4, 0};
-    for (int i = 0; i < TURN_SETS && ok; ++i) {
+    for (int i = 0; i < s_tsetN && ok; ++i) {
         IDXGIResource *res = nullptr;
         HANDLE h = nullptr;
         ok = SUCCEEDED(g_dev->CreateTexture2D(&d, &init, &c->stage[i])) && c->stage[i] &&
@@ -115,6 +131,27 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
                 logf("vr: world_turn - no shared texture for the cockpit's mask: the cockpit turns with the world");
                 g_maskOn = false;
             }
+            // (what moves, for the thread to carry on: where the renderer tells its motion - mw4hook's interface)
+            if (zok && g_apiMode && s_tMove) {
+                D3D11_TEXTURE2D_DESC vd = d;
+                vd.Width = max(1u, d.Width / 2), vd.Height = max(1u, d.Height / 2);
+                vd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                IDXGIResource *vr2 = nullptr;
+                HANDLE vh = nullptr;
+                const bool vok =
+                    SUCCEEDED(g_dev->CreateTexture2D(&vd, nullptr, &c->vstage[i])) && c->vstage[i] &&
+                    SUCCEEDED(c->vstage[i]->QueryInterface(__uuidof(IDXGIResource), (void **)&vr2)) && vr2 &&
+                    SUCCEEDED(vr2->GetSharedHandle(&vh)) && vh &&
+                    SUCCEEDED(s_tdDev->OpenSharedResource(vh, __uuidof(ID3D11Texture2D), (void **)&c->vopen[i])) &&
+                    c->vopen[i];
+                if (vr2) vr2->Release();
+                if (vok) {
+                    g_maskCarry = true;
+                } else {
+                    logf("vr: world_turn - no shared texture for what moves: it is not carried on");
+                    s_tMove = false, g_maskCarry = false;
+                }
+            }
         }
     }
     if (!ok) {
@@ -128,14 +165,38 @@ static bool turnChain(XrSwapchain sc, std::vector<XrSwapchainImageD3D11KHR> &img
         return false;
     }
     for (const XrSwapchainImageD3D11KHR &im : img) c->real.push_back(im.texture);
-    img.assign(TURN_SETS, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-    for (int i = 0; i < TURN_SETS; ++i) img[i].texture = c->stage[i];
+    img.assign(s_tsetN, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+    for (int i = 0; i < s_tsetN; ++i) img[i].texture = c->stage[i];
     c->sc = sc;
     return true;
 }
 
+// the fence, shared by both devices; without one (an older Direct3D) the query tells as before
+static void turnFence() {
+    ID3D11Device5 *d5 = nullptr, *t5 = nullptr;
+    HANDLE h = nullptr;
+    const bool ok = SUCCEEDED(g_dev->QueryInterface(__uuidof(ID3D11Device5), (void **)&d5)) && d5 &&
+                    SUCCEEDED(s_tdDev->QueryInterface(__uuidof(ID3D11Device5), (void **)&t5)) && t5 &&
+                    SUCCEEDED(g_imm->QueryInterface(__uuidof(ID3D11DeviceContext4), (void **)&s_tctx4)) && s_tctx4 &&
+                    SUCCEEDED(d5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, __uuidof(ID3D11Fence), (void **)&s_tfence)) &&
+                    s_tfence && SUCCEEDED(s_tfence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &h)) && h &&
+                    SUCCEEDED(t5->OpenSharedFence(h, __uuidof(ID3D11Fence), (void **)&s_tfenceOpen)) && s_tfenceOpen;
+    if (h) CloseHandle(h);
+    if (d5) d5->Release();
+    if (t5) t5->Release();
+    if (!ok) {
+        if (s_tfenceOpen) s_tfenceOpen->Release();
+        if (s_tfence) s_tfence->Release();
+        if (s_tctx4) s_tctx4->Release();
+        s_tfenceOpen = s_tfence = nullptr, s_tctx4 = nullptr;
+    }
+    logf(ok ? "vr: world_turn - a fence tells the thread when the graphics card is done with a frame"
+            : "vr: world_turn - no fence (Direct3D 11.4): the game waits for the graphics card after each frame");
+}
+
 // before the session is made: the thread's device, on the game's graphics card
 static bool turnDevice() {
+    s_tsetN = g_apiMode ? TURN_SETS : 3;
     IDXGIDevice *xd = nullptr;
     IDXGIAdapter *ad = nullptr;
     const D3D_FEATURE_LEVEL fl[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
@@ -146,7 +207,7 @@ static bool turnDevice() {
               s_tdDev && s_tdCtx;
     if (ad) ad->Release();
     if (xd) xd->Release();
-    for (int i = 0; i < TURN_SETS && ok; ++i) {
+    for (int i = 0; i < s_tsetN && ok; ++i) {
         D3D11_QUERY_DESC q = {D3D11_QUERY_EVENT, 0};
         ok = SUCCEEDED(g_dev->CreateQuery(&q, &s_tq[i])) && s_tq[i];
     }
@@ -157,6 +218,7 @@ static bool turnDevice() {
         s_tdCtx = nullptr, s_tdDev = nullptr;
         return false;
     }
+    if (g_apiMode) turnFence(); // (the mod's own way gains nothing by it: 50.9 pictures a second with, 51.6 without)
     // it shares its functions with the game's device: the mod's hooks leave it alone, as they do the runtime's
     g_turnDev = s_tdDev;
     ctxOf(s_tdCtx)->foreign = true;
@@ -313,7 +375,10 @@ static void vrReadIni() {
     g_vr.ipd = (float)_wtof(b);
     g_vr.tracking = GetPrivateProfileIntW(L"vr", L"tracking", 1, p.c_str()) != 0;
     g_srcCam = g_vr.tracking && GetPrivateProfileIntW(L"vr", L"source_camera", 1, p.c_str()) != 0;
-    if (g_srcCam && !g_camHooked) camInstall();
+    // (Not beside mw4hook's interface: nothing of the mod's own way may run there. The hook was installed all
+    // the same and timed the game's whole camera pass as the left eye's - a performance run's table told 10 ms
+    // for an eye that takes 4.)
+    if (g_srcCam && !g_camHooked && !g_apiMode) camInstall();
     GetPrivateProfileStringW(L"vr", L"cockpit_scale", L"1.0", b, 64, p.c_str());
     g_vr.cockpitScale = (float)_wtof(b);
     if (g_vr.cockpitScale <= 0) g_vr.cockpitScale = 1;
@@ -458,6 +523,7 @@ static bool vrInstance() {
     return true;
 }
 
+static uint32_t s_recW, s_recH; // what the runtime recommends for an eye's picture (0: not asked, or none)
 int vrRecommendedHeight() {
     if (!vrInstance()) return 0;
     PFN_xrEnumerateViewConfigurationViews enumViews = nullptr;
@@ -470,11 +536,43 @@ int vrRecommendedHeight() {
         return 0;
     uint32_t h = v[0].recommendedImageRectHeight;
     if (n > 1 && v[1].recommendedImageRectHeight > h) h = v[1].recommendedImageRectHeight;
+    s_recW = v[0].recommendedImageRectWidth, s_recH = h;
     logf("vr: the runtime recommends %u x %u pixels an eye", v[0].recommendedImageRectWidth, h);
     return (int)h;
 }
 
+static bool vrInitSized(UINT width, UINT height);
+// the eyes' swap chains, g_vr.eyeW x g_vr.eyeH
+static bool vrEyeChains(int64_t fmt) {
+    for (int e = 0; e < 2; ++e) {
+        XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        ci.format = fmt;
+        ci.sampleCount = 1;
+        ci.width = g_vr.eyeW;
+        ci.height = g_vr.eyeH;
+        ci.faceCount = 1;
+        ci.arraySize = 1;
+        ci.mipCount = 1;
+        if (!vrCheck(g_vr.CreateSwapchain(g_vr.session, &ci, &g_vr.sc[e]), "xrCreateSwapchain")) return false;
+        uint32_t ni = 0;
+        g_vr.EnumerateSwapchainImages(g_vr.sc[e], 0, &ni, nullptr);
+        g_vr.img[e].assign(ni, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+        if (!vrCheck(
+                g_vr.EnumerateSwapchainImages(g_vr.sc[e], ni, &ni, (XrSwapchainImageBaseHeader *)g_vr.img[e].data()),
+                "xrEnumerateSwapchainImages"))
+            return false;
+        if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e], true)) return false;
+    }
+    return true;
+}
 static bool vrInit(IDXGISwapChain *swap) {
+    // swap chains at the game's back buffer size
+    DXGI_SWAP_CHAIN_DESC d;
+    swap->GetDesc(&d);
+    return vrInitSized(d.BufferDesc.Width, d.BufferDesc.Height);
+}
+static bool vrInitSized(UINT width, UINT height) {
     if (!g_dev) return false;
     vrReadIni();
     if (!vrInstance()) return false;
@@ -507,6 +605,8 @@ static bool vrInit(IDXGISwapChain *swap) {
     g_maskOn = s_tdDev && GetPrivateProfileIntW(L"vr", L"cockpit_mask", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     // the world shifted by its distance as the mech walks (the mask tells the distance)
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tMove = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tMoveShow = s_tMove && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) == 2;
     s_tOutside = (float)GetPrivateProfileIntW(L"vr", L"world_outside", 70, (g_dir + L"mw4vr.ini").c_str());
     if (!(s_tOutside >= 0 && s_tOutside <= 2000)) s_tOutside = 70;
     g_maskOutRange = s_tOutside; // (mask.cpp: from outside the mech, what is nearer stays)
@@ -521,11 +621,9 @@ static bool vrInit(IDXGISwapChain *swap) {
     rsci.poseInReferenceSpace.orientation.w = 1;
     if (!vrCheck(g_vr.CreateReferenceSpace(g_vr.session, &rsci, &g_vr.space), "xrCreateReferenceSpace")) return false;
 
-    // swap chains at the game's back buffer size; sRGB if offered (the game's output is gamma-encoded)
-    DXGI_SWAP_CHAIN_DESC d;
-    swap->GetDesc(&d);
-    g_vr.w = d.BufferDesc.Width;
-    g_vr.h = d.BufferDesc.Height;
+    // the swap chains: sRGB if offered (the game's output is gamma-encoded)
+    g_vr.w = g_vr.eyeW = width;
+    g_vr.h = g_vr.eyeH = height;
     uint32_t nf = 0;
     g_vr.EnumerateSwapchainFormats(g_vr.session, 0, &nf, nullptr);
     std::vector<int64_t> fmts(nf);
@@ -539,26 +637,7 @@ static bool vrInit(IDXGISwapChain *swap) {
         logf("vr: the runtime offers no B8G8R8A8 swap chain format");
         return false;
     }
-    for (int e = 0; e < 2; ++e) {
-        XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-        ci.format = fmt;
-        ci.sampleCount = 1;
-        ci.width = g_vr.w;
-        ci.height = g_vr.h;
-        ci.faceCount = 1;
-        ci.arraySize = 1;
-        ci.mipCount = 1;
-        if (!vrCheck(g_vr.CreateSwapchain(g_vr.session, &ci, &g_vr.sc[e]), "xrCreateSwapchain")) return false;
-        uint32_t ni = 0;
-        g_vr.EnumerateSwapchainImages(g_vr.sc[e], 0, &ni, nullptr);
-        g_vr.img[e].assign(ni, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-        if (!vrCheck(
-                g_vr.EnumerateSwapchainImages(g_vr.sc[e], ni, &ni, (XrSwapchainImageBaseHeader *)g_vr.img[e].data()),
-                "xrEnumerateSwapchainImages"))
-            return false;
-        if (s_tdDev && !turnChain(g_vr.sc[e], g_vr.img[e], true)) return false;
-    }
+    if (!vrEyeChains(fmt)) return false;
     { // the HUD layer
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
         ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
@@ -749,6 +828,7 @@ static void vrLocate(XrTime when) {
         g_vrFov[e][2] = ty;
         g_vrFov[e][3] = -ty;
         g_vr.next[e] = views[e].pose;
+        g_vr.rawFov[e] = views[e].fov;
         g_vr.nextOk[e] = true;
         vrPoseToGame(views[e].pose, g_vrR[e], g_vrT[e], g_vrRaw[e]);
         g_vrPoseOk[e] = true;
@@ -1001,7 +1081,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
     pending = true, copyFrame = g_frame;
 }
 
-static void turnNextSet();
+static void turnNextSet(bool own = false);
 static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set);
 static void turnForget(XrSwapchain sc); // (world_turn: no layer of the thread's shows this swap chain any more)
 static XrSwapchain g_crossSc = XR_NULL_HANDLE;
@@ -1379,6 +1459,8 @@ struct TurnSet {
     bool turn;       // the mech's turn between the last two frames is known
     float step[4];   // that turn (core.h: mcTurnQuat)
     double dtMs;     // the time between the two frames
+    bool timed;      // ... is known for this frame
+    bool moves;      // what moves in the pictures is told with its own way (mask.h, g_maskMv)
     LONGLONG t;      // when the game began the frame of this picture (perfNow)
     XrPosef ref;     // the reference pose the picture is turned about
     unsigned shown;  // display periods this picture has been handed over for
@@ -1387,6 +1469,7 @@ struct TurnSet {
 struct TurnStats {
     LONGLONG t0, lastEnd;
     unsigned frames, submits, turned;
+    unsigned moved; // periods in which what moves was carried on by its own way
     unsigned masked; // frames of the game with the cockpit's mask
     // the cockpit's step against the camera from a frame to the next (sway.cpp): its turn in degrees, its way in
     // millimetres at the pilot's scale
@@ -1412,6 +1495,7 @@ struct TurnFrame {
     TurnSet set;
     int tex;        // the set of textures it filled
     bool done;      // the graphics card is done with them (seen by the game's thread, which waits for it)
+    UINT64 fence;   // ... or told by the fence reaching this value
     unsigned wrote; // the swap chains it filled (bits, places in s_tc)
 };
 static TurnFrame s_pq[2];
@@ -1484,6 +1568,7 @@ struct JudgeStats {
 };
 static JudgeStats s_jStats;
 
+static const float *s_turnA = g_camA; // the view's axes in the camera's own coordinates (turnPublish)
 static const JudgeFrame *judgeFrame(unsigned n) {
     for (unsigned i = 0; i < 32 && i < s_jfN; ++i) {
         const JudgeFrame &f = s_jf[(s_jfN - 1 - i) % 32];
@@ -1520,11 +1605,11 @@ static void judgeFrameIn(unsigned n, LONGLONG t, const float *base) {
             continue;
         }
         float q[4], step[3], toA[3], ab[3], left[2][3];
-        mcTurnQuat(k->base, k0->base, g_camA, q);
+        mcTurnQuat(k->base, k0->base, s_turnA, q);
         mcQuatRotVec(q, step); // the turn the thread carried on
-        mcTurnQuat(a->base, k->base, g_camA, q);
+        mcTurnQuat(a->base, k->base, s_turnA, q);
         mcQuatRotVec(q, toA);
-        mcTurnQuat(b->base, a->base, g_camA, q);
+        mcTurnQuat(b->base, a->base, s_turnA, q);
         mcQuatRotVec(q, ab);
         const float u = (float)((double)(sh.at - a->t) / (double)(b->t - a->t));
         for (int i = 0; i < 3; ++i) {
@@ -1586,7 +1671,11 @@ cbuffer C : register(b0) {
     float4 sw;         // xyz: the right arm's way since the picture was drawn (the eye's axes; the left arm's is
                        // the other way); w above 0.5: the arms swing
     float4 ar;         // the mask's values of the arms (mask.h): the left arm's, the right arm's, the span
+    float4 mo;         // what moves (mask.h, g_maskMv): x above 0.5: it is told; y: how many frames' ways it has
+                       // gone on since the picture was drawn; z: the smaller copy to look near a place in;
+                       // w: the smaller copy a moving thing's way is taken from
 };
+Texture2D mvt : register(t2); // what moves: xy its own way in a frame (parts of the picture, y down), w 1 - else 0
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     V o;
@@ -1602,11 +1691,81 @@ float mask(float2 uv) {
     zt.GetDimensions(w, h);
     return zt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
 }
+// what moves at a place of the picture as it was drawn: of the one pixel there
+float4 moves(float2 uv) {
+    uint w, h;
+    mvt.GetDimensions(w, h);
+    return mvt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
+}
+// A moving thing's own way about a place of it: the mean of what moves near by (a smaller copy), not the one
+// pixel's - the renderer tells each pixel's way a little differently, and with every pixel going its own way the
+// thing's picture came out soft.
+// (The mean of what moves about the place at about the place's own distance - not a smaller copy's, which mixes
+// whatever moves there: where a mech's leg passes before the other, each took a part of the other's way, and at
+// 28 pictures a second - three and more periods carried on - their outlines stood twice, seen in the headset's
+// recording 2026-12-03.)
+float2 ownWay(float2 uv, float4 e) {
+    uint w, h;
+    mvt.GetDimensions(w, h);
+    float2 px = 2 / float2(w, h);
+    float a = mask(uv);
+    float3 s = float3(e.xy, 1);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) continue;
+            float2 p = saturate(uv + float2(x, y) * px);
+            float4 m = moves(p);
+            if (m.w > 0.5 && abs(mask(p) - a) < 0.04 * a) s += float3(m.xy, 1);
+        }
+    return s.xy / s.z;
+}
+// the picture as it was drawn at a place, of the one pixel there (not mixed with its neighbours)
+float3 texel(float2 uv) {
+    uint w, h;
+    t.GetDimensions(w, h);
+    return t.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0)).rgb;
+}
 // where a ray of the picture shown lies in the picture as it was drawn (a, b, c: the rows of the turn back)
 float2 from(float4 a, float4 b, float4 c, float3 d, float2 uv) {
     float3 r = float3(dot(a.xyz, d), dot(b.xyz, d), dot(c.xyz, d));
     if (r.z > -0.01) return uv;
     return saturate(float2((r.x / -r.z - tn.x) / (tn.y - tn.x), (r.y / -r.z - tn.z) / (tn.w - tn.z)));
+}
+// The world: turned - and, the mech walking, shifted by how near it is. Which pixel of the picture as drawn comes
+// to lie at a place of the picture shown depends on that pixel's own distance: looked for in three steps from
+// the turn alone.
+float2 world(float2 o) {
+    float3 d = float3(lerp(tn.x, tn.y, o.x), lerp(tn.z, tn.w, o.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    float2 uv = o;
+    if (r.z < -0.01) {
+        r /= -r.z;
+        uv = saturate(float2((r.x - tn.x) / (tn.y - tn.x), (r.y - tn.z) / (tn.w - tn.z)));
+        if (tr.w > 0) {
+            for (int n = 0; n < 3; ++n) {
+                float a = mask(uv);
+                if (a > 0.95 || a < 0.0001) break; // the cockpit, or far away
+                float3 x = tr.xyz + r * (tr.w / a);
+                if (x.z > -0.01) break;
+                uv = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
+            }
+        }
+    }
+    return uv;
+}
+// The same for one distance, the one the mask's value a tells: where the point seen at a place of the picture
+// shown, that far away, lay in the picture as it was drawn. (For what moves: its own distance all the way, not
+// the distance of whatever lies at the place tried - with the camera going across the view the world behind a
+// mech is shifted far less than the mech, and looked for by the world's distance the mech's edge stood twice.)
+float2 back(float2 o, float a) {
+    float3 d = float3(lerp(tn.x, tn.y, o.x), lerp(tn.z, tn.w, o.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    if (r.z > -0.01) return o;
+    r /= -r.z;
+    float3 x = r;
+    if (tr.w > 0 && a < 0.95 && a > 0.0001) x = tr.xyz + r * (tr.w / a);
+    if (x.z > -0.01) return o;
+    return saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
 }
 float4 ps(V i) : SV_Target {
     float4 here = t.SampleLevel(sm, i.uv, 0);
@@ -1637,26 +1796,67 @@ float4 ps(V i) : SV_Target {
         }
         if (mask(uc) > 0.95) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
     }
-    // The world: turned - and, the mech walking, shifted by how near it is. Which pixel of the picture as drawn
-    // comes to lie here depends on that pixel's own distance: looked for in three steps from the turn alone.
-    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
-    float2 uv = i.uv;
-    if (r.z < -0.01) {
-        r /= -r.z;
-        uv = saturate(float2((r.x - tn.x) / (tn.y - tn.x), (r.y - tn.z) / (tn.w - tn.z)));
-        if (tr.w > 0) {
-            for (int n = 0; n < 3; ++n) {
-                float a = mask(uv);
-                if (a > 0.95 || a < 0.0001) break; // the cockpit, or far away
-                float3 x = tr.xyz + r * (tr.w / a);
-                if (x.z > -0.01) break;
-                uv = saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
+    float2 uv = world(i.uv);
+    bool carried = false;
+    if (mo.x > 0.5) {
+        // What moves by its own (another mech, a helicopter; from outside the mech the camera follows): it has
+        // gone on by its own way since the picture was drawn, so the point of it seen here was drawn that much
+        // back. A place of the thing to begin from:
+        //  - where this pixel's picture came from as the world's (a thing was drawn there and has gone on, or is
+        //    still there),
+        //  - this pixel's own place (a thing that goes with the camera - the mech it follows - stays where it is
+        //    while the world behind it is shifted),
+        //  - or, by the mean way of what moves near by, where a thing's front would have come from.
+        float2 s = uv;
+        float4 e = moves(s);
+        if (e.w < 0.5) {
+            float4 e2 = moves(i.uv);
+            if (e2.w > 0.5) s = i.uv, e = e2;
+        }
+        if (e.w < 0.5) {
+            float4 c = mvt.SampleLevel(sm, uv, mo.z);
+            if (c.w > 0.004) {
+                float2 s2 = back(i.uv - c.xy / c.w * mo.y, mask(uv));
+                float4 e2 = moves(s2);
+                if (e2.w > 0.5) s = s2, e = e2;
             }
+        }
+        if (e.w > 0.5) {
+            // From there three steps, each by the way and the distance of the place just found. A step that
+            // leaves the thing: it has gone on from here, and the picture found beside it stands in (as for an
+            // arm).
+            for (int n = 0; n < 3; ++n) {
+                float2 s2 = back(i.uv - ownWay(s, e) * mo.y, mask(s));
+                s = s2;
+                e = moves(s);
+                if (e.w < 0.5) break;
+            }
+            uv = s;
+            carried = true;
         }
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
     if (k.x > 0.5 && mask(uv) > 0.95) return float4(here.rgb, 1);
-    return float4(t.SampleLevel(sm, uv, 0).rgb, 1);
+    // What has hardly gone from its place is taken pixel by pixel, the rest mixed from its neighbours. (The mech
+    // the camera follows is nearly where it was drawn: mixed at every half pixel of a step it stood soft. But
+    // not by whether a thing counts as moving: a mech that stands while the camera flies about it - a mission's
+    // end - is now a little above that mark and now below, and taken now whole and now mixed it flickered.)
+    uint tw, th;
+    t.GetDimensions(tw, th);
+    float off = length((uv - i.uv) * float2(tw, th));
+    float3 c = lerp(texel(uv), t.SampleLevel(sm, uv, 0).rgb, saturate(off - 0.5));
+    // ([vr] world_move=2, for looking into it: red what was carried on by its own way, blue what counts as
+    // moving where the picture came from but was not)
+    if (mo.w > 0.5) {
+        float4 m = moves(uv);
+        float px = length(m.xy * float2(tw, th)); // its way a frame, pixels
+        if (carried) c = lerp(c, px > 4 ? float3(1, 0, 0) : px > 2 ? float3(1, 1, 0) : float3(0, 1, 0), 0.5);
+        else if (mo.x > 0.5 && m.w > 0.5) c = lerp(c, float3(0, 0, 1), 0.5);
+        // (what moves too slowly in the world to be carried on - a bough in the wind, a part of a mech that
+        // stands for a moment -, by its share of the limit: white above 2/3, magenta above 1/3, cyan above 1/6)
+        else if (mo.x > 0.5 && m.z > 0.167) c = lerp(c, m.z > 0.667 ? float3(1, 1, 1) : m.z > 0.333 ? float3(1, 0, 1) : float3(0, 1, 1), 0.5);
+    }
+    return float4(c, 1);
 }
 )HLSL";
 static ID3D11VertexShader *s_tdVS;
@@ -1701,7 +1901,7 @@ static bool turnDrawMake() {
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE;
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 176, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 192, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(s_tdDev->CreateSamplerState(&sd, &s_tdSm)) &&
            SUCCEEDED(s_tdDev->CreateRasterizerState(&rd, &s_tdRaster)) &&
@@ -1747,8 +1947,9 @@ static ID3D11View *turnView(ID3D11Texture2D *tex, bool target) {
 
 // the game's thread, under the lock: an eye's mask of this frame beside the picture it just filled (set)
 static bool s_tmaskIn[2]; // done for this frame's picture
+static bool s_tmoveIn[2]; // ... and what moves in it
 static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
-    s_tmaskIn[e] = false;
+    s_tmaskIn[e] = false, s_tmoveIn[e] = false;
     TurnChain *c = s_tdDev ? turnChainOf(g_vr.sc[e]) : nullptr;
     if (!c || !g_maskOn || set >= TURN_SETS || !c->zstage[set] || !g_maskZ[e] || g_maskFrame[e] != g_frame) return;
     D3D11_TEXTURE2D_DESC a, b;
@@ -1757,6 +1958,48 @@ static void turnMaskCopy(ID3D11DeviceContext *ctx, int e, uint32_t set) {
     if (a.Width != b.Width || a.Height != b.Height) return; // (the picture is not the layer's size: no mask)
     ctx->CopyResource(c->zstage[set], g_maskZ[e]);
     s_tmaskIn[e] = true;
+    if (!c->vstage[set] || !g_maskMv[e] || g_maskMvFrame[e] != g_frame) return;
+    g_maskMv[e]->GetDesc(&a);
+    c->vstage[set]->GetDesc(&b);
+    if (a.Width != b.Width || a.Height != b.Height) return;
+    ctx->CopyResource(c->vstage[set], g_maskMv[e]);
+    s_tmoveIn[e] = true;
+}
+
+// The thread: what moves in an eye's picture (the set given, of the game's frame given), with smaller copies of
+// it - each half as large as the one before, a mean of it. By those the shader finds what moves near a place:
+// the way times the share, summed, over the share summed is the mean way of what moves there.
+// Null: not there.
+static ID3D11Texture2D *s_tmv[2];
+static ID3D11ShaderResourceView *s_tmvSrv[2];
+static unsigned s_tmvFrame[2] = {~0u, ~0u};
+static ID3D11ShaderResourceView *turnMoveLoad(int e, TurnChain &c, int set, unsigned frame) {
+    if (set < 0 || set >= TURN_SETS || !c.vopen[set]) return nullptr;
+    D3D11_TEXTURE2D_DESC a, b = {};
+    c.vopen[set]->GetDesc(&a);
+    if (s_tmv[e]) s_tmv[e]->GetDesc(&b);
+    if (!s_tmv[e] || a.Width != b.Width || a.Height != b.Height) {
+        if (s_tmvSrv[e]) s_tmvSrv[e]->Release(), s_tmvSrv[e] = nullptr;
+        if (s_tmv[e]) s_tmv[e]->Release(), s_tmv[e] = nullptr;
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = a.Width, d.Height = a.Height, d.MipLevels = 0, d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT, d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        if (FAILED(s_tdDev->CreateTexture2D(&d, nullptr, &s_tmv[e])) ||
+            FAILED(s_tdDev->CreateShaderResourceView(s_tmv[e], nullptr, &s_tmvSrv[e]))) {
+            logf("vr: world_turn - no texture of the thread's for what moves: it is not carried on");
+            return nullptr;
+        }
+        s_tmvFrame[e] = ~0u;
+    }
+    if (!s_tmvSrv[e]) return nullptr;
+    if (s_tmvFrame[e] != frame) {
+        s_tdCtx->CopySubresourceRegion(s_tmv[e], 0, 0, 0, 0, c.vopen[set], 0, nullptr);
+        s_tdCtx->GenerateMips(s_tmvSrv[e]);
+        s_tmvFrame[e] = frame;
+    }
+    return s_tmvSrv[e];
 }
 
 // the rows of a turn back, for the shader: a picture drawn at the orientation wq * Q and seen at Q - a ray d of
@@ -1776,7 +2019,8 @@ static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, f
 // cockpit stays - or goes on by dqc, its own step (nullptr: none); way: the camera's way since the picture was
 // drawn, in the reference's axes and the world's units (nullptr: none); pose: the eye's, as the picture was drawn
 static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
-                     const float *dq, bool mask, const float *dqc, const float *way, const float *arm) {
+                     const float *dq, bool mask, const float *dqc, const float *way, const float *arm,
+                     ID3D11ShaderResourceView *moveSrv, float moveF) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -1797,7 +2041,10 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     ID3D11RenderTargetView *rt = idx < c.real.size() ? (ID3D11RenderTargetView *)turnView(c.real[idx], true) : nullptr;
     D3D11_MAPPED_SUBRESOURCE m;
     if (rt && SUCCEEDED(s_tdCtx->Map(s_tdCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        float v[44] = {};
+        float v[48] = {};
+        if (!mask) moveSrv = nullptr;
+        // (the copy a sixteenth as large: what moves within some 30 pixels of the picture)
+        if (moveSrv) v[44] = 1, v[45] = moveF, v[46] = 4, v[47] = s_tMoveShow ? 1.0f : 0.0f;
         if (mask && arm) v[36] = arm[0], v[37] = arm[1], v[38] = arm[2], v[39] = 1;
         v[40] = MASK_ARM_L, v[41] = MASK_ARM_R, v[42] = MASK_ARM_SPAN;
         if (mask && way) { // into the eye's axes
@@ -1828,6 +2075,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->PSSetShader(s_tdPS, nullptr, 0);
         s_tdCtx->PSSetShaderResources(0, 1, &src);
         s_tdCtx->PSSetShaderResources(1, 1, &zsrc);
+        s_tdCtx->PSSetShaderResources(2, 1, &moveSrv);
         s_tdCtx->PSSetSamplers(0, 1, &s_tdSm);
         s_tdCtx->PSSetConstantBuffers(0, 1, &s_tdCB);
         s_tdCtx->Draw(3, 0);
@@ -1836,6 +2084,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->OMSetRenderTargets(1, &none, nullptr); // (the runtime reads the image next)
         s_tdCtx->PSSetShaderResources(0, 1, &noSrv);
         s_tdCtx->PSSetShaderResources(1, 1, &noSrv);
+        s_tdCtx->PSSetShaderResources(2, 1, &noSrv);
     } else if (idx < c.real.size()) {
         s_tdCtx->CopyResource(c.real[idx], c.open[set]);
     }
@@ -1866,7 +2115,9 @@ static DWORD WINAPI turnThread(void *) {
             // the frames in waiting that the graphics card is done with: the newest of them is shown from now on
             int ready = 0;
             bool eyeNew = false; // an eye has a new picture of the game's
+            const UINT64 reached = s_tfenceOpen ? s_tfenceOpen->GetCompletedValue() : 0;
             for (; ready < s_pqN; ++ready) {
+                if (s_tfenceOpen && reached != UINT64_MAX && s_pq[ready].fence <= reached) s_pq[ready].done = true;
                 if (!s_pq[ready].done) break; // (told by the game's thread: turnWait)
             }
             if (ready) {
@@ -1902,7 +2153,8 @@ static DWORD WINAPI turnThread(void *) {
             LONGLONG now = perfNow();
             double deg = 0;
             float dq[4] = {0, 0, 0, 1}, dqc[4] = {0, 0, 0, 1}, way[3] = {0, 0, 0};
-            bool swayNow = false, walkNow = false, armNow = false;
+            bool swayNow = false, walkNow = false, armNow = false, moveNow = false;
+            float moveF = 0;
             float armWay[2][3] = {};
             if (s.hasProj) {
                 double since = (double)(now - s.t) * 1000 / perfFreq();
@@ -1927,6 +2179,11 @@ static DWORD WINAPI turnThread(void *) {
                         for (int i = 0; i < 3; ++i) armWay[e][i] = s.armAxis[e][i] * s.armStep * fa;
                     armNow = true;
                 }
+                // and what moves by its own as far on its way
+                if (s.cockpit && s.moves && s.timed && !s_tnoTurn) {
+                    moveF = mcTurnFactor(s.dtMs, since - s_turnLag);
+                    moveNow = moveF != 0;
+                }
                 // and the camera as far on its way (where the mask tells how far the world is)
                 if (f != 0 && s.walk && s.cockpit && s_tWalk) {
                     way[0] = f * s.way[0], way[1] = f * s.way[1], way[2] = f * s.way[2];
@@ -1935,14 +2192,16 @@ static DWORD WINAPI turnThread(void *) {
             }
             // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
             static bool wasTurned;
-            const bool draw = (deg > 0 || swayNow || walkNow || armNow) && s.hasProj;
+            const bool draw = (deg > 0 || swayNow || walkNow || armNow || moveNow) && s.hasProj;
+            if (moveNow) ++s_turnStats.moved;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
                     TurnChain *c = turnChainOf(g_vr.sc[e]);
                     if (!c || c->last < 0) continue;
                     if (!(draw && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit,
                                            swayNow ? dqc : nullptr, walkNow ? way : nullptr,
-                                           armNow ? armWay[e] : nullptr)))
+                                           armNow ? armWay[e] : nullptr,
+                                           moveNow ? turnMoveLoad(e, *c, c->last, s.frame) : nullptr, moveF)))
                         turnCommit(*c, c->last);
                 }
             wasTurned = draw;
@@ -2007,11 +2266,20 @@ static void turnWait() {
     for (int i = 0; i < 100 && s_turnRun; ++i) {
         {
             std::lock_guard<std::mutex> lock(s_turnM);
-            BOOL done = FALSE;
-            if (!s_pqN || s_pq[s_pqN - 1].done) break;
-            if (g_imm->GetData(s_tq[s_pq[s_pqN - 1].tex], &done, sizeof done, 0) == S_OK) {
-                for (int k = 0; k < s_pqN; ++k) s_pq[k].done = true; // (the ones before it too)
-                break;
+            if (s_tfence) {
+                // (With a fence the thread sees by itself what is done, and the game is held back only while
+                // two frames wait for the card - until the thread has taken one. Waiting for the frame before
+                // cost the interface's way a sixth of its rate: 58 pictures a second where it makes 66 without.
+                // And not held back at all, the frame that came third took the second one's place before the
+                // card was done with it: 190 of 660 frames in ten seconds were never shown.)
+                if (s_pqN < 2) break;
+            } else {
+                BOOL done = FALSE;
+                if (!s_pqN || s_pq[s_pqN - 1].done) break;
+                if (g_imm->GetData(s_tq[s_pq[s_pqN - 1].tex], &done, sizeof done, 0) == S_OK) {
+                    for (int k = 0; k < s_pqN; ++k) s_pq[k].done = true; // (the ones before it too)
+                    break;
+                }
             }
         }
         Sleep(1);
@@ -2041,6 +2309,7 @@ static void turnLog(const XrFrameState &fs) {
          s_jStats.n ? s_jStats.sum[0] / s_jStats.n : 0, s_jStats.mx[0], s_jStats.n ? s_jStats.sum[1] / s_jStats.n : 0,
          s_jStats.mx[1], s.swayN, s.swayN ? s.swayDeg / s.swayN : 0, s.swayDegMax,
          s.swayN ? s.swayMm / s.swayN : 0, s.swayMmMax, s.wayN, s.wayN ? s.waySum / s.wayN : 0, s.wayMax, s.wayCut);
+    if (s.moved) logf("turn: what moves by its own carried on in %u periods", s.moved);
     s_jStats = {};
     LONGLONG keep = s.lastEnd;
     s = {};
@@ -2050,15 +2319,16 @@ static void turnLog(const XrFrameState &fs) {
 
 // under the lock: the textures the game's next frame fills - a set no frame in waiting holds and, if there is a
 // choice, not the one copied last (the graphics card may still read it); with two in waiting the newest one's
-static void turnNextSet() {
+// own: the frame is filled outside the lock (mw4hook's interface) - never a set a frame in waiting holds
+static void turnNextSet(bool own) {
     s_twrote = 0;
-    s_tover = s_pqN >= 2;
+    s_tover = !own && s_pqN >= 2;
     if (s_tover) {
         s_tset = s_pq[s_pqN - 1].tex;
         return;
     }
     int best = -1;
-    for (int i = 0; i < TURN_SETS; ++i) {
+    for (int i = 0; i < s_tsetN; ++i) {
         bool held = false;
         for (int k = 0; k < s_pqN; ++k) held = held || s_pq[k].tex == i;
         if (held) continue;
@@ -2069,8 +2339,11 @@ static void turnNextSet() {
 
 // the game's thread, under the lock: this frame's layers for the thread. turnable: both eyes' pictures are of
 // this frame, drawn from the mech's seat with the game's camera
+// base: the game camera's matrix of this frame (3x4, camera -> world); A: the view's axes in the camera's own
+// coordinates (core.h: mcTurnQuat)
 static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint32_t nl, bool turnable,
-                        const XrFrameState &fs) {
+                        const XrFrameState &fs, const float *base, const float *A) {
+    s_turnA = A;
     static float prevBase[12];
     static unsigned prevFrame = ~0u;
     static LONGLONG prevT;
@@ -2087,6 +2360,10 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     } else if (s_pqN < 2) {
         fr = &s_pq[s_pqN++];
         fr->wrote = s_twrote, fr->tex = s_tset;
+    } else if (!s_tover) { // (mw4hook's interface: two wait, this frame has textures of its own - the newer goes)
+        fr = &s_pq[s_pqN - 1];
+        fr->wrote = s_twrote, fr->tex = s_tset;
+        ++st.dropped;
     } else { // (cannot be: two wait and this frame filled other textures) - not shown
         ++st.dropped;
         s_twrote = 0;
@@ -2095,7 +2372,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     fr->done = false;
     TurnSet &s = fr->set;
     uint32_t nq = 0;
-    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0;
+    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0, s.timed = false, s.moves = false;
     for (uint32_t i = 0; i < nl; ++i) {
         if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION && !s.hasProj) {
             s.proj = *(const XrCompositionLayerProjection *)layers[i];
@@ -2111,12 +2388,16 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
         }
     }
     turnFix(s);
-    // the graphics card is done with this frame's textures when this query says so
-    g_imm->End(s_tq[s_tset]);
+    // the graphics card is done with this frame's textures when the fence says so, or this query
+    fr->fence = 0;
+    if (s_tfence)
+        s_tctx4->Signal(s_tfence, fr->fence = ++s_tfenceV);
+    else
+        g_imm->End(s_tq[s_tset]);
     g_imm->Flush();
     s.t = s_turnFrameT0;
     s.frame = g_frame;
-    if (g_dbg) judgeFrameIn(g_frame, s.t, turnable && s.hasProj && g_vr.haveRef ? g_camEyeBase[0] : nullptr);
+    if (g_dbg) judgeFrameIn(g_frame, s.t, turnable && s.hasProj && g_vr.haveRef ? base : nullptr);
     if (g_dbg && turnable) {
         float w[3], d[3];
         if (swayStep(w, d) == 1) {
@@ -2147,6 +2428,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     }
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame &&
                 s_tmaskIn[0] && s_tmaskIn[1];
+    s.moves = s.cockpit && s_tmoveIn[0] && s_tmoveIn[1];
     // The arms' swing (arms.cpp): how far they went since the frame before, and along which way in each eye's
     // axes - the shapes' forward axis as mw5.cpp drew them (view space has z forward, the runtime's axes z back).
     static unsigned armFrame = ~0u;
@@ -2163,10 +2445,11 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     s.ref = g_vr.ref;
     if (turnable && s.hasProj && g_vr.haveRef) {
         if (prevFrame + 1 == g_frame && prevT && s.t > prevT) {
-            mcTurnQuat(g_camEyeBase[0], prevBase, g_camA, s.step);
+            mcTurnQuat(base, prevBase, A, s.step);
             s.dtMs = (double)(s.t - prevT) * 1000 / perfFreq();
+            s.timed = true;
             // (more than 3 of the world's units in a frame: a cut, not a way)
-            mcCamWay(g_camEyeBase[0], prevBase, g_camA, s.way);
+            mcCamWay(base, prevBase, A, s.way);
             // (From outside the mech moves, and the camera with it: shifted by the camera's way as if it stood,
             // it doubled whenever that way lay across the view - the pilot looking to the side, a mission's
             // intro. And turned with the world alone it jumped three times as far as left alone. So where it is
@@ -2188,39 +2471,15 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
             s.turn = (s.step[3] > 0.985f || s.step[3] < -0.985f) && s.dtMs >= MC_TURN_DT_MIN &&
                      s.dtMs <= MC_TURN_DT_MAX;
         }
-        memcpy(prevBase, g_camEyeBase[0], sizeof prevBase);
+        memcpy(prevBase, base, sizeof prevBase);
         prevFrame = g_frame, prevT = s.t;
     }
     if (g_dbg && perfNow() - st.t0 >= 10 * perfFreq()) turnLog(fs);
 }
 
-void vrOnPresent(IDXGISwapChain *swap, int eye) {
-    if (!g_vr.tried) {
-        g_vr.tried = true;
-        std::wstring p = g_dir + L"mw4vr.ini";
-        if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, p.c_str())) return;
-        g_vrInitRunning = true; // the runtime's own D3D11 device must not be hooked
-        g_vr.ok = vrInit(swap);
-        g_vrInitRunning = false;
-        if (g_vr.ok) {
-            g_vrActive = true;
-            g_eyeMode = 3; // alternate the eyes from now on
-            if (s_tdDev) turnStart();
-        } else {
-            logf("vr: not started");
-        }
-    }
-    if (!g_vr.ok) return;
-    static DWORD lastIni;
-    static int lastMech = -2;
-    static bool lastMw5;
-    // the [vr] values can be tuned while playing; another mech's values at once
-    if (GetTickCount() - lastIni >= 2000 || lastMech != g_mechCur || lastMw5 != g_mechMw5) {
-        lastIni = GetTickCount();
-        lastMech = g_mechCur;
-        lastMw5 = g_mechMw5; // (a cockpit of ours has a seat of its own)
-        vrReadIni();
-    }
+// The mod's keys for the seat, the sizes and the far HUD: once a frame, on the mod's own way and with mw4hook's
+// interface alike.
+static void vrKeys() {
     { // Ctrl+Home: the game camera becomes the head's current pose
         static bool was;
         // (with Alt: a monitor's picture is turned, mw5.cpp)
@@ -2345,6 +2604,36 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         }
         was = down;
     }
+}
+
+void vrOnPresent(IDXGISwapChain *swap, int eye) {
+    if (!g_vr.tried) {
+        g_vr.tried = true;
+        std::wstring p = g_dir + L"mw4vr.ini";
+        if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, p.c_str())) return;
+        g_vrInitRunning = true; // the runtime's own D3D11 device must not be hooked
+        g_vr.ok = vrInit(swap);
+        g_vrInitRunning = false;
+        if (g_vr.ok) {
+            g_vrActive = true;
+            g_eyeMode = 3; // alternate the eyes from now on
+            if (s_tdDev) turnStart();
+        } else {
+            logf("vr: not started");
+        }
+    }
+    if (!g_vr.ok) return;
+    static DWORD lastIni;
+    static int lastMech = -2;
+    static bool lastMw5;
+    // the [vr] values can be tuned while playing; another mech's values at once
+    if (GetTickCount() - lastIni >= 2000 || lastMech != g_mechCur || lastMw5 != g_mechMw5) {
+        lastIni = GetTickCount();
+        lastMech = g_mechCur;
+        lastMw5 = g_mechMw5; // (a cockpit of ours has a seat of its own)
+        vrReadIni();
+    }
+    vrKeys();
     vrPollEvents();
     e2eKeysStep(); // a test run's keys (e2e.cpp)
     if (!g_vr.running) return;
@@ -2839,7 +3128,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         bool turnable = battle && track && g_srcCamActive && !g_menuMode &&
                         ((g_mechSeated && !g_mechSeat.outside) || s_tOutside > 0) && g_camBothFrame == g_frame &&
                         g_camEyeFrame == g_frame && g_camEyeBaseOk[0];
-        turnPublish(layers, nl, turnable, fs);
+        turnPublish(layers, nl, turnable, fs, g_camEyeBase[0], g_camA);
         // (the latest frame of the thread is about a period ahead of now; a frame of the game reaches the headset
         // s_turnLag after it began)
         XrDuration lag = (XrDuration)(s_turnLag * 1e6);
@@ -2896,4 +3185,707 @@ void vrAfterBuildK() {
             g_vr.usedFov[e] = {atanf(g_vrFov[e][0]), atanf(g_vrFov[e][1]), atanf(g_vrFov[e][2]), atanf(g_vrFov[e][3])};
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// mw4hook's own interface (api.cpp): the renderer draws both eyes into our swap chains' images itself. Here is
+// the session for that, a frame's beginning (the wait for the headset's rhythm, the eyes' views, the images) and
+// its end (the images go to the headset).
+
+static bool s_apiAuto; // [vr] render_height=auto: the eyes' pictures as large as the runtime recommends
+bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
+    if (g_vr.tried) return g_vr.ok;
+    g_vr.tried = true;
+    const std::wstring ini = g_dir + L"mw4vr.ini";
+    if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str())) return false;
+    g_dev = dev, g_imm = ctx;
+    if (!g_compile) { // (on the mod's own way the shaders' hook finds it; a cockpit of ours needs it here as well)
+        wchar_t sys[MAX_PATH];
+        GetSystemDirectoryW(sys, MAX_PATH);
+        wcscat_s(sys, L"\\d3dcompiler_47.dll");
+        if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+    }
+    // an eye's picture: as high as [vr] render_height says, and as wide (0: 2600); auto, or none given: what the
+    // runtime recommends - the resolution set in Virtual Desktop or SteamVR -, as on the mod's own way
+    wchar_t rh[32];
+    GetPrivateProfileStringW(L"vr", L"render_height", L"auto", rh, 32, ini.c_str());
+    int side = _wtoi(rh);
+    g_vrInitRunning = true; // (the runtime's own Direct3D device comes through our proxy as well)
+    if (_wcsicmp(rh, L"auto") == 0) {
+        side = vrRecommendedHeight();
+        s_apiAuto = side >= 400 && s_recW >= 400;
+        logf(s_apiAuto ? "vr: render_height=auto - %d lines an eye, as the VR runtime recommends"
+                       : "vr: render_height=auto - no size from the VR runtime (%d): 2600 lines",
+             side);
+    }
+    if (side < 512 || side > 8192) side = 2600;
+    g_vr.ok = vrInitSized((UINT)side, (UINT)side);
+    g_vrInitRunning = false;
+    if (g_vr.ok) {
+        g_vrActive = true;
+        if (s_tdDev) turnStart(); // ([vr] world_turn: a thread of our own hands the frames over)
+    } else {
+        logf("vr: not started");
+    }
+    return g_vr.ok;
+}
+
+// [vr] world_turn on the interface's way: the game camera's matrix of the frame that begins (api.cpp; null: no
+// camera) - by its turn and its way from frame to frame the thread carries the picture on. The interface's view
+// (4x4, the world -> the eye's space: x right, y up, -z ahead) as the camera's matrix into the world, its axes
+// the mod's (z ahead).
+static float s_apiBase[12];
+static bool s_apiBaseOk;
+static const float s_apiA[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+void vrApiCamera(const float *v) {
+    s_apiBaseOk = v != nullptr;
+    if (!v) return;
+    for (int i = 0; i < 3; ++i) {
+        s_apiBase[i * 4 + 0] = v[i], s_apiBase[i * 4 + 1] = v[4 + i], s_apiBase[i * 4 + 2] = -v[8 + i];
+        s_apiBase[i * 4 + 3] = -(v[i] * v[3] + v[4 + i] * v[7] + v[8 + i] * v[11]);
+    }
+}
+
+static XrFrameState g_apiFs;
+static bool g_apiWanted;              // a picture is wanted: by the runtime, or by a test run
+static bool g_apiBegun, g_apiHeld[2]; // the frame is begun; an eye's image is acquired
+static ID3D11Texture2D *g_apiTex[2];  // ... and this is it
+static XrPosef g_apiPose[2];
+static XrFovf g_apiFov[2];
+float g_apiTan[2][4];
+static bool g_apiHoldPatch;                     // the HUD's image of this frame has the black sheet's pixels
+static float g_apiHoldA;
+
+static void vrApiRelease() {
+    for (int e = 0; e < 2; ++e) {
+        if (!g_apiHeld[e]) continue;
+        XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        vrRelease(g_vr.sc[e], &ri);
+        g_apiHeld[e] = false;
+    }
+}
+
+// The eyes' pictures span the headset's own view here, the mod's own way spans the wider side of each axis to both
+// sides: with as many pixels the picture here was a fifth finer a degree, and the renderer's passes over it a
+// quarter dearer - a tenth of the frame rate below the own way's. So the pictures are as much smaller as their
+// view is narrower (core.h: mcEyeSide), as sharp as the own way's at the same [vr] render_height. Once, before
+// the first image is taken: the headset's view is known only with the first poses. false: no pictures any more.
+static bool vrApiEyeSize() {
+    static bool done;
+    if (done || !g_vr.tracking) return true;
+    done = true;
+    UINT w = 0, h = 0;
+    for (int e = 0; e < 2; ++e) {
+        const XrFovf &f = g_vr.rawFov[e];
+        w = max(w, (UINT)mcEyeSide(g_vr.w, tanf(f.angleLeft), tanf(f.angleRight)));
+        h = max(h, (UINT)mcEyeSide(g_vr.h, tanf(f.angleDown), tanf(f.angleUp)));
+    }
+    // (render_height=auto: the runtime's size is for the headset's own view already)
+    if (s_apiAuto) w = (s_recW + 1) & ~1u, h = (s_recH + 1) & ~1u;
+    if (!g_vr.DestroySwapchain || (w == g_vr.eyeW && h == g_vr.eyeH)) return true;
+    std::lock_guard<std::mutex> lock(s_turnM); // (world_turn: the thread is not between xrBeginFrame and xrEndFrame)
+    for (int e = 0; e < 2; ++e) {
+        turnForget(g_vr.sc[e]);
+        g_vr.DestroySwapchain(g_vr.sc[e]);
+        g_vr.sc[e] = XR_NULL_HANDLE;
+    }
+    g_vr.eyeW = w, g_vr.eyeH = h;
+    const bool ok = vrEyeChains(g_vr.hudFormat); // (the eyes' swap chains have the HUD's format)
+    logf(s_apiAuto ? "vr: the eyes' pictures are %u x %u now, as the VR runtime recommends (render_height=auto; "
+                     "%u x %u)%s"
+                   : "vr: the eyes' pictures are %u x %u now, as sharp as the mod's own way at %u x %u (the "
+                     "headset's view is narrower than what that way draws)%s",
+         w, h, g_vr.w, g_vr.h, ok ? "" : " - NOT made: no pictures");
+    if (!ok) g_vr.ok = false;
+    return ok;
+}
+
+int vrApiBegin(MW4Eye *eyes, bool camera) {
+    {
+        static DWORD lastIni; // the settings are read again now and then, as on the mod's own way
+        static int lastMech = -2;
+        static bool lastMw5;
+        DWORD now = GetTickCount();
+        if (now - lastIni > 2000 || lastMech != g_mechCur || lastMw5 != g_mechMw5)
+            lastIni = now, lastMech = g_mechCur, lastMw5 = g_mechMw5, vrReadIni();
+    }
+    if (g_vr.ok) vrKeys();
+    vrPollEvents();
+    g_apiBegun = false;
+    if (!g_vr.ok || !g_vr.running) return 0;
+    g_apiFs = {XR_TYPE_FRAME_STATE};
+    XrTime shown; // when the frame that begins is shown first
+    if (s_turnOn) {
+        // [vr] world_turn: the thread waits for the headset and begins and ends its frames. The renderer draws
+        // this frame's eyes into textures no frame in waiting holds - the lock is not held meanwhile, as it is
+        // on the mod's own way, where the pictures are only copied at Present. (The wait for the headset's rhythm
+        // and for the graphics card: at the frame's end, vrApiEnd.)
+        std::lock_guard<std::mutex> lock(s_turnM);
+        turnNextSet(true);
+        g_apiFs = s_turnFs;
+        XrDuration lag = (XrDuration)(s_turnLag * 1e6);
+        if (lag < g_apiFs.predictedDisplayPeriod) lag = g_apiFs.predictedDisplayPeriod;
+        if (lag > 4 * g_apiFs.predictedDisplayPeriod) lag = 4 * g_apiFs.predictedDisplayPeriod;
+        shown = g_apiFs.predictedDisplayTime + lag;
+        s_turnFrameT0 = perfNow();
+        if (g_apiFs.predictedDisplayTime <= 0) return 0; // (the thread has not had its first frame yet)
+    } else {
+        XrResult waited;
+        {
+            PerfScope perf(PF_WAIT);
+            waited = paceWait(g_apiFs);
+        }
+        if (!vrCheck(waited, "xrWaitFrame") || !vrCheck(g_vr.BeginFrame(g_vr.session, nullptr), "xrBeginFrame"))
+            return 0;
+        shown = g_apiFs.predictedDisplayTime;
+    }
+    g_apiBegun = true;
+    {
+        static bool told;
+        if (!told)
+            logf("vr: the runtime's frames are %.2f ms apart (%.1f a second)", g_apiFs.predictedDisplayPeriod / 1e6,
+                 g_apiFs.predictedDisplayPeriod > 0 ? 1e9 / (double)g_apiFs.predictedDisplayPeriod : 0.0);
+        told = true;
+    }
+    e2eYawNow(); // (a test run draws whether the runtime wants a picture or not: nobody wears the headset then)
+    // (and a video is made whether the headset is worn or not, rec.cpp)
+    g_apiWanted = g_apiFs.shouldRender || g_e2eOn || recRunning();
+    // The eyes' poses - and with the first of them the seat's reference - only for a frame with a camera: in the
+    // menus before, the runtime told poses without a place yet (a test run sat a metre beside its cockpit).
+    if (g_apiWanted && camera) vrLocate(shown);
+    // [vr] tracking=0: the fixed screen. The eyes stay where the seat's reference is, eye_offset_m to each side
+    // (game metres); the head moves nothing.
+    if (!g_vr.tracking && g_apiWanted && camera && g_vr.haveRef && g_vrPoseOk[0] && g_vrPoseOk[1])
+        for (int e = 0; e < 2; ++e) {
+            const float dx = (e ? 1.0f : -1.0f) * g_vr.eyeOffset / (g_vr.worldScale > 0.01f ? g_vr.worldScale : 1.0f);
+            const XrVector3f side = qrot(g_vr.ref.orientation, XrVector3f{dx, 0, 0});
+            XrPosef p = g_vr.ref;
+            p.position = {p.position.x + side.x, p.position.y + side.y, p.position.z + side.z};
+            g_vr.next[e] = p;
+            vrPoseToGame(p, g_vrR[e], g_vrT[e], g_vrRaw[e]);
+        }
+    const bool poses = g_apiWanted && camera && g_vrPoseOk[0] && g_vrPoseOk[1] && g_vr.haveRef;
+    { // why a battle's frame has no eyes: told when it changes
+        static int was = -1;
+        const int why = !g_apiWanted ? 1 : !camera ? 3 : !poses ? 2 : 0;
+        if (why != was)
+            logf("vr: frame %u: %s", g_frame,
+                 why == 1   ? "the runtime wants no picture (the headset is not worn, or asleep)"
+                 : why == 2 ? "the runtime tells no pose of the eyes"
+                 : why == 3 ? "no camera in this frame (a menu, loading)"
+                            : "eyes and camera are there - both eyes are drawn");
+        was = why;
+    }
+    if (!poses || !camera) return 1;
+    if (!vrApiEyeSize()) return 1;
+    const XrQuaternionf ri = qconj(g_vr.ref.orientation);
+    for (int e = 0; e < 2; ++e) {
+        XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        uint32_t idx = 0;
+        if (XR_FAILED(vrAcquire(g_vr.sc[e], &ai, &idx))) {
+            vrApiRelease();
+            return 1;
+        }
+        g_apiHeld[e] = true;
+        XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wi.timeout = XR_INFINITE_DURATION;
+        if (XR_FAILED(vrWaitImage(g_vr.sc[e], &wi))) {
+            vrApiRelease();
+            return 1;
+        }
+        // The eye against the seat (our reference): the runtime's axes are the interface's (x right, y up, -z
+        // ahead). The head's way from the reference counts times world_scale; the seat moves the eyes up and ahead.
+        const XrPosef &pose = g_vr.next[e];
+        const XrQuaternionf q = qmul(ri, pose.orientation);
+        const XrVector3f d =
+            qrot(ri, XrVector3f{pose.position.x - g_vr.ref.position.x, pose.position.y - g_vr.ref.position.y,
+                                pose.position.z - g_vr.ref.position.z});
+        const float x = q.x, y = q.y, z = q.z, w = q.w;
+        float *m = eyes[e].fromCamera;
+        m[0] = 1 - 2 * (y * y + z * z), m[1] = 2 * (x * y - z * w), m[2] = 2 * (x * z + y * w);
+        m[4] = 2 * (x * y + z * w), m[5] = 1 - 2 * (x * x + z * z), m[6] = 2 * (y * z - x * w);
+        m[8] = 2 * (x * z - y * w), m[9] = 2 * (y * z + x * w), m[10] = 1 - 2 * (x * x + y * y);
+        m[3] = d.x * g_vr.worldScale;
+        m[7] = d.y * g_vr.worldScale + g_vr.seatUp;
+        m[11] = d.z * g_vr.worldScale - g_vr.seatFwd;
+        m[12] = m[13] = m[14] = 0, m[15] = 1;
+        // The view: the headset's own, its tangents times [vr] fov_scale - the layer is shown with the same. On
+        // the fixed screen: what the screen spans, seen from screen_distance.
+        XrFovf f = g_vr.rawFov[e];
+        float *t = g_apiTan[e];
+        if (g_vr.tracking) {
+            const float k = g_vr.fovScale;
+            t[0] = tanf(f.angleLeft) * k, t[1] = tanf(f.angleRight) * k;
+            t[2] = tanf(f.angleUp) * k, t[3] = tanf(f.angleDown) * k;
+        } else {
+            const float half = 0.5f * g_vr.width / (g_vr.distance > 0.1f ? g_vr.distance : 2.5f);
+            t[0] = t[3] = -half, t[1] = t[2] = half;
+        }
+        f = {atanf(t[0]), atanf(t[1]), atanf(t[2]), atanf(t[3])};
+        eyes[e].tanLeft = t[0], eyes[e].tanRight = t[1], eyes[e].tanUp = t[2], eyes[e].tanDown = t[3];
+        eyes[e].colour = g_apiTex[e] = g_vr.img[e][idx].texture;
+        eyes[e].format = (DXGI_FORMAT)g_vr.hudFormat; // (the eyes' swap chains have the HUD's format)
+        eyes[e].arraySlice = 0;
+        g_apiPose[e] = pose, g_apiFov[e] = f;
+    }
+    return 2;
+}
+
+ID3D11Texture2D *vrApiEyeTex(int e) { return g_apiHeld[e] ? g_apiTex[e] : nullptr; }
+
+// A picture of the game's shown as a flat layer (a menu's screen, the HUD): a swap chain of the picture's size,
+// made when the first one comes and anew when the size changes.
+struct ApiScreen {
+    XrSwapchain sc = XR_NULL_HANDLE;
+    std::vector<XrSwapchainImageD3D11KHR> img;
+    UINT w = 0, h = 0;
+};
+static ApiScreen g_apiFlat, g_apiHudSc;
+// the picture into the screen's next image; false: not shown this frame
+// hud: 1 - the HUD's picture: notes and the page of keys are written into it; 2 - and the cross-hair is taken
+// out of it first, into its own image (vrCrossImage)
+// The HUD's picture of a battle's frame is kept: a paused battle's menu comes in the same picture, over the HUD as
+// it stood - the cross-hair under the menu, as large as the menu's screen makes it. Paused, only what differs from
+// the picture kept is the menu's (cross.cpp, crossMenu): that goes into a picture of our own, shown in the HUD's place.
+static ID3D11Texture2D *vrApiMenuOnly(ID3D11DeviceContext *ctx, ID3D11Texture2D *src, bool paused) {
+    static ID3D11Texture2D *kept, *menu, *srvOf;
+    static ID3D11ShaderResourceView *keptSrv, *srcSrv;
+    D3D11_TEXTURE2D_DESC d, k = {};
+    src->GetDesc(&d);
+    if (kept) kept->GetDesc(&k);
+    if (!(d.BindFlags & D3D11_BIND_SHADER_RESOURCE) || d.SampleDesc.Count != 1) return src;
+    const bool same = kept && k.Width == d.Width && k.Height == d.Height && k.Format == d.Format;
+    if (!paused) {
+        if (!same) {
+            IUnknown *old[] = {keptSrv, kept, menu};
+            for (IUnknown *u : old)
+                if (u) u->Release();
+            kept = menu = nullptr, keptSrv = nullptr;
+            if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &kept)) || !kept) return src;
+            if (FAILED(g_dev->CreateShaderResourceView(kept, nullptr, &keptSrv))) keptSrv = nullptr;
+            D3D11_TEXTURE2D_DESC m = d;
+            m.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            if (FAILED(g_dev->CreateTexture2D(&m, nullptr, &menu))) menu = nullptr;
+        }
+        ctx->CopyResource(kept, src);
+        return src;
+    }
+    if (!same || !keptSrv || !menu) return src; // (another screen in another shape - the options: whole)
+    if (srvOf != src) {
+        if (srcSrv) srcSrv->Release();
+        srcSrv = nullptr, srvOf = src;
+        if (FAILED(g_dev->CreateShaderResourceView(src, nullptr, &srcSrv))) srcSrv = nullptr;
+    }
+    return srcSrv && crossMenu(ctx, srcSrv, keptSrv, menu, d.Width, d.Height) ? menu : src;
+}
+
+static bool vrApiPut(ApiScreen &s, ID3D11DeviceContext *ctx, ID3D11Texture2D *src, const char *what, int hud = 0) {
+    D3D11_TEXTURE2D_DESC d;
+    src->GetDesc(&d);
+    if (s.sc == XR_NULL_HANDLE || s.w != d.Width || s.h != d.Height) {
+        turnForget(s.sc);
+        if (s.sc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(s.sc);
+        s.sc = XR_NULL_HANDLE, s.w = s.h = 0;
+        XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        ci.format = g_vr.hudFormat;
+        ci.sampleCount = 1, ci.width = d.Width, ci.height = d.Height;
+        ci.faceCount = 1, ci.arraySize = 1, ci.mipCount = 1;
+        uint32_t ni = 0;
+        if (!vrCheck(g_vr.CreateSwapchain(g_vr.session, &ci, &s.sc), "xrCreateSwapchain (a screen)")) return false;
+        g_vr.EnumerateSwapchainImages(s.sc, 0, &ni, nullptr);
+        s.img.assign(ni, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+        if (XR_FAILED(g_vr.EnumerateSwapchainImages(s.sc, ni, &ni, (XrSwapchainImageBaseHeader *)s.img.data())) ||
+            (s_tdDev && !turnChain(s.sc, s.img))) {
+            if (g_vr.DestroySwapchain) g_vr.DestroySwapchain(s.sc);
+            s.sc = XR_NULL_HANDLE;
+            return false;
+        }
+        s.w = d.Width, s.h = d.Height;
+        logf("vr: a screen for %s, %u x %u (the picture's format %d)", what, s.w, s.h, (int)d.Format);
+    }
+    XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    uint32_t idx = 0;
+    if (XR_FAILED(vrAcquire(s.sc, &ai, &idx))) return false;
+    XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout = XR_INFINITE_DURATION;
+    const bool ok = XR_SUCCEEDED(vrWaitImage(s.sc, &wi));
+    if (ok) ctx->CopySubresourceRegion(s.img[idx].texture, 0, 0, 0, 0, src, 0, nullptr);
+    if (hud) g_crossShown = ok && hud == 2 && vrCrossImage(ctx, s.img[idx].texture, src, s.w, s.h);
+    if (hud) g_apiHoldPatch = false;
+    if (ok && hud && g_apiHoldA > 0 && s.w > HOLD_PX && s.h > HOLD_PX) { // (the black sheet's pixels, as vrOnPresent)
+        uint32_t px[HOLD_PX * HOLD_PX];
+        for (uint32_t &p : px) p = (uint32_t)(g_apiHoldA * 255.0f + 0.5f) << 24;
+        D3D11_BOX pb = {0, 0, 0, HOLD_PX, HOLD_PX, 1};
+        ctx->UpdateSubresource(s.img[idx].texture, 0, &pb, px, HOLD_PX * 4, 0);
+        g_apiHoldPatch = true;
+    }
+    if (ok && hud) { // a note of ours (note.cpp) and the page of keys (help.cpp) are written into the HUD's image
+        noteDraw(ctx, s.img[idx].texture, s.w, s.h);
+        helpDraw(ctx, s.img[idx].texture, s.w, s.h, g_vr.hudLeft, g_vr.hudRight, g_vr.hudTop, g_vr.hudBottom);
+    }
+    if (ok) { // for a video (rec.cpp, while a picture is due); its red light in the headset alone
+        recImage(s.sc, ctx, s.img[idx].texture, false);
+        if (hud) recLight(ctx, s.img[idx].texture, s.w, s.h);
+    }
+    XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    vrRelease(s.sc, &ri);
+    return ok;
+}
+// a screen's layer: ahead of the seat (our reference), dist away and width wide
+static void vrApiQuad(XrCompositionLayerQuad &q, const ApiScreen &s, float dist, float width, float height,
+                      bool blend) {
+    q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+    q.layerFlags = blend ? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0;
+    q.space = g_vr.space;
+    q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    q.subImage.swapchain = s.sc;
+    q.subImage.imageRect.extent = {(int32_t)s.w, (int32_t)s.h};
+    XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}};
+    if (g_vr.haveRef) ref = g_vr.ref;
+    const XrVector3f ahead = qrot(ref.orientation, XrVector3f{0, 0, -dist});
+    q.pose.orientation = ref.orientation;
+    q.pose.position = {ref.position.x + ahead.x, ref.position.y + ahead.y, ref.position.z + ahead.z};
+    q.size = {width, height};
+}
+
+// The HUD's parts as layers fixed to the seat (core.h, mcHudRects, says which part of the picture goes where): the
+// middle far ahead, as wide as the game camera's view - a mark on a target lies on the target; the frame around
+// it (panels, radar) near and smaller; the cross-hair's part far, smaller about its own middle. A paused
+// battle's menu: the whole picture as one screen, near. With a cockpit of our own: its monitors and its glass
+// (they sway with it), the windows of small cameras.
+static bool g_apiScreenWhole; // paused, and the picture is no menu over the HUD: a screen of its own (the options)
+static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd &end) {
+    const float p0 = end.p00, p1 = end.p11;
+    const float far_ = g_vr.hudDistance > 0.1f ? g_vr.hudDistance : 200.0f;
+    XrPosef ref = g_vr.ref;
+    uint32_t n = 0;
+    auto quad = [&](float u0, float v0, float u1, float v1, XrVector3f local, float w, float h, bool blend) {
+        XrCompositionLayerQuad &q = hq[n++];
+        q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+        q.layerFlags = blend ? XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT : 0;
+        q.space = g_vr.space;
+        q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        q.subImage.swapchain = g_apiHudSc.sc;
+        q.subImage.imageRect.offset = {(int32_t)(u0 * g_apiHudSc.w), (int32_t)(v0 * g_apiHudSc.h)};
+        q.subImage.imageRect.extent = {(int32_t)((u1 - u0) * g_apiHudSc.w), (int32_t)((v1 - v0) * g_apiHudSc.h)};
+        const XrVector3f wpos = qrot(ref.orientation, local);
+        q.pose.orientation = ref.orientation;
+        q.pose.position = {ref.position.x + wpos.x, ref.position.y + wpos.y, ref.position.z + wpos.z};
+        q.size = {w, h};
+    };
+    if (g_helpOn) { // the page of keys alone: no part of the HUD about it, before it or behind it
+        float rc[4];
+        helpRect(g_vr.hudLeft, g_vr.hudRight, g_vr.hudTop, g_vr.hudBottom, rc);
+        const float W = 2 * far_ / p0, H = 2 * far_ / p1;
+        quad(rc[0], rc[1], rc[2], rc[3],
+             XrVector3f{0.5f * W * ((rc[0] + rc[2]) - 1), 0.5f * H * (1 - (rc[1] + rc[3])), -far_}, W * (rc[2] - rc[0]),
+             H * (rc[3] - rc[1]), false);
+        return n;
+    }
+    // a battle's pictures coming up: our black sheet over the whole view and no HUD - unless the game's own fade
+    // sheet is the darker one by now (as on the mod's own way)
+    if (g_apiHoldPatch && !(g_fadeA > g_apiHoldA)) {
+        quad(2.0f / g_apiHudSc.w, 2.0f / g_apiHudSc.h, (HOLD_PX - 2.0f) / g_apiHudSc.w, (HOLD_PX - 2.0f) / g_apiHudSc.h,
+             XrVector3f{0, 0, -far_}, 40 * far_, 40 * far_, true);
+        return n;
+    }
+    // The fixed screen ([vr] tracking=0): the whole HUD on it, as wide as the game camera's view is there.
+    if (!g_vr.tracking) {
+        const float D = g_vr.distance > 0.1f ? g_vr.distance : 2.5f;
+        quad(0, 0, 1, 1, XrVector3f{0, 0, -D}, 2 * D / p0, 2 * D / p1, true);
+        return n;
+    }
+    if (end.paused && (g_vr.menuScale > 0 || g_apiScreenWhole)) {
+        // 3 m ahead, as wide as the game camera's view: beyond the cockpit, and the cross-hair under the menu no
+        // larger than the game shows it. (At the near panels' distance and half as large again, as on the mod's own
+        // way, it came too near and showed a cross-hair six times the battle's.) [vr] menu_scale: its size against
+        // that (1.5, the default, is this size); 0: no screen, the menu stays in the HUD's parts.
+        const float D = 3.0f;
+        // (the picture's own shape: the options' screen opened from the menu is 4 : 3 whatever the window's is)
+        // A screen opened from the menu (the options) fills its picture: as wide as the view it stood too near to
+        // be taken in at a glance. It is shown as the menus before a battle are - 3.6 m wide, 3 m away.
+        const float W = g_apiScreenWhole ? 3.6f : g_vr.menuScale / 1.5f * 2 * D / p0;
+        quad(0, 0, 1, 1, XrVector3f{0, 0, -D}, W,
+             g_apiHudSc.w ? W * (float)g_apiHudSc.h / (float)g_apiHudSc.w : 2 * D / p1, !g_apiScreenWhole);
+        return n;
+    }
+    // [vr] hud_layer=0: the HUD is not taken apart. The whole picture goes with the head, far ahead, as the game
+    // draws it into its own picture: before the head as this frame's eyes were told.
+    if (!g_vr.hudLayer && !(g_fadeA > 0)) {
+        const XrPosef &l = g_apiPose[0], &r = g_apiPose[1];
+        ref.orientation = l.orientation;
+        ref.position = {0.5f * (l.position.x + r.position.x), 0.5f * (l.position.y + r.position.y),
+                        0.5f * (l.position.z + r.position.z)};
+        quad(0, 0, 1, 1, XrVector3f{0, 0, -far_}, 2 * far_ / p0, 2 * far_ / p1, true);
+        return n;
+    }
+    // The game's fade sheet (a mission fading into a film, or in from black) lies in the HUD's picture, over all
+    // of it: shown in the HUD's parts it darkened those alone - panes of shadow on the monitors and the glass.
+    // While it is there (fadeProbe finds it), a patch of the sheet alone is shown, over the whole view, and no HUD.
+    if (g_fadeA > 0) {
+        const float du = 3.0f / g_apiHudSc.w, dv = 3.0f / g_apiHudSc.h;
+        const float *pt = g_fadePts[g_fadePt];
+        quad(pt[0] - du, pt[1] - dv, pt[0] + du, pt[1] + dv, XrVector3f{0, 0, -far_}, 40 * far_, 40 * far_, true);
+        return n;
+    }
+    // the cockpit's sway for what is fixed to the cockpit - the glass, the near frame: view space (z forward, game
+    // metres) -> the runtime's (z back, metres), as on the mod's own way
+    XrQuaternionf swq = {0, 0, 0, 1};
+    XrVector3f swt = {0, 0, 0};
+    const bool sway = g_swayValid && g_swayOn;
+    if (sway) {
+        const float sg[3] = {1, 1, -1};
+        float Rx[9];
+        for (int a = 0; a < 3; ++a)
+            for (int c = 0; c < 3; ++c) Rx[a * 3 + c] = sg[a] * g_swayR[a * 3 + c] * sg[c];
+        swq = qfromm(Rx);
+        const float k = g_swayGain / g_vr.cockpitScale;
+        swt = {g_swayT[0] * k, g_swayT[1] * k, -g_swayT[2] * k};
+    }
+    auto swayed = [&](XrVector3f l) {
+        if (!sway) return l;
+        const XrVector3f r = qrot(swq, l);
+        return XrVector3f{r.x + swt.x, r.y + swt.y, r.z + swt.z};
+    };
+    McHud h = {};
+    h.T = g_vr.hudTop, h.B = g_vr.hudBottom, h.L = g_vr.hudLeft, h.R = g_vr.hudRight, h.UR = 1;
+    for (int i = 0; i < end.nCam && i < MC_CAMS; ++i) memcpy(h.cam[h.nCam++], end.cam[i], sizeof h.cam[0]);
+    h.margin = g_vr.zoomWinMargin;
+    if (g_wideFrame != ~0u && g_frame - g_wideFrame <= 3) h.wide[0] = g_wideBand[0], h.wide[1] = g_wideBand[1];
+    // a cockpit of our own: its monitors show the near frame, its glass what no monitor shows; the rest stays, far
+    static GlassItem gi[MC_GLASSES];
+    const int ng = mw5GlassItems(gi);
+    h.screens = mw5ScreensOn() || ng > 0;
+    if (h.screens) {
+        const float T = h.T;
+        h.nSpan = mw5ScreensOn() ? mw5TopSpans(T, h.span) : 0;
+        h.leftAlt = mw5ScreensOn() ? mw5LeftAltBottom(h.L) : 0;
+        mw5MonitorLists(h, T);
+        for (int g = 0; g < ng; ++g) {
+            float *r = gi[g].rc;
+            if (r[2] > h.UR)
+                r[2] = h.UR; // (a part's rectangle may reach past the picture's edge: the picture ends there)
+            memcpy(h.glass[h.nGlass++], r, sizeof h.glass[0]);
+            mcTopSpan(h.span, h.nSpan, r, T);
+            if (r[1] < T) {
+                if (r[3] > T + 0.01f && r[0] > 0.5f && r[0] < h.R) h.R = r[0];
+                if (r[3] > T + 0.01f && r[2] < 0.5f && r[2] > h.L) h.L = r[2];
+                h.leftAlt = mcLeftAlt(r, h.L, h.leftAlt);
+                h.rightAlt = mcRightAlt(r, h.R, h.rightAlt);
+            }
+        }
+        h.leftAlt = max(h.leftAlt, mw5LanceHold()); // (a menu just opened: mw5.h)
+    }
+    memcpy(h.twist, g_vr.twist, sizeof h.twist);
+    h.twistDv = g_vr.twistDv;
+    // (the page of keys lies in the far middle: nothing of that is moved or taken out while it is up - the torso
+    // mark's part, shown higher, took a piece out of the page's lower end)
+    if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
+    static McRects rects;
+    mcHudRects(h, rects, (int)room);
+    for (int i = 0; i < rects.n && n < room; ++i) {
+        const float *r = rects.rc[i];
+        const float u0 = r[0], v0 = r[1], u1 = r[2], v1 = r[3];
+        if (u1 - u0 < 0.005f || v1 - v0 < 0.005f) continue; // (a part with nothing left of it: no layer, an error)
+        if (r[4] >= MC_GLASS) { // on the cockpit's glass: where its part's middle is seen from the seat, facing it
+            const bool solid = r[4] >= MC_GLASS_OPAQUE;
+            const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
+            float gp[3], gq[4];
+            mcGlassPose(it.right, it.up, it.dist, gp, gq);
+            const float mu = mcGlassScale(it.width, it.dist, it.base[2] - it.base[0]),
+                        mv = mu * (float)g_apiHudSc.h / (float)g_apiHudSc.w;
+            const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
+            const XrVector3f off = qrot(lq, XrVector3f{mu * 0.5f * (u0 + u1 - it.base[0] - it.base[2]),
+                                                       -mv * 0.5f * (v0 + v1 - it.base[1] - it.base[3]), 0});
+            quad(u0, v0, u1, v1, swayed(XrVector3f{gp[0] + off.x, gp[1] + off.y, gp[2] + off.z}), mu * (u1 - u0),
+                 mv * (v1 - v0), !solid);
+            hq[n - 1].pose.orientation = qmul(ref.orientation, sway ? qmul(swq, lq) : lq);
+            continue;
+        }
+        const bool nearPart = r[4] == MC_NEAR || r[4] == MC_NEAR_OPAQUE;
+        const bool opaque = r[4] == MC_NEAR_OPAQUE || r[4] == MC_FAR_OPAQUE; // (a small camera's window)
+        const float D = nearPart ? g_vr.hudNear : far_, sc = nearPart ? g_vr.hudPanelScale : 1.0f;
+        const float W = sc * 2 * D / p0, H = sc * 2 * D / p1;
+        XrVector3f local = {0.5f * W * ((u0 + u1) - 1), 0.5f * H * (1 - (v0 + v1)), -D};
+        if (nearPart) local.x += g_vr.panelX, local.y += g_vr.panelY;
+        // (the torso mark: with the cross-hair shown smaller, as much smaller and nearer to it - as on the mod's
+        // own way; otherwise higher, clear of the dashboard)
+        const bool twistSmall = r[4] == MC_FAR_UP && g_crossShown && g_crossSc != XR_NULL_HANDLE && !(g_fadeA > 0) &&
+                                g_vr.crossScale < 0.995f && g_apiHudSc.w && g_apiHudSc.h;
+        if (twistSmall) {
+            const float cu = ((float)g_crossX + 0.5f * (float)g_crossW) / (float)g_apiHudSc.w,
+                        cv = ((float)g_crossY + 0.5f * (float)g_crossH) / (float)g_apiHudSc.h;
+            const float cx = 0.5f * W * (2 * cu - 1), cy = 0.5f * H * (1 - 2 * cv);
+            local.x = cx + (local.x - cx) * g_vr.crossScale, local.y = cy + (local.y - cy) * g_vr.crossScale;
+        } else if (r[4] == MC_FAR_UP) {
+            local.y -= g_vr.twistDv * H;
+        }
+        const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
+                             : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
+                                                                : 1.0f;
+        quad(u0, v0, u1, v1, nearPart ? swayed(local) : local, W * (u1 - u0) * shrink, H * (v1 - v0) * shrink, !opaque);
+        if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
+    }
+    return n;
+}
+
+// the layers of the frame that ended last (they live in vrApiEnd's own storage)
+static const XrCompositionLayerBaseHeader *g_apiLayers[VR_LAYERS];
+static uint32_t g_apiLayerN;
+void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
+    // ([vr] world_turn: from here to the layers told this thread holds the lock - the other images are filled, swap
+    // chains made anew)
+    std::unique_lock<std::mutex> turnLock(s_turnM, std::defer_lock);
+    if (s_turnOn) {
+        // The wait for the thread's next frame and for the graphics card to be done with the frame before this
+        // one - here, with this frame's draws handed to the card already, as on the mod's own way. (At the
+        // frame's beginning it waited for the frame just ended: the card stood idle while the game made the next
+        // one, a frame took the processor's time and the card's one after the other - 34 pictures a second
+        // where there were 50 without world_turn.)
+        {
+            PerfScope perf(PF_WAIT);
+            turnWait();
+        }
+        turnLock.lock();
+    }
+    const bool drawn = end.stereo && g_apiHeld[0] && g_apiHeld[1];
+    ID3D11Texture2D *hud = drawn && end.hud ? vrApiMenuOnly(ctx, end.hud, end.paused) : end.hud;
+    g_apiScreenWhole = end.paused && hud == end.hud;
+    // ([vr] menu_scale=0: the menu is left over the HUD as the game draws it, in the HUD's parts; the fixed screen
+    // and the HUD that goes with the head show the whole picture anyway)
+    if (end.paused && !g_apiScreenWhole && (g_vr.menuScale <= 0 || !g_vr.tracking || !g_vr.hudLayer)) hud = end.hud;
+    g_apiHoldA = drawn ? end.hold : 0;
+    if (drawn || end.flat)
+        shotFrame(ctx, drawn ? g_apiTex[0] : end.flat, drawn ? g_apiTex[1] : nullptr, drawn ? hud : nullptr,
+                  drawn ? "both eyes, the renderer's own" : "one flat picture");
+    // This frame's picture goes into the video (rec.cpp): the eyes' images are copied while they are still held -
+    // once released they are the runtime's.
+    const bool rec = g_apiBegun && recBegin();
+    for (int e = 0; rec && drawn && !end.dark && e < 2; ++e) recImage(g_vr.sc[e], ctx, g_apiTex[e], false);
+    vrApiRelease();
+    if (!g_apiBegun) return;
+    g_apiBegun = false;
+    static XrCompositionLayerProjectionView pv[2];
+    static XrCompositionLayerProjection proj;
+    static XrCompositionLayerQuad hq[VR_LAYERS];
+    const XrCompositionLayerBaseHeader **layers = g_apiLayers;
+    uint32_t nl = 0;
+    pv[0] = pv[1] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+    proj = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    if (drawn && !end.dark) {
+        static XrCompositionLayerQuad sq[2];
+        if (g_vr.tracking) {
+            for (int e = 0; e < 2; ++e) {
+                pv[e].pose = g_apiPose[e];
+                pv[e].fov = g_apiFov[e];
+                pv[e].subImage.swapchain = g_vr.sc[e];
+                pv[e].subImage.imageRect.extent = {(int32_t)g_vr.eyeW, (int32_t)g_vr.eyeH};
+            }
+            proj.space = g_vr.space;
+            proj.viewCount = 2;
+            proj.views = pv;
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&proj;
+        } else {
+            // the fixed screen: each eye's picture on a screen of its own before that eye, ipd_m apart - what is
+            // far in the picture is far in the headset
+            const float D = g_vr.distance > 0.1f ? g_vr.distance : 2.5f;
+            for (int e = 0; e < 2; ++e) {
+                XrCompositionLayerQuad &q = sq[e];
+                q = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+                q.space = g_vr.space;
+                q.eyeVisibility = e ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
+                q.subImage.swapchain = g_vr.sc[e];
+                q.subImage.imageRect.extent = {(int32_t)g_vr.eyeW, (int32_t)g_vr.eyeH};
+                const XrVector3f at = qrot(g_vr.ref.orientation, XrVector3f{(e ? 0.5f : -0.5f) * g_vr.ipd, 0, -D});
+                q.pose.orientation = g_vr.ref.orientation;
+                q.pose.position = {g_vr.ref.position.x + at.x, g_vr.ref.position.y + at.y, g_vr.ref.position.z + at.z};
+                q.size = {g_vr.width, g_vr.width};
+                layers[nl++] = (const XrCompositionLayerBaseHeader *)&q;
+            }
+        }
+        if (end.hud && end.p00 > 0 && end.p11 > 0 && g_apiWanted && g_vr.haveRef) {
+            // The cross-hair is taken out of the HUD's picture by its colour and shown smaller about its own middle;
+            // a target's mark stays in the picture, at its size, on its target. (The cross-hair's part shrunk as a
+            // whole took the mark with it: near the cross-hair the mark wandered off its target.) Not under a
+            // paused battle's menu, not with a small camera's window in the part, not while the page of keys is up.
+            bool cross = !end.paused && !g_helpOn && g_vr.tracking && g_vr.hudLayer && !(end.hold > 0);
+            const float *cr = g_vr.cross;
+            for (int c = 0; c < end.nCam; ++c)
+                if (mcMeet(cr, end.cam[c][0], end.cam[c][1], end.cam[c][2], end.cam[c][3])) cross = false;
+            if (vrApiPut(g_apiHudSc, ctx, hud, "the HUD", cross ? 2 : 1)) {
+                fadeProbe(ctx, end.hud);
+                wideProbe(ctx, end.hud);
+                const bool crossNow = g_crossShown && g_crossSc != XR_NULL_HANDLE && !(g_fadeA > 0);
+                const uint32_t n = vrApiHud(hq, VR_LAYERS - nl - (crossNow ? 1 : 0), end);
+                for (uint32_t k = 0; k < n; ++k) layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[k];
+                if (crossNow) {
+                    const float far_ = g_vr.hudDistance > 0.1f ? g_vr.hudDistance : 200.0f;
+                    const float u0 = (float)g_crossX / g_apiHudSc.w, v0 = (float)g_crossY / g_apiHudSc.h,
+                                u1 = (float)(g_crossX + g_crossW) / g_apiHudSc.w,
+                                v1 = (float)(g_crossY + g_crossH) / g_apiHudSc.h;
+                    const float W = 2 * far_ / end.p00, H = 2 * far_ / end.p11;
+                    const XrVector3f wpos = qrot(g_vr.ref.orientation, XrVector3f{0.5f * W * ((u0 + u1) - 1),
+                                                                                  0.5f * H * (1 - (v0 + v1)), -far_});
+                    XrCompositionLayerQuad &cq = hq[n];
+                    cq = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+                    cq.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                    cq.space = g_vr.space;
+                    cq.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+                    cq.subImage.swapchain = g_crossSc;
+                    cq.subImage.imageRect.extent = {(int32_t)g_crossW, (int32_t)g_crossH};
+                    cq.pose.orientation = g_vr.ref.orientation;
+                    cq.pose.position = {g_vr.ref.position.x + wpos.x, g_vr.ref.position.y + wpos.y,
+                                        g_vr.ref.position.z + wpos.z};
+                    cq.size = {W * (u1 - u0) * g_vr.crossScale, H * (v1 - v0) * g_vr.crossScale};
+                    layers[nl++] = (const XrCompositionLayerBaseHeader *)&cq;
+                }
+            }
+        }
+    } else if (!end.stereo && end.flat && g_apiWanted && vrApiPut(g_apiFlat, ctx, end.flat, "menus")) {
+        // menus, loading, films: the game's picture as a screen 3 m away
+        const float dist = 3.0f, width = 3.6f;
+        vrApiQuad(hq[0], g_apiFlat, dist, width, width * (float)g_apiFlat.h / (float)g_apiFlat.w, false);
+        layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
+        recScreen(g_apiFlat.sc);
+    }
+    if (rec) recFrame(ctx, layers, nl); // what the headset is about to show, into the video
+    if (s_turnOn) {
+        // The thread hands them over, from its next frame on, and carries the eyes' pictures on between the game's
+        // frames: from the mech's seat, and with [vr] world_outside from outside too (turnPublish).
+        for (int e = 0; e < 2; ++e) turnMaskCopy(ctx, e, (uint32_t)s_tset); // (the masks: api.cpp, in WORLD_DONE)
+        const bool turnable = drawn && !end.dark && !end.paused && g_vr.tracking && s_apiBaseOk &&
+                              ((g_mechSeated && !g_mechSeat.outside) || s_tOutside > 0);
+        g_apiLayerN = nl;
+        turnPublish(layers, nl, turnable, g_apiFs, s_apiBase, s_apiA);
+        turnLock.unlock();
+        paceReset();
+        if (drawn && ++g_vr.frames == 1) logf("vr: first frame submitted (the renderer's own stereo, world_turn)");
+        return;
+    }
+    XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
+    ei.displayTime = g_apiFs.predictedDisplayTime;
+    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    ei.layerCount = g_apiLayerN = nl;
+    ei.layers = layers;
+    XrResult endR;
+    {
+        PerfScope perf(PF_END);
+        endR = g_vr.EndFrame(g_vr.session, &ei);
+    }
+    if (XR_SUCCEEDED(endR) && nl > 0)
+        paceEnded(g_apiFs); // ([vr] half_rate, and the "pace:" line of the log)
+    else
+        paceReset();
+    if (!vrCheck(endR, "xrEndFrame")) {
+        static unsigned told;
+        if (told++ < 2)
+            for (uint32_t i = 1; i < nl; ++i) {
+                const XrCompositionLayerQuad &q = hq[i - 1];
+                logf("vr:   layer %u: rect %d %d %d x %d of %u x %u, size %.3f x %.3f", i,
+                     q.subImage.imageRect.offset.x, q.subImage.imageRect.offset.y, q.subImage.imageRect.extent.width,
+                     q.subImage.imageRect.extent.height, g_apiHudSc.w, g_apiHudSc.h, q.size.width, q.size.height);
+            }
+    }
+    if (drawn && ++g_vr.frames == 1) logf("vr: first frame submitted (the renderer's own stereo)");
 }

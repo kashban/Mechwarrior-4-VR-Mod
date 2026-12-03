@@ -54,6 +54,7 @@ struct VrState {
     float zoomScale = 0.9f; // zoomed: the image shown at this share of the full view (smaller = weaker zoom)
     float baseP00 = 0, baseP11 = 0; // the game's projection at its widest (not zoomed): what the layers span
     UINT w = 0, h = 0;
+    UINT eyeW = 0, eyeH = 0; // the eyes' swap chains: w x h, on mw4hook's interface less (vrApiEyeSize)
     bool have[2] = {false, false}; // an image of this eye was delivered
     float distance = 2.5f, width = 4.0f, eyeOffset = 0.032f;
     float ipd = 0.064f, hudDistance = 5.0f; // the quads sit in front of each eye; the HUD's apparent depth
@@ -71,6 +72,7 @@ struct VrState {
     bool nextOk[2] = {}, usedOk[2] = {};
     XrFovf usedFov[2];
     XrPosef layerPose[2]; // the pose each eye's latest image belongs to
+    XrFovf rawFov[2];     // the headset's own field of view for each eye, as located last (api.cpp)
     XrFovf layerFov[2];   // and its field of view
     bool layerOk[2] = {};
     // functions

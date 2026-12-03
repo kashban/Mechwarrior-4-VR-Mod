@@ -732,6 +732,14 @@ static inline void mcGlassPose(float right, float up, float D, float *pos, float
 }
 
 // metres for one unit of u, for a part du wide in the HUD image shown width degrees wide
+// An eye's picture on mw4hook's interface spans the headset's own view, which reaches further to one side than to
+// the other (lo < 0 < hi: an axis' tangents). The mod's own way draws the wider side to both: a picture of `side`
+// pixels there is as sharp as one of this many here. Even; never more than `side`, never less than half of it.
+static inline unsigned mcEyeSide(unsigned side, float lo, float hi) {
+    if (!(hi > lo)) return side; // no view told
+    const float k = fmaxf((hi - lo) / (2 * fmaxf(-lo, hi)), 0.5f); // (at most 1: neither side is wider than the wider)
+    return ((unsigned)((float)side * k + 1.5f)) & ~1u;
+}
 static inline float mcGlassScale(float width, float D, float du) { return 2 * D * tanf(0.5f * width * MC_RAD) / du; }
 
 // where the pilot looks at the glass: from the head p along f (a unit vector) to the sphere of radius D about the

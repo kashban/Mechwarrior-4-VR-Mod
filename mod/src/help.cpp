@@ -133,6 +133,13 @@ static void helpBuild(UINT w, UINT h) {
     g_helpW = w, g_helpH = h;
 }
 
+// the page's place in the HUD's picture (u0 v0 u1 v1, parts of it): about the middle of the far middle
+void helpRect(float L, float R, float T, float B, float *rc) {
+    const float part = g_helpSize / 100.0f, cu = 0.5f * (L + R), cv = 0.5f * (T + B);
+    rc[0] = cu - 0.5f * (R - L) * part, rc[2] = cu + 0.5f * (R - L) * part;
+    rc[1] = cv - 0.5f * (B - T) * part, rc[3] = cv + 0.5f * (B - T) * part;
+}
+
 // into the HUD layer's picture tex (w x h used of it), while the page is up: its far middle
 void helpDraw(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, UINT w, UINT h, float L, float R, float T, float B) {
     if (!g_helpOn || !ctx || !tex || w < 400 || h < 400) return;
@@ -163,17 +170,30 @@ static HelpPFN_Qpc g_helpQpc;
 static HelpPFN_Ms g_helpTgt, g_helpGtc;
 volatile LONGLONG g_helpOffQpc; // what the page's time adds up to, in the counter's units
 volatile DWORD g_helpOffMs;     // and in milliseconds
+// The game's clocks alone are behind by this as well (helpSlow: its time nearly stands still while the page is up
+// on mw4hook's own interface). Not mw4hook's: its frame limiter reads them - slowed with the game's, it let 20
+// pictures a second through.
+static volatile LONGLONG g_helpSlowQpc;
+static volatile DWORD g_helpSlowGtc, g_helpSlowTgt;
 static BOOL WINAPI helpW_Qpc(LARGE_INTEGER *p) {
+    BOOL r = g_helpQpc(p);
+    if (r && p) p->QuadPart -= g_helpOffQpc + g_helpSlowQpc;
+    return r;
+}
+static DWORD WINAPI helpW_Tgt() { return g_helpTgt() - g_helpOffMs - g_helpSlowTgt; }
+static DWORD WINAPI helpW_Gtc() { return g_helpGtc() - g_helpOffMs - g_helpSlowGtc; }
+// mw4hook's: without the game's own lag
+static BOOL WINAPI helpH_Qpc(LARGE_INTEGER *p) {
     BOOL r = g_helpQpc(p);
     if (r && p) p->QuadPart -= g_helpOffQpc;
     return r;
 }
-static DWORD WINAPI helpW_Tgt() { return g_helpTgt() - g_helpOffMs; }
-static DWORD WINAPI helpW_Gtc() { return g_helpGtc() - g_helpOffMs; }
+static DWORD WINAPI helpH_Tgt() { return g_helpTgt() - g_helpOffMs; }
+static DWORD WINAPI helpH_Gtc() { return g_helpGtc() - g_helpOffMs; }
 
 // every place in the module's image that holds one of the three clock functions' addresses (its import slots,
 // pointers it keeps) gets our wrapper instead; -> how many
-static int helpClockModule(HMODULE m) {
+static int helpClockModule(HMODULE m, bool game) {
     if (!m) return 0;
     int n = 0;
     __try {
@@ -181,7 +201,8 @@ static int helpClockModule(HMODULE m) {
         const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
         const uint8_t *end = base + nt->OptionalHeader.SizeOfImage;
         const uintptr_t from[3] = {(uintptr_t)g_helpQpc, (uintptr_t)g_helpTgt, (uintptr_t)g_helpGtc};
-        const uintptr_t to[3] = {(uintptr_t)helpW_Qpc, (uintptr_t)helpW_Tgt, (uintptr_t)helpW_Gtc};
+        const uintptr_t to[3] = {(uintptr_t)(game ? helpW_Qpc : helpH_Qpc), (uintptr_t)(game ? helpW_Tgt : helpH_Tgt),
+                                 (uintptr_t)(game ? helpW_Gtc : helpH_Gtc)};
         for (const uint8_t *p = base; p < end;) {
             MEMORY_BASIC_INFORMATION mi;
             if (!VirtualQuery(p, &mi, sizeof mi)) break;
@@ -225,7 +246,8 @@ void helpClocks() {
     g_helpQpc = k32 ? (HelpPFN_Qpc)GetProcAddress(k32, "QueryPerformanceCounter") : nullptr;
     g_helpGtc = k32 ? (HelpPFN_Ms)GetProcAddress(k32, "GetTickCount") : nullptr;
     g_helpTgt = mm ? (HelpPFN_Ms)GetProcAddress(mm, "timeGetTime") : nullptr;
-    int game = helpClockModule(GetModuleHandleW(nullptr)), hook = helpClockModule(GetModuleHandleW(L"mw4hook.dll"));
+    int game = helpClockModule(GetModuleHandleW(nullptr), true),
+        hook = helpClockModule(GetModuleHandleW(L"mw4hook.dll"), false);
     logf("help: the clocks of the game (%d places) and of mw4hook (%d places) are wrapped - time stands still for them "
          "while the keys' page is up%s",
          game, hook, game ? "" : " (none found in the game: it will see the page's time as one long frame)");
@@ -236,7 +258,7 @@ void helpClocks() {
 // our dinput.dll, if it is the one loaded). The releases stay, so no key the game knew as held stays held -
 // only in DirectInput's buffer they go too: a key held before the page and let go while it was up counts as
 // held until it is pressed again.
-void helpForgetKeys() {
+void helpForgetKeys(bool tell) {
     MSG m, ups[64];
     int n = 0, dropped = 0;
     for (int i = 0; i < 4096 && PeekMessageW(&m, nullptr, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE); ++i) {
@@ -251,11 +273,41 @@ void helpForgetKeys() {
     typedef int(WINAPI * Fn)(void);
     Fn fn = d ? (Fn)GetProcAddress(d, "MW4VR_FlushKeys") : nullptr;
     if (fn) di = fn();
+    if (!tell) return;
     logf("help: keys typed meanwhile forgotten: %d window messages, DirectInput %s (%d)", dropped,
          di == -2 ? "not ours - nothing done"
          : di < 0 ? "has no buffer to empty"
                   : "events",
          di);
+}
+
+// mw4hook's own interface (api.cpp), at every frame's end: while the page is up the game goes on drawing - the
+// picture follows the head, nothing stands still before the eyes - but its clocks hardly move: each is set back to
+// where it stood when the page came up, plus a twentieth of the time since. So the battle runs at a twentieth of
+// its speed behind the page. (Held outright, as on the mod's own way, the whole picture froze: turning the head
+// in a frozen world is hard to bear. The clocks not moving at all could show the game a frame of no length, or
+// one that ran backwards.)
+void helpSlow(bool on) {
+    static bool was;
+    static LONGLONG q0, w0; // the real counter and the wrapped one when the page came up
+    static DWORD g0, gw0, t0, tw0;
+    if (!g_helpClock || !g_helpQpc || !g_helpGtc) return;
+    LARGE_INTEGER q;
+    g_helpQpc(&q);
+    const DWORD g = g_helpGtc(), t = g_helpTgt ? g_helpTgt() : g;
+    if (on && !was) {
+        q0 = q.QuadPart, w0 = q.QuadPart - g_helpSlowQpc;
+        g0 = g, gw0 = g - g_helpSlowGtc;
+        t0 = t, tw0 = t - g_helpSlowTgt;
+        logf("help: the keys' page is up - the game's clocks run at a twentieth of their speed");
+    }
+    if (on) {
+        g_helpSlowQpc = q.QuadPart - (w0 + (q.QuadPart - q0) / 20);
+        g_helpSlowGtc = g - (gw0 + (g - g0) / 20);
+        g_helpSlowTgt = t - (tw0 + (t - t0) / 20);
+    }
+    if (!on && was) logf("help: the page is closed - the clocks run on");
+    was = on;
 }
 
 // Ctrl+F1, once a frame: the page on / off (on only in a battle, where it can be seen); Esc closes it too
