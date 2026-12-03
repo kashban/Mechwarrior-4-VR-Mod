@@ -9,8 +9,8 @@ enabled=1
 tracking=1
 ; the game renders at this height whatever the size of its window (the width follows the window's shape);
 ; auto = the height the VR runtime recommends (the resolution set in Virtual Desktop or SteamVR); 0 = at the
-; window's size. More pixels = sharper and slower: where the game falls below the headset's rate (72 or 90 a
-; second) the edges double as the mech turns - fewer pixels help most. Read at the start
+; window's size. More pixels = sharper and slower; where the game falls far below the headset's rate (72 or 90
+; a second), fewer pixels are what helps most. Read at the start
 render_height=auto
 ; A video of both eyes (Ctrl+F5 begins and ends it; mw4vr_videos\, see the readme). Read when a video begins:
 ; pictures a second, by the clock on the wall (10 .. 120)

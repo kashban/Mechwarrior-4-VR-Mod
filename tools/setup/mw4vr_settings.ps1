@@ -9,66 +9,67 @@ param([string]$Ini = '', [switch]$NoGui)
 $ErrorActionPreference = 'Stop'
 if (-not $Ini) { $Ini = Join-Path $PSScriptRoot 'mw4vr.ini' }
 
-# page | key ("section|key" outside [vr]) | name | S = also among the simple settings, A = advanced | check, choice, text
-$script:Layout = @(
-    'Picture|render_height|Render height|S|text'
-    'Picture|fov_scale|Field of view|S|text'
-    'Picture|world_turn|Smooth turning|S|choice'
-    'Picture|world_move|Smooth moving things|S|choice'
-    'Seat and size|seat_forward_m|Seat forward|S|text'
-    'Seat and size|seat_up_m|Seat up|S|text'
-    'Seat and size|world_scale|World scale|S|text'
-    'Seat and size|cockpit_scale|Cockpit scale|S|text'
-    'Seat and size|cockpit_range_m|Cockpit range|A|text'
-    'Seat and size|mech_profiles|A profile for each mech|A|check'
-    'HUD|hud_layer|HUD fixed to the mech|S|check'
-    'HUD|hud_distance_m|Cross-hair distance|S|text'
-    'HUD|menu_scale|Menu size|S|text'
-    'HUD|hud_sway|HUD sways with the steps|S|check'
-    'HUD|hud_sway_gain|Sway strength|A|text'
-    'HUD|zoom_window_scale|Zoom window size|A|text'
-    'HUD layout|hud_parts|HUD parts as panes|A|check'
-    'HUD layout|hud_panel_distance_m|Flat frame distance|A|text'
-    'HUD layout|hud_panel_scale|Flat frame size|A|text'
-    'HUD layout|hud_panel_x_m|Flat frame right|A|text'
-    'HUD layout|hud_panel_y_m|Flat frame up|A|text'
-    'HUD layout|hud_top|Top strip ends|A|text'
-    'HUD layout|hud_bottom|Bottom strip begins|A|text'
-    'HUD layout|hud_left|Middle from|A|text'
-    'HUD layout|hud_right|Middle to|A|text'
-    'Cockpit|mw5_on|MechWarrior 5 cockpits|S|check'
-    'Cockpit|mw5_cockpit|Cockpit for other mechs|S|text'
-    'Cockpit|arms|The mech''s arms|S|check'
-    'Cockpit|arms_swing|Arm swing|A|text'
-    'Cockpit|arms_rigid|Mechs with rigid arms|A|text'
-    'Cockpit light|mw5_emissive|Display brightness|A|text'
-    'Cockpit light|mw5_ambient|Base light|A|text'
-    'Cockpit light|mw5_light|World light|A|text'
-    'Cockpit light|mw5_light_floor|Least light|A|text'
-    'Cockpit light|mw5_light_inside|Light on inner faces|A|text'
-    'Cockpit light|mw5_shade|Shade in corners|A|text'
-    'Cockpit light|mw5_sun|Sun and fire|A|text'
-    'Cockpit light|mw5_glow|Monitor glow|A|text'
-    'Cockpit light|mw5_gloss|Gloss|A|text'
-    'Cockpit light|mw5_reflect|Sky reflection|A|text'
-    'Cockpit light|mw5_paint|Painted metal|A|text'
-    'Cockpit light|mw5_paint_wear|Paint wear|A|text'
-    'Cockpit screens|mw5_screens|HUD on the monitors|A|check'
-    'Cockpit screens|mw5_glass|HUD on the glass|A|check'
-    'Cockpit screens|mw5_screen_gain|Monitor brightness|A|text'
-    'Cockpit screens|mw5_screen_red_boost|Red boost|A|text'
-    'Recording|rec_fps|Pictures a second|S|text'
-    'Recording|rec_bitrate_mbps|Data rate|S|text'
-    'Recording|rec_hud|HUD in the video|S|check'
-    'Recording|rec_audio|Sound in the video|S|check'
-    'Recording|rec_light|Recording light|A|check'
-    'General|tracking|Head tracking|S|check'
-    'General|mouse_capture|Keep the cursor in the window|S|check'
-    'General|help_size|Help page size|S|text'
-    'General|help_pause|Help page pauses the game|A|check'
-    'General|help_clock|Pause hidden from the game|A|check'
-    'Troubleshooting|debug|level|Full log|A|check'
-)
+# page | key ("section|key" outside [vr]) | name | S = also among the simple settings, A = advanced |
+# check, choice or text | what it does, in a sentence or two (the file's comment is behind the row's "i")
+$script:Layout = @(@'
+Picture|render_height|Render height|S|text|Picture height in pixels. auto = what the headset asks for. Lower = faster and less sharp. Needs a restart.
+Picture|fov_scale|Field of view|S|text|Rendered field of view against the headset's. Smaller = sharper, narrower view.
+Seat and size|seat_forward_m|Seat forward|S|text|Moves the seat forward (+) or back (-), in metres. In a battle: Ctrl+Up / Down.
+Seat and size|seat_up_m|Seat up|S|text|Moves the seat up (+) or down (-), in metres. In a battle: Ctrl+Right / Left.
+Seat and size|world_scale|World scale|S|text|How large the world looks. Larger value = smaller world. In a battle: Ctrl+Shift+Ins / Del.
+Seat and size|cockpit_scale|Cockpit scale|S|text|How large the cockpit looks. Larger value = smaller cockpit. In a battle: Ctrl+Ins / Del.
+Seat and size|cockpit_range_m|Cockpit range|A|text|Everything nearer than this many metres counts as cockpit.
+Seat and size|mech_profiles|A profile for each mech|A|check|Each mech keeps its own seat, cockpit scale and HUD places.
+HUD|hud_layer|Floating HUD|S|check|The HUD floats before you, fixed to the mech. Off = it is left in the picture.
+HUD|hud_distance_m|Cross-hair distance|S|text|How far away cross-hair and target marks float, in metres. In a battle: Ctrl+PgUp / PgDn.
+HUD|menu_scale|Menu size|S|text|Size of the Esc menu in a battle. 0 = no menu screen of its own.
+HUD|hud_sway|HUD sways with the steps|S|check|HUD and cockpit sway with the mech's steps.
+HUD|hud_sway_gain|Sway strength|A|text|How strongly they sway. 1 = like the game's own cockpit.
+HUD|zoom_window_scale|Zoom window size|A|text|Size of the zoom window against the game's picture.
+HUD layout|hud_parts|HUD parts as panes|A|check|Radar, damage, weapons and so on as panes you can place. Off = one flat frame.
+HUD layout|hud_panel_distance_m|Flat frame distance|A|text|Flat frame only: its distance in metres.
+HUD layout|hud_panel_scale|Flat frame size|A|text|Flat frame only: its size (0.2 to 1).
+HUD layout|hud_panel_x_m|Flat frame right|A|text|Flat frame only: moved to the right, in metres.
+HUD layout|hud_panel_y_m|Flat frame up|A|text|Flat frame only: moved up, in metres.
+HUD layout|hud_top|Top strip ends|A|text|Where the HUD picture's top strip ends (0 to 1 of its height).
+HUD layout|hud_bottom|Bottom strip begins|A|text|Where the HUD picture's bottom strip begins (0 to 1 of its height).
+HUD layout|hud_left|Middle from|A|text|Left side of the HUD picture's far middle (0 to 1 of its width).
+HUD layout|hud_right|Middle to|A|text|Right side of the HUD picture's far middle (0 to 1 of its width).
+Cockpit|mw5_on|MechWarrior 5 cockpits|S|check|Uses MechWarrior 5 cockpits where one is installed. In a battle: Ctrl+F11.
+Cockpit|mw5_cockpit|Cockpit for other mechs|S|text|The cockpit for mechs that have none of their own. Empty = the game's own cockpit.
+Cockpit|arms|The mech's arms|S|check|Shows the mech's own arms and weapons beside the cockpit.
+Cockpit|arms_swing|Arm swing|A|text|How far the arms swing with the steps, in metres. 0 = not at all.
+Cockpit|arms_rigid|Mechs with rigid arms|A|text|Mechs whose arms stay put (names with commas).
+Cockpit light|mw5_emissive|Display brightness|A|text|Brightness of the cockpit's lit displays and lamps.
+Cockpit light|mw5_ambient|Base light|A|text|Base light in the cockpit (0 to 1).
+Cockpit light|mw5_light|World light|A|text|How much of the world's light falls on the cockpit (0 to 1).
+Cockpit light|mw5_light_floor|Least light|A|text|The least light that is left, so that it never goes black (0 to 1).
+Cockpit light|mw5_light_inside|Light on inner faces|A|text|Share of the world's light on faces that look into the cockpit (0 to 1).
+Cockpit light|mw5_shade|Shade in corners|A|text|Shade in corners and gaps (0 to 1).
+Cockpit light|mw5_sun|Sun and fire|A|text|The sun, fires and shots light the cockpit (0 to 1).
+Cockpit light|mw5_glow|Monitor glow|A|text|Monitors and lamps light what is about them at night. 0 = off.
+Cockpit light|mw5_gloss|Gloss|A|text|Gloss on all parts (0 to 1).
+Cockpit light|mw5_reflect|Sky reflection|A|text|The sky mirrored on faces seen at a flat angle. 0 = off.
+Cockpit light|mw5_paint|Painted metal|A|text|Patches and worn paint on mod cockpits (0 to 1).
+Cockpit light|mw5_paint_wear|Paint wear|A|text|How much paint is worn off (0 to 1).
+Cockpit screens|mw5_screens|HUD on the monitors|A|check|The cockpit's monitors show parts of the HUD.
+Cockpit screens|mw5_glass|HUD on the glass|A|check|What no monitor shows appears on the cockpit's glass.
+Cockpit screens|mw5_screen_gain|Monitor brightness|A|text|Brightness of the monitors. 1 = as the HUD is.
+Cockpit screens|mw5_screen_red_boost|Red boost|A|text|Dark red on the monitors is shown up to this many times brighter.
+Recording|rec_fps|Pictures a second|S|text|Pictures a second in the video (10 to 120). Ctrl+F5 begins and ends a video.
+Recording|rec_bitrate_mbps|Data rate|S|text|Data rate in Mbit/s. 0 = chosen by the picture's size.
+Recording|rec_hud|HUD in the video|S|check|The video shows the HUD too.
+Recording|rec_audio|Sound in the video|S|check|The video has the game's sound.
+Recording|rec_light|Recording light|A|check|A red light beside the cross-hair while a video runs.
+General|tracking|Head tracking|S|check|The view follows your head (Ctrl+Home recentres). Off = a fixed screen.
+General|mouse_capture|Keep the cursor in the window|S|check|Keeps the mouse cursor inside the game's window in a battle.
+General|help_size|Help page size|S|text|Size of the help page (Ctrl+F1), 30 to 96 per cent.
+General|help_pause|Help page pauses the game|A|check|The game waits while the help page is up.
+General|help_clock|Pause hidden from the game|A|check|The game does not notice the time the help page was up.
+Troubleshooting|world_turn|Smooth turning|A|choice|Keeps the picture smooth when the game is slower than the headset. Switch it off only if the headset shows no picture or a worse one. Needs a restart.
+Troubleshooting|world_move|Smooth moving things|A|choice|Carries on mechs and vehicles that move, too. Switch it off only if they look wrong. Needs a restart.
+Troubleshooting|debug|level|Full log|A|check|Writes everything into mw4vr.log and more files beside it. For reporting faults.
+'@ -split '\r?\n' | Where-Object { $_.Trim() })
 # keys with a few values to choose from: value -> what it means
 $script:Choices = @{
     'world_turn' = [ordered]@{
@@ -129,8 +130,8 @@ function Get-SettingId($Entry) {
     return "$($Entry.Section)|$($Entry.Key.ToLower())"
 }
 
-# The rows the window shows, in the table's order: Page, Label, Kind ('check', 'choice' or 'text'), Simple and
-# Entry. Without -Advanced only the simple settings. A key the table does not know: on the page "Other" among the
+# The rows the window shows, in the table's order: Page, Label, Kind ('check', 'choice' or 'text'), Simple, Short
+# (what it does; '' for a key the table does not know) and Entry. Without -Advanced only the simple settings. A key the table does not know: on the page "Other" among the
 # advanced ones, under its own name, a tick box if its value is 0 or 1.
 function Get-SettingView($Entries, [switch]$Advanced) {
     $byId = @{}
@@ -139,11 +140,11 @@ function Get-SettingView($Entries, [switch]$Advanced) {
     $known = @{}
     foreach ($l in $script:Layout) {
         $p = $l -split '\|'
-        $id = ($p[1..($p.Count - 4)] -join '|')
+        $id = ($p[1..($p.Count - 5)] -join '|')
         $known[$id] = $true
-        $simple = ($p[-2] -eq 'S')
+        $simple = ($p[-3] -eq 'S')
         if (-not $byId.ContainsKey($id) -or (-not $simple -and -not $Advanced)) { continue }
-        $view.Add([pscustomobject]@{ Page = $p[0]; Label = $p[-3]; Kind = $p[-1]; Simple = $simple; Entry = $byId[$id] })
+        $view.Add([pscustomobject]@{ Page = $p[0]; Label = $p[-4]; Kind = $p[-2]; Simple = $simple; Short = $p[-1]; Entry = $byId[$id] })
     }
     if ($Advanced) {
         foreach ($e in $Entries) {
@@ -151,7 +152,7 @@ function Get-SettingView($Entries, [switch]$Advanced) {
             if ($known.ContainsKey($id) -or $byId[$id] -ne $e) { continue }
             if ($e.Section -eq 'vr' -and $script:Hidden -contains $id) { continue }
             $kind = if ($e.Value -in '0', '1') { 'check' } else { 'text' }
-            $view.Add([pscustomobject]@{ Page = 'Other'; Label = $e.Key; Kind = $kind; Simple = $false; Entry = $e })
+            $view.Add([pscustomobject]@{ Page = 'Other'; Label = $e.Key; Kind = $kind; Simple = $false; Short = ''; Entry = $e })
         }
     }
     return , $view
@@ -235,10 +236,11 @@ $f.Controls.AddRange(@($top, $cAdv, $tabs, $bSave, $bDef, $status, $bClose))
 $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 30000
 
-# one row for each setting: its name (the key below it), the control for its value, the comment's text
+# one row for each setting: its name (the key below it), the control for its value, an "i" for the comment the file
+# has at the key, and what the setting does in short (a key the table does not know: the file's comment)
 $script:Rows = New-Object Collections.Generic.List[object]
 $small = New-Object Drawing.Font('Segoe UI', 7.5)
-$noteW = 480
+$noteW = 450
 function Show-SettingRows {
     $was = if ($tabs.SelectedTab) { $tabs.SelectedTab.Text } else { '' }
     $tabs.SuspendLayout()
@@ -253,7 +255,7 @@ function Show-SettingRows {
             $tp.AutoScroll = $true
             $tp.Padding = New-Object Windows.Forms.Padding(6)
             $tabs.TabPages.Add($tp)
-            $pages[$v.Page] = @{ Page = $tp; Y = 10; Last = '' }
+            $pages[$v.Page] = @{ Page = $tp; Y = 10 }
         }
         $pg = $pages[$v.Page]
         $id = Get-SettingId $e
@@ -283,14 +285,19 @@ function Show-SettingRows {
         }
         $c.Location = New-Object Drawing.Point(206, $pg.Y)
         $note = New-Object Windows.Forms.Label
-        # (keys that share one comment: its text at the first of them only)
-        $note.Text = if ($e.Note -and $e.Note -eq $pg.Last) { '(see the setting above)' } else { $e.Note }
-        $pg.Last = $e.Note
+        $note.Text = if ($v.Short) { $v.Short } else { $e.Note }
         $note.MaximumSize = New-Object Drawing.Size($noteW, 0); $note.AutoSize = $true
-        $note.Location = New-Object Drawing.Point(368, ($pg.Y + 3))
-        $note.ForeColor = [Drawing.SystemColors]::GrayText
+        $note.Location = New-Object Drawing.Point(398, ($pg.Y + 3))
         $pg.Page.Controls.AddRange(@($name, $key, $c, $note))
-        if ($e.Note) { $tip.SetToolTip($name, $e.Note); $tip.SetToolTip($c, $e.Note) }
+        if ($v.Short -and $e.Note) {
+            $info = New-Object Windows.Forms.Button
+            $info.Text = 'i'; $info.Font = $bold
+            $info.Location = New-Object Drawing.Point(364, ($pg.Y - 1)); $info.Size = New-Object Drawing.Size(24, 24)
+            $info.Tag = "$($v.Label)  ($($e.Key))`r`n`r`n$($e.Note)"
+            $info.Add_Click({ param($b) [void][Windows.Forms.MessageBox]::Show($f, "$($b.Tag)", 'MW4VR Settings') })
+            $tip.SetToolTip($info, 'More about this setting')
+            $pg.Page.Controls.Add($info)
+        }
         $pg.Y += [Math]::Max(44, $note.PreferredHeight + 12)
         $script:Rows.Add([pscustomobject]@{ Entry = $e; Id = $id; Kind = $v.Kind; Control = $c; Page = $pg.Page })
     }
