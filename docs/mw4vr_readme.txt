@@ -9,8 +9,9 @@ with depth. Single player only.
 WHAT YOU NEED
 -------------
 - MechWarrior 4: Mercenaries with MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll), build 20261125_d0cbae4. With another build parts of MW4VR switch
-  themselves off (mw4vr.log tells, lines beginning "abi:").
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4. From this version on the renderer
+  draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
+  older way and parts of it switch themselves off (mw4vr.log tells, lines beginning "api:" and "abi:").
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over
   SteamVR (the Steam Link app in the headset). Meta Quest Link's own runtime does not work: see below.
 - A fast graphics card: every frame is drawn twice.
@@ -204,6 +205,12 @@ Edges double as the mech turns                The game makes fewer pictures than
 No picture, or a worse one, since v11.101     world_turn=0 in mw4vr.ini: the frames go to the headset as
                               before. (world_turn was tried with Virtual Desktop and SteamVR -
                               please report which headset and software it fails with.)
+Other mechs or vehicles tear or smear         world_move=0 in mw4vr.ini: what moves by its own is no
+                              longer carried on between the game's frames (it doubles as it crosses
+                              the view instead).
+A fault that came with v12                    [vr] api=0 in mw4vr.ini: MW4VR draws its own way, as up to
+                              v11.101, not through MW4Engine's interface (no world_move then) -
+                              please report what it mends.
 The water's reflections flicker               water_reflection=0.3 and water_reflection_scale=0.5 in
                               mw4hook.ini (the mirrored scene is drawn without anti-aliasing).
 Things vanish at the picture's edge           fov=130 in mw4hook.ini.
@@ -250,8 +257,10 @@ Nur Einzelspieler.
 VORAUSSETZUNGEN
 ---------------
 - MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll), Build 20261125_d0cbae4. Bei einem anderen Build schalten sich Teile
-  von MW4VR selbst ab (steht in mw4vr.log, Zeilen mit "abi:").
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4. Ab dieser Version zeichnet der
+  Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
+  MW4VR auf seine eigene, ältere Art, und Teile schalten sich selbst ab (steht in mw4vr.log, Zeilen
+  mit "api:" und "abi:").
 - VR-Headset mit 32-Bit-OpenXR-Laufzeit. Getestet mit Quest 3 über Virtual Desktop (VDXR) und über
   SteamVR (Steam Link App im Headset). Die eigene Laufzeit von Meta Quest Link geht nicht: siehe unten.
 - Schnelle Grafikkarte: jedes Bild wird zweimal gezeichnet.
@@ -449,6 +458,12 @@ Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, 
 Kein Bild oder ein schlechteres seit v11.101  world_turn=0 in mw4vr.ini: Die Bilder gehen wie vorher ans
                               Headset. (world_turn wurde mit Virtual Desktop und SteamVR erprobt -
                               bitte melden, mit welchem Headset und welcher Software es scheitert.)
+Andere Mechs oder Fahrzeuge reißen/schmieren  world_move=0 in mw4vr.ini: Was sich selbst bewegt, wird nicht
+                              mehr zwischen den Bildern des Spiels weitergeführt (es doppelt sich
+                              dafür, wenn es durchs Bild zieht).
+Ein Fehler, der mit v12 kam                   [vr] api=0 in mw4vr.ini: MW4VR zeichnet auf seine eigene Art
+                              wie bis v11.101, nicht über die Schnittstelle von MW4Engine (dann
+                              ohne world_move) - bitte melden, was das behebt.
 Spiegelungen auf dem Wasser flimmern          water_reflection=0.3 und water_reflection_scale=0.5 in
                               mw4hook.ini (die gespiegelte Szene wird ohne Kantenglättung gezeichnet).
 Dinge verschwinden am Bildrand                fov=130 in mw4hook.ini.

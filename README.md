@@ -23,8 +23,8 @@ It sits behind the *MW4Engine DX11* renderer mod (`mw4hook.dll`, by another auth
 ## Requirements
 
 - MechWarrior 4: Mercenaries, MekTek MekPak 3.1c
-- [MW4Engine DX11](https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul) (`mw4hook.dll`) **build 20261125_d0cbae4** (v1.0.8). The mod reaches into this build's memory; with any
-  other build those parts switch themselves off (see `mw4vr.log`, lines starting `abi:`).
+- [MW4Engine DX11](https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul) (`mw4hook.dll`) **v1.0.8** (build 20261125_d0cbae4). From this version on the renderer draws both eyes itself, through its interface for MW4VR; with an
+  older build the mod draws its own, older way and parts of it switch themselves off (see `mw4vr.log`, lines starting `api:` and `abi:`).
 - A 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over SteamVR (the Steam Link app).
   Meta Quest Link's own runtime does not work: its 32-bit library dies in its own code at the start (the game's
   window stops responding; `mw4vr.log` ends with `vr: runtime ...Oculus... loaded`). Make SteamVR the OpenXR
@@ -189,6 +189,8 @@ the headset shows, edges would double as the mech turns: the mod carries the pic
 (`world_turn=1` in `mw4vr.ini`, the default; 0 turns it off) - the world turns and moves on smoothly, the cockpit
 stays
 ([how it works and what it costs](docs/PERFORMANCE.md#below-the-headsets-rate-the-picture-carried-on-world_turn)).
+Other mechs, vehicles and helicopters are carried on by their own way too (`world_move=1`, the default, with
+MW4Engine DX11 v1.0.8's interface; 0 turns it off).
 If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
 
 Short freezes over WiFi are mostly the network; a cable to the PC cured them in our test.
