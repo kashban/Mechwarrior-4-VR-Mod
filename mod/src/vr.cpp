@@ -1736,6 +1736,20 @@ float2 world(float2 o) {
     }
     return uv;
 }
+// The same for one distance, the one the mask's value a tells: where the point seen at a place of the picture
+// shown, that far away, lay in the picture as it was drawn. (For what moves: its own distance all the way, not
+// the distance of whatever lies at the place tried - with the camera going across the view the world behind a
+// mech is shifted far less than the mech, and looked for by the world's distance the mech's edge stood twice.)
+float2 back(float2 o, float a) {
+    float3 d = float3(lerp(tn.x, tn.y, o.x), lerp(tn.z, tn.w, o.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    if (r.z > -0.01) return o;
+    r /= -r.z;
+    float3 x = r;
+    if (tr.w > 0 && a < 0.95 && a > 0.0001) x = tr.xyz + r * (tr.w / a);
+    if (x.z > -0.01) return o;
+    return saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
+}
 float4 ps(V i) : SV_Target {
     float4 here = t.SampleLevel(sm, i.uv, 0);
     float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
@@ -1770,29 +1784,38 @@ float4 ps(V i) : SV_Target {
     if (mo.x > 0.5) {
         // What moves by its own (another mech, a helicopter; from outside the mech the camera follows): it has
         // gone on by its own way since the picture was drawn, so the point of it seen here was drawn that much
-        // back. Twice: the place found may be of another part, with another way.
-        float4 e0 = moves(uv);
-        if (e0.w > 0.5) {
-            // (Where the thing has gone on from, the place found is no longer of it: the picture beside the thing
-            // stands in there, as for an arm.)
-            float2 u1 = world(i.uv - ownWay(uv, e0) * mo.y);
-            float4 e1 = moves(u1);
-            if (e1.w > 0.5) u1 = world(i.uv - ownWay(u1, e1) * mo.y);
-            uv = u1;
-            carried = true;
-        } else {
-            // Nothing moves where this pixel's picture came from - but something may have come here since: what
-            // moves near by, by the mean of its ways there. Taken only if the place that tells is of a moving
-            // thing itself.
+        // back. A place of the thing to begin from:
+        //  - where this pixel's picture came from as the world's (a thing was drawn there and has gone on, or is
+        //    still there),
+        //  - this pixel's own place (a thing that goes with the camera - the mech it follows - stays where it is
+        //    while the world behind it is shifted),
+        //  - or, by the mean way of what moves near by, where a thing's front would have come from.
+        float2 s = uv;
+        float4 e = moves(s);
+        if (e.w < 0.5) {
+            float4 e2 = moves(i.uv);
+            if (e2.w > 0.5) s = i.uv, e = e2;
+        }
+        if (e.w < 0.5) {
             float4 c = mvt.SampleLevel(sm, uv, mo.z);
             if (c.w > 0.004) {
-                float2 u1 = world(i.uv - c.xy / c.w * mo.y);
-                float4 e1 = moves(u1);
-                if (e1.w > 0.5) {
-                    float2 u2 = world(i.uv - ownWay(u1, e1) * mo.y);
-                    if (moves(u2).w > 0.5) uv = u2, carried = true;
-                }
+                float2 s2 = back(i.uv - c.xy / c.w * mo.y, mask(uv));
+                float4 e2 = moves(s2);
+                if (e2.w > 0.5) s = s2, e = e2;
             }
+        }
+        if (e.w > 0.5) {
+            // From there three steps, each by the way and the distance of the place just found. A step that
+            // leaves the thing: it has gone on from here, and the picture found beside it stands in (as for an
+            // arm).
+            for (int n = 0; n < 3; ++n) {
+                float2 s2 = back(i.uv - ownWay(s, e) * mo.y, mask(s));
+                s = s2;
+                e = moves(s);
+                if (e.w < 0.5) break;
+            }
+            uv = s;
+            carried = true;
         }
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)

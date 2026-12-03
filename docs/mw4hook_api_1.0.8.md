@@ -397,6 +397,13 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   follows stood soft in the third person (seen in the headset).
 - Where nothing moved but something moves near by (the copy a sixteenth as large), the thing's front may have
   come here: tried with the mean way there, taken if the place found is of a moving thing.
+- A moving thing is looked for by its own distance all the way, beginning at a place of it: where the pixel's
+  picture came from as the world's, the pixel's own place, or what the mean way near by points to. Looked for by
+  the distance of whatever lay at the place tried - as the world is - the mech the camera follows doubled again
+  from outside (seen in the headset, 2026-12-03): with the camera going across the view the world behind the
+  mech is shifted far less than the mech, and the search ended beside it. Not reproduced in a recording (the
+  test's views and a head turned by the plan showed no doubling before the change either); after it the
+  recordings are as clean as before, the game's rate the same.
 - Where a thing has gone on from, the picture beside it stands in.
 
 Measured in recordings of the headset (a Mad Cat walking and turning by a plan, the headset lying): from the
