@@ -92,7 +92,9 @@ Texture2D<float4> mt : register(t1); // xy: this frame's place less the last fra
 cbuffer V : register(b2) {
     row_major float4x4 back; // this frame's clip space -> the last frame's, for what stands
     float4 mv;               // xy: the motion's texels a pixel; zw: one over the picture's size
-    float4 lim;              // x: how far apart in pixels counts as moved; y: the same for what is carried on
+    float4 lim;              // x: how far apart in pixels counts as moved; y: the same for what is carried on;
+                             // z: and how far in the world, metres a frame
+    row_major float4x4 toWorld; // this frame's clip space -> the world
 };
 float4 ps_move(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
@@ -121,6 +123,16 @@ float4 mv1(float2 q) {
     float2 own = mt.Load(int3(q * mv.xy, 0)).xy - (uv - was);
     float2 off = own / mv.zw;
     if (dot(off, off) < lim.y * lim.y) return float4(0, 0, 0, 0);
+    // ... and by how far that is in the world: a bough or a fern in the wind, right before the camera, goes many
+    // pixels a frame and a few centimetres. Carried on by that swaying the trees jumped and the plants about a
+    // mech flickered (seen in the headset at 20 pictures a second, 2026-12-03; [vr] world_move=2 shows it).
+    float2 u2 = uv - own;
+    float4 a = mul(toWorld, float4(uv.x * 2 - 1, 1 - uv.y * 2, d, 1));
+    float4 b = mul(toWorld, float4(u2.x * 2 - 1, 1 - u2.y * 2, d, 1));
+    if (a.w != 0 && b.w != 0) {
+        float3 g = a.xyz / a.w - b.xyz / b.w;
+        if (dot(g, g) < lim.z * lim.z) return float4(0, 0, 0, 0);
+    }
     return float4(own, 0, 1);
 }
 // A pixel of the half picture moves if any of its four does, or one within two pixels of them: the mean way of those. (With
@@ -479,6 +491,10 @@ static const float MK_MOVE_PX = 3.0f; // the renderer's motion: this far off the
 // The same for what the thread carries on: a thing just above goes on by next to nothing, so less will do - and
 // a slow thing is carried on too.
 static const float MK_CARRY_PX = 1.0f;
+// ... and it goes this fast in the world, metres a second, across the view: above what the wind does to a tree's
+// boughs (a third of a metre a second, measured by the pixels they went right before the camera), below a mech
+// walking or a turning torso's arm
+static const float MK_CARRY_MPS = 1.5f;
 static unsigned g_mkNoteFrame[2] = {~0u, ~0u}; // the frame a draw of the cockpit told the depth buffer in
 
 // The depth a view was last cleared to (draws.cpp). In the views from outside the game binds two depth buffers as
@@ -618,6 +634,8 @@ struct MkMove {
     ID3D11ShaderResourceView *srv;
     UINT w, h;      // the motion's size
     float back[16]; // this frame's clip space -> the last frame's
+    float world[16]; // this frame's clip space -> the world
+    float dt;        // seconds since the frame before
 };
 static ID3D11PixelShader *g_mkMovePS;
 static ID3D11PixelShader *g_mkMvPS; // (null: what moves is not carried on - it stays, from outside)
@@ -650,7 +668,7 @@ static bool mkMoveCreate() {
         code->Release();
     }
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 96, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 160, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return ok && SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_mkMoveCB));
 }
@@ -898,8 +916,10 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
         ID3D11RenderTargetView *hrt = g_maskMv[e] ? (ID3D11RenderTargetView *)mkView(g_maskMv[e], false) : nullptr;
         D3D11_MAPPED_SUBRESOURCE cm;
         if (hrt && mkSrv[e] && SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkMoveCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &cm))) {
-            float v[24] = {};
+            float v[40] = {};
             memcpy(v, mv->back, sizeof mv->back);
+            memcpy(v + 24, mv->world, sizeof mv->world);
+            v[22] = MK_CARRY_MPS * mv->dt;
             v[16] = (float)mv->w / (float)ed.Width, v[17] = (float)mv->h / (float)ed.Height;
             v[18] = 1.0f / (float)ed.Width, v[19] = 1.0f / (float)ed.Height;
             v[20] = MK_MOVE_PX * (float)ed.Width / 2576.0f, v[21] = MK_CARRY_PX * (float)ed.Width / 2576.0f;
@@ -976,6 +996,16 @@ void maskWriteApi(ID3D11DeviceContext *c, int e, ID3D11Texture2D *depth, ID3D11S
     ID3D11ShaderResourceView *&mSrv = mSrvOf[e];
     MkMove mv = {}, *move = nullptr;
     McM4 inv;
+    // the time since this eye's frame before, for how fast a thing goes (between a 90th and a 10th of a second)
+    static LARGE_INTEGER tWas[2];
+    static float dtOf[2] = {1 / 30.0f, 1 / 30.0f};
+    LARGE_INTEGER tNow, tf;
+    QueryPerformanceCounter(&tNow), QueryPerformanceFrequency(&tf);
+    if (tWas[e].QuadPart) {
+        const float dt = (float)(tNow.QuadPart - tWas[e].QuadPart) / (float)tf.QuadPart;
+        dtOf[e] = dt < 1 / 90.0f ? 1 / 90.0f : dt > 0.1f ? 0.1f : dt;
+    }
+    tWas[e] = tNow;
     if (motion && worldToClip && wFrame[e] + 1 == g_frame && mcM4InvView(worldToClip, &inv)) {
         D3D11_TEXTURE2D_DESC md;
         motion->GetDesc(&md);
@@ -993,6 +1023,8 @@ void maskWriteApi(ID3D11DeviceContext *c, int e, ID3D11Texture2D *depth, ID3D11S
         }
         if (mSrv) {
             mcM4ToFloats(mcM4Mul(mcM4OfFloats(wWas[e]), inv), mv.back);
+            mcM4ToFloats(inv, mv.world);
+            mv.dt = dtOf[e];
             mv.srv = mSrv, mv.w = md.Width, mv.h = md.Height;
             move = &mv;
         }

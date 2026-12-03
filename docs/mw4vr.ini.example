@@ -219,7 +219,9 @@ world_outside=70
 ; with world_turn and cockpit_mask, on MW4Engine's own interface ([vr] api): 1 = what moves by its own - other
 ; mechs, vehicles, helicopters, and from outside the mech the camera follows - is carried on between the game's
 ; frames by its own way, pixel by pixel as the renderer tells it; 0 = from the seat it is carried on as if it
-; stood (and doubles as it crosses the view), from outside it stays as it was drawn. Read at the start
+; stood (and doubles as it crosses the view), from outside it stays as it was drawn. 2 = as 1, and for looking
+; into it what is carried on is coloured by how far it goes a frame (red above 4 pixels, yellow above 2, else
+; green; blue: counted as moving but not carried on). Read at the start
 world_move=1
 
 [debug]

@@ -54,6 +54,7 @@ static ID3D11DeviceContext *s_tdCtx;
 static TurnChain s_tc[8];
 static int s_tset;                   // the set the game's thread fills in the frame it makes now
 static bool s_tWalk;                 // [vr] world_walk, as it was at the start
+static bool s_tMoveShow;             // [vr] world_move=2: what is carried on is shown in red
 static bool s_tMove;                 // [vr] world_move, as it was at the start: what moves is carried on by its own way
 static float s_tOutside;             // [vr] world_outside, as it was at the start: above 0, the views from outside
                                      // the mech are turned on with the camera too, but for what is nearer than this
@@ -605,6 +606,7 @@ static bool vrInitSized(UINT width, UINT height) {
     // the world shifted by its distance as the mech walks (the mask tells the distance)
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tMove = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    s_tMoveShow = s_tMove && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) == 2;
     s_tOutside = (float)GetPrivateProfileIntW(L"vr", L"world_outside", 70, (g_dir + L"mw4vr.ini").c_str());
     if (!(s_tOutside >= 0 && s_tOutside <= 2000)) s_tOutside = 70;
     g_maskOutRange = s_tOutside; // (mask.cpp: from outside the mech, what is nearer stays)
@@ -1842,7 +1844,16 @@ float4 ps(V i) : SV_Target {
     uint tw, th;
     t.GetDimensions(tw, th);
     float off = length((uv - i.uv) * float2(tw, th));
-    return float4(lerp(texel(uv), t.SampleLevel(sm, uv, 0).rgb, saturate(off - 0.5)), 1);
+    float3 c = lerp(texel(uv), t.SampleLevel(sm, uv, 0).rgb, saturate(off - 0.5));
+    // ([vr] world_move=2, for looking into it: red what was carried on by its own way, blue what counts as
+    // moving where the picture came from but was not)
+    if (mo.w > 0.5) {
+        float4 m = moves(uv);
+        float px = length(m.xy * float2(tw, th)); // its way a frame, pixels
+        if (carried) c = lerp(c, px > 4 ? float3(1, 0, 0) : px > 2 ? float3(1, 1, 0) : float3(0, 1, 0), 0.5);
+        else if (mo.x > 0.5 && m.w > 0.5) c = lerp(c, float3(0, 0, 1), 0.5);
+    }
+    return float4(c, 1);
 }
 )HLSL";
 static ID3D11VertexShader *s_tdVS;
@@ -2030,7 +2041,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         float v[48] = {};
         if (!mask) moveSrv = nullptr;
         // (the copy a sixteenth as large: what moves within some 30 pixels of the picture)
-        if (moveSrv) v[44] = 1, v[45] = moveF, v[46] = 4, v[47] = 2;
+        if (moveSrv) v[44] = 1, v[45] = moveF, v[46] = 4, v[47] = s_tMoveShow ? 1.0f : 0.0f;
         if (mask && arm) v[36] = arm[0], v[37] = arm[1], v[38] = arm[2], v[39] = 1;
         v[40] = MASK_ARM_L, v[41] = MASK_ARM_R, v[42] = MASK_ARM_SPAN;
         if (mask && way) { // into the eye's axes

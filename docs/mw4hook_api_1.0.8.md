@@ -410,6 +410,14 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
   smoothed and the depth's are not, so a thing's rim is mixed into a pixel whose depth is the ground's behind;
   shifted by that, the rim of a mech that stands stayed back as the camera flew about it at a mission's end - a
   thin line along its edge (the headset's recording, 2026-12-03). Not seen at a mission's end since.
+- What moves is what goes more than a pixel a frame and faster than 1.5 m a second across the view, in the
+  world. The renderer tells the wind in the plants as motion too: a bough right before the camera goes many
+  pixels a frame and a third of a metre a second. Carried on by that swaying, the trees jumped and the plants
+  about a mech flickered (seen in the headset at 3072 x 3264 an eye and 20 pictures a second, 2026-12-03;
+  `world_move=2` colours what is carried on, and showed boughs and ferns coloured with the mech standing).
+  With the mark by speed nothing of them is coloured (one recorded run, the mech standing in a tree).
+- A thing's way is the mean of what moves about it at about its own distance (within 4 %), not a smaller
+  copy's of the ways: where a mech's leg passes before the other, each took a part of the other's way.
 - A moving thing is looked for by its own distance all the way, beginning at a place of it: where the pixel's
   picture came from as the world's, the pixel's own place, or what the mean way near by points to. Looked for by
   the distance of whatever lay at the place tried - as the world is - the mech the camera follows doubled again
