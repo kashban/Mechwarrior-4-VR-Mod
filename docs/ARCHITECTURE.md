@@ -118,7 +118,9 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 - `tests/core_test.cpp` tests `core.h`; `tests/test_*.py` the converter, the shaders (compiled with `fxc`), the
   guard and the check of mw4hook's build.
 - `tests/mutate.py` plants errors into `core.h` and the converter and expects a test to fail for each
-  (`tests/mutation_floor.json`: both at 100 %, and the floors only rise).
+  (`tests/mutation_floor.json`: both at 100 %, and the floors only rise). The mutants of `core.h` share one
+  build of the test program, which is run once for each (`--check` holds some of them against a build of their
+  own); the converter's tests stop at the first failure.
 - What needs the game, a headset or Direct3D is not reached by those. For that there is an end-to-end test
   (`tools/e2e/run.ps1`): it starts the game with `MW4VR_E2E` set to a plan, the mod (`e2e.cpp`) plays the plan's
   keys and writes a record of every frame, and `tools/e2e/judge.py` judges that record. It needs the game, the
