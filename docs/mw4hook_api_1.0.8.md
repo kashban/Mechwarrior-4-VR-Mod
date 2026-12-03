@@ -402,8 +402,10 @@ origin and failed in the headset - the parts' discs overlapped. Here the rendere
 Measured in recordings of the headset (a Mad Cat walking and turning by a plan, the headset lying): from the
 seat the world stands still in 8 % of the frames, in the third person in 12 % and the mech's jump from frame to
 frame is 3.0 px (4.6 as the game draws it); the game makes 30 to 37 pictures a second with it as without; what
-moves was carried on in 880 to 900 of 900 periods. In the headset: helicopters no longer double. Not seen in
-the headset: the soft mech mended (the headset showed its boundary's dialog that night; no recording).
+moves was carried on in 880 to 900 of 900 periods. In the headset: helicopters no longer double. The soft mech
+mended, by a recording the next morning (the Laplacian's variance over the mech's part of the picture, a mean of
+800 frames): 119 with each pixel's own way and mixed, 165 with the mean way and whole pixels, 144 with what moves
+left as it was drawn; the frames one by one show the mech crisp and whole. Not seen in the headset by an eye yet.
 Not done: a moving thing slower than those 1.5 pixels a frame counts as standing; what is drawn without depth
 or through glass has no motion of its own.
 
