@@ -327,6 +327,7 @@ void STDMETHODCALLTYPE H_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT s
         if (kind && t == D3D11_MAP_WRITE_DISCARD) eyeLayoutFrom(kind, (const uint8_t *)it->second, sz);
         if (sz == 48 && t == D3D11_MAP_WRITE_DISCARD) frameCbSeen(r, it->second);
         if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) rpCbData(r, it->second, sz);
+        if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) labCbData(r, it->second, sz);
         if (g_cap) snapshot(r, it->second, 0, 0);
         s->mapped.erase(it);
         s->mapType.erase(r);
@@ -376,6 +377,7 @@ void updateCommon(ID3D11Resource *r, const D3D11_BOX *box, const void *&src) {
     UINT csz = cbSize(r);
     if (csz == 48 && !box) frameCbSeen(r, src);
     if (csz && !box) rpCbData(r, src, csz);
+    if (csz && !box) labCbData(r, src, csz);
     int kind = eyeKind(csz);
     if (kind && !box)
         eyeLayoutFrom(kind, (const uint8_t *)src, csz);

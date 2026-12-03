@@ -45,7 +45,7 @@ class Sources(unittest.TestCase):
 
     def test_every_compile_call_is_known(self):
         self.assertEqual(sorted(compile_calls()), [('g_crHlsl', 'ps_cross', 'ps_5_0'), ('g_crHlsl', 'ps_menu', 'ps_5_0'), ('g_crHlsl', 'ps_rest', 'ps_5_0'), ('g_crHlsl', 'vs', 'vs_5_0'),
-                                                 ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),
+                                                 ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_labHlsl', 'ps', 'ps_5_0'), ('g_labHlsl', 'vs', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),
                                                  ('g_maskHlsl', 'ps', 'ps_5_0'), ('g_maskHlsl', 'ps_arm', 'ps_5_0'), ('g_maskHlsl', 'ps_move', 'ps_5_0'), ('g_maskHlsl', 'ps_mv', 'ps_5_0'),
                                                  ('g_maskHlsl', 'ps_obj', 'ps_5_0'),
                                                  ('g_maskHlsl', 'vs', 'vs_5_0'), ('g_maskHlsl', 'vs_arm', 'vs_5_0'), ('g_maskHlsl', 'vs_obj', 'vs_5_0'),
@@ -55,7 +55,7 @@ class Sources(unittest.TestCase):
 
 @unittest.skipUnless(FXC and os.path.exists(FXC), 'no fxc.exe (Windows SDK)')
 class Compile(unittest.TestCase):
-    TEXTS = {'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp'}
+    TEXTS = {'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_labHlsl': 'lab.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp'}
 
     def test_all(self):
         for var, entry, target in compile_calls():

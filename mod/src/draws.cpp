@@ -419,6 +419,7 @@ template <int V> static void STDMETHODCALLTYPE HP_DrawIndexed(ID3D11DeviceContex
         return;
     }
     if ((void *)c == (void *)g_imm) rpWork("DrawIndexed");
+    if (g_labOn && labDraw(c, (LabDrawFn)g_tr[SL_DRAWIDX][V], a, b, d)) return; // (the MechLab's mech, for each eye)
     rpRingFeed(c, 1);
     ++g_m5AllDraws;
     if (g_armsWant) armsOnDraw(c, a, b, d);

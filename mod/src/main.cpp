@@ -699,6 +699,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         logf("MW4VR v12.0 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
         if (!loadReal()) logf("ERROR: the system d3d11.dll could not be loaded");
         rpReadIni();
+        labReadIni();
     }
     return TRUE;
 }

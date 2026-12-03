@@ -2723,8 +2723,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                     g_vr.layerOk[e] = true;
                 }
             } else {
-                ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, bb, 0, &box);
-                if (rec) recImage(g_vr.sc[e], ctx, bb, false);
+                // ([vr] menu_3d: the MechLab's mech is laid over each eye's copy of the menu's picture)
+                ID3D11Texture2D *pic = g_menuMode ? labEye(ctx, e, bb) : bb;
+                ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, pic, 0, &box);
+                if (rec) recImage(g_vr.sc[e], ctx, pic, false);
             }
             if (!bothNow && track && renderedOk && e == renderedEye) {
                 g_vr.layerPose[e] = renderedPose;
@@ -2735,6 +2737,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             vrRelease(g_vr.sc[e], &ri);
             g_vr.have[e] = true;
         }
+        if (!bothNow && g_menuMode) labWindow(ctx, bb);
         // a test run's line for this frame (e2e.cpp); one flat picture (a menu's screen) has no pair of eyes
         if (bothNow)
             e2eFrame(ctx, g_eyeTex[0], g_eyeTex[1]);
