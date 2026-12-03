@@ -190,6 +190,41 @@ if ($NoGui) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Ctrl with the mouse wheel, wherever in the window the pointer is (the wheel's message is taken before the field
+# or page below it gets it), and Windows' dark title bar and scroll bars. Without these - no compiler at hand, an
+# older Windows - the window works all the same.
+$wheel = $null; $script:Native = $false
+try {
+    Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+public class Mw4vrWheelFilter : IMessageFilter {
+    public event Action<int> Turned;
+    public bool PreFilterMessage(ref Message m) {
+        if (m.Msg != 0x020A || (Control.ModifierKeys & Keys.Control) == 0) return false;
+        int d = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
+        if (Turned != null && d != 0) Turned(d > 0 ? 1 : -1);
+        return true;
+    }
+}
+public static class Mw4vrLook {
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string ids);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    public static void DarkBars(IntPtr h) { try { SetWindowTheme(h, "DarkMode_Explorer", null); } catch { } }
+    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
+}
+'@
+    [Mw4vrLook]::Sharp() # (before anything of Windows' own drawing is asked for: later it does not take)
+    $wheel = New-Object Mw4vrWheelFilter
+    $script:Native = $true
+} catch { $wheel = $null }
+$g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$script:Dpi = $g.DpiX / 96.0 # (1 where Windows goes on stretching the window)
+$g.Dispose()
+
 [Windows.Forms.Application]::EnableVisualStyles()
 if (-not (Test-Path $Ini)) {
     [void][Windows.Forms.MessageBox]::Show("mw4vr.ini was not found:`r`n$Ini`r`n`r`nInstall MW4VR with its setup first.", 'MW4VR Settings')
@@ -218,7 +253,9 @@ if ($env:MW4VR_SETTINGS_TEST_SIZE) { $script:Size = [int]$env:MW4VR_SETTINGS_TES
 elseif (Test-Path $viewFile) { if ((Get-Content $viewFile -Raw) -match 'text_size=(\d+)') { $script:Size = [int]$Matches[1] } }
 $script:Size = [Math]::Min(200, [Math]::Max(100, [int][Math]::Round($script:Size / 10.0) * 10))
 # a length of the window as drawn at 100 per cent -> at the size chosen
-function Z([double]$n) { return [int][Math]::Round($n * $script:Size / 100.0) }
+# (and at the screen's scale: the window tells Windows it reckons that itself, or its text is drawn at 100 per
+# cent and stretched - blurred - on a screen set to 125 or 150)
+function Z([double]$n) { return [int][Math]::Round($n * $script:Dpi * $script:Size / 100.0) }
 
 # The window's look: the colours and the type of the mod's site (site/style.css) and its logo - dark steel, the
 # HUD's green, Bahnschrift where Windows has it.
@@ -232,35 +269,6 @@ $face = 'Segoe UI'; $facePt = 9.0
 $try = New-Object Drawing.Font('Bahnschrift', 10)
 if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift'; $facePt = 10.0 }
 $try.Dispose()
-# Ctrl with the mouse wheel, wherever in the window the pointer is (the wheel's message is taken before the field
-# or page below it gets it), and Windows' dark title bar and scroll bars. Without these - no compiler at hand, an
-# older Windows - the window works all the same.
-$wheel = $null; $script:Native = $false
-try {
-    Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
-public class Mw4vrWheelFilter : IMessageFilter {
-    public event Action<int> Turned;
-    public bool PreFilterMessage(ref Message m) {
-        if (m.Msg != 0x020A || (Control.ModifierKeys & Keys.Control) == 0) return false;
-        int d = (short)((m.WParam.ToInt64() >> 16) & 0xFFFF);
-        if (Turned != null && d != 0) Turned(d > 0 ? 1 : -1);
-        return true;
-    }
-}
-public static class Mw4vrLook {
-    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string ids);
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    public static void DarkBars(IntPtr h) { try { SetWindowTheme(h, "DarkMode_Explorer", null); } catch { } }
-    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
-}
-'@
-    $wheel = New-Object Mw4vrWheelFilter
-    $script:Native = $true
-} catch { $wheel = $null }
-
 function New-FlatButton([string]$Text, [switch]$Primary) {
     $b = New-Object Windows.Forms.Button
     $b.Text = $Text; $b.FlatStyle = 'Flat'; $b.UseVisualStyleBackColor = $false
@@ -278,7 +286,7 @@ $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Settings'
 $f.AutoScaleMode = 'None' # (every place and size is reckoned here, by the text's size)
 $f.StartPosition = 'CenterScreen'
-$f.MinimumSize = New-Object Drawing.Size(760, 480)
+$f.MinimumSize = New-Object Drawing.Size([int](760 * $script:Dpi), [int](480 * $script:Dpi))
 $f.KeyPreview = $true
 $f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
 # the name as the logo writes it, "SETTINGS" in the banner's spaced capitals
@@ -301,7 +309,7 @@ $mark.Add_Paint({
     $b1.Dispose(); $b2.Dispose(); $b3.Dispose()
 })
 $top = New-Object Windows.Forms.Label
-$top.Text = "$Ini`r`nMost settings work within two seconds while the game runs; where a text says it needs a restart, at the next start."
+$top.Text = "$Ini`r`nMost settings work within two seconds while the game runs; some need a restart."
 $top.ForeColor = $hue.Dim
 $rule = New-Object Windows.Forms.Panel
 $rule.BackColor = $hue.Hud
@@ -413,7 +421,7 @@ function Show-SettingRows {
     $script:Rows.Clear()
     $script:Pages = [ordered]@{}
     $script:RowsWidth = $body.Width
-    $noteW = [Math]::Max((Z 200), $body.Width - (Z 398) - 40) # (what the page leaves beside the fields, less a scroll bar)
+    $noteW = [Math]::Max((Z 200), $body.Width - (Z 398) - [int](40 * $script:Dpi)) # (what the page leaves beside the fields, less a scroll bar)
     foreach ($v in (Get-SettingView $script:Entries -Advanced:$cAdv.Checked)) {
         $e = $v.Entry
         if (-not $script:Pages.Contains($v.Page)) {
