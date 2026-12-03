@@ -1698,9 +1698,24 @@ float4 moves(float2 uv) {
 // A moving thing's own way about a place of it: the mean of what moves near by (a smaller copy), not the one
 // pixel's - the renderer tells each pixel's way a little differently, and with every pixel going its own way the
 // thing's picture came out soft.
+// (The mean of what moves about the place at about the place's own distance - not a smaller copy's, which mixes
+// whatever moves there: where a mech's leg passes before the other, each took a part of the other's way, and at
+// 28 pictures a second - three and more periods carried on - their outlines stood twice, seen in the headset's
+// recording 2026-12-03.)
 float2 ownWay(float2 uv, float4 e) {
-    float4 c = mvt.SampleLevel(sm, uv, mo.w);
-    return c.w > 0.01 ? c.xy / c.w : e.xy;
+    uint w, h;
+    mvt.GetDimensions(w, h);
+    float2 px = 2 / float2(w, h);
+    float a = mask(uv);
+    float3 s = float3(e.xy, 1);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x) {
+            if (x == 0 && y == 0) continue;
+            float2 p = saturate(uv + float2(x, y) * px);
+            float4 m = moves(p);
+            if (m.w > 0.5 && abs(mask(p) - a) < 0.04 * a) s += float3(m.xy, 1);
+        }
+    return s.xy / s.z;
 }
 // the picture as it was drawn at a place, of the one pixel there (not mixed with its neighbours)
 float3 texel(float2 uv) {
