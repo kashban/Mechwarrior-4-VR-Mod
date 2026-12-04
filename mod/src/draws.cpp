@@ -305,6 +305,52 @@ static void hudSheetPost(ID3D11DeviceContext *c) {
     if (g_sheetFrom < 0 || from < g_sheetFrom) g_sheetFrom = from;
 }
 
+// The paused battle's menu has a glow behind each entry: a quad the game adds to the picture, black where it has
+// no light. Its blend adds to the image's alpha as well, so all of the quad counted as covering - a dark block
+// around the entry, where the sheet beside it lets the battle show through. A draw that only adds leaves the
+// image's alpha as the sheet made it: the glow lies on the sheet as light, and covers nothing.
+static ID3D11BlendState *g_glowWas;
+static FLOAT g_glowFactor[4];
+static UINT g_glowMask;
+static bool hudGlowPre(ID3D11DeviceContext *c) {
+    if (!g_fadeMenu || !g_sheetFound || g_sheetFrame != g_frame || !g_hudRtv) return false;
+    ID3D11RenderTargetView *rt = nullptr;
+    c->OMGetRenderTargets(1, &rt, nullptr);
+    const bool ours = rt == g_hudRtv;
+    if (rt) rt->Release();
+    if (!ours) return false;
+    ID3D11BlendState *game = nullptr;
+    c->OMGetBlendState(&game, g_glowFactor, &g_glowMask);
+    if (!game) return false;
+    static std::unordered_map<ID3D11BlendState *, ID3D11BlendState *> twins;
+    auto it = twins.find(game);
+    if (it == twins.end()) {
+        D3D11_BLEND_DESC d;
+        game->GetDesc(&d);
+        ID3D11BlendState *twin = nullptr;
+        if (d.RenderTarget[0].BlendEnable && d.RenderTarget[0].DestBlend == D3D11_BLEND_ONE &&
+            d.RenderTarget[0].BlendOp == D3D11_BLEND_OP_ADD) {
+            d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO, d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+            d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            g_dev->CreateBlendState(&d, &twin);
+        }
+        if (twins.size() > 256) twins.clear(); // (the few states of a menu; never as many)
+        it = twins.emplace(game, twin).first;
+    }
+    if (!it->second) {
+        game->Release();
+        return false;
+    }
+    g_glowWas = game;
+    c->OMSetBlendState(it->second, g_glowFactor, g_glowMask);
+    return true;
+}
+static void hudGlowPost(ID3D11DeviceContext *c) {
+    c->OMSetBlendState(g_glowWas, g_glowFactor, g_glowMask);
+    g_glowWas->Release();
+    g_glowWas = nullptr;
+}
+
 void e2eState(int *v) {
     if (g_apiMode) { // (the host tells a paused battle; its menu is the HUD's whole picture as one screen)
         v[0] = v[3] = g_apiPaused ? 1 : 0, v[1] = v[2] = 0;
@@ -506,6 +552,7 @@ static void STDMETHODCALLTYPE HP_DrawInstancedIndirect(ID3D11DeviceContext *c, I
     rpRingFeed(c, 0);
     if (eyeHidden(c)) return;
     bool sheet = hudSheetPre(c);
+    bool glow = hudGlowPre(c);
     bool hw = hudWidePre(c);
     // ([vr] menu_3d: a menu's flat draw, made for the game and for each eye)
     if (!g_labOn || !labFlat(c, [&] { ((PFN_BU)g_tr[SL_DRAWINSTIND][V])(c, b, o); })) {
@@ -517,6 +564,7 @@ static void STDMETHODCALLTYPE HP_DrawInstancedIndirect(ID3D11DeviceContext *c, I
         rpRightEnd(c);
     }
     if (hw) hudWidePost(c);
+    if (glow) hudGlowPost(c);
     if (sheet) hudSheetPost(c);
 }
 template <int V>
