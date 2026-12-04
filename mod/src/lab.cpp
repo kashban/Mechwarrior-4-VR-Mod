@@ -48,7 +48,8 @@ static ID3D11RasterizerState *g_labRaster;
 static int g_labState; // 0: not made yet, 1: ready, -1: failed
 // the menu as a relief (see below)
 static float g_labLayers = 1.0f;
-static float g_labTilt = 15.0f; // degrees the mech is tipped, its top to the viewer: the hangar is seen from above
+static float g_labTilt = 0.0f;  // degrees the mech is tipped, its top to the viewer (to try; it stands askew then)
+static float g_labView = 20.0f; // degrees the hangar's floor is looked down on where the mech stands
 static int g_labHead = 1;       // the eyes' own places count: what is behind the screen moves as the head does
 static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
@@ -73,13 +74,15 @@ void labReadIni() {
     GetPrivateProfileStringW(L"vr", L"menu_3d_layers", L"1.0", b, 64, ini.c_str());
     g_labLayers = (float)_wtof(b);
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
-    GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"15", b, 64, ini.c_str());
+    GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"0", b, 64, ini.c_str());
     g_labTilt = (float)_wtof(b);
+    GetPrivateProfileStringW(L"vr", L"menu_3d_view", L"20", b, 64, ini.c_str());
+    g_labView = (float)_wtof(b);
     g_labHead = GetPrivateProfileIntW(L"vr", L"menu_3d_head", 1, ini.c_str());
     if (g_labOn)
         logf("lab: [vr] menu_3d - a menu's backdrop as a relief (depth %.2f), the MechLab's mech drawn for each eye "
-             "(depth %.2f, tipped %.0f degrees)%s%s",
-             g_labLayers, g_labDepth, g_labTilt, g_labHead ? "; the head's place counts" : "", g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
+             "(depth %.2f, seen %.0f degrees from above, tipped %.0f)%s%s",
+             g_labLayers, g_labDepth, g_labView, g_labTilt, g_labHead ? "; the head's place counts" : "", g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
 }
 
 // hooks.cpp: the game wrote a constant buffer anew (all of it)
@@ -275,6 +278,15 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
         t[7] += p11 * g_labY0 * (1 - cs) - sn * p11 * w0;
         t[15] += w0 * (1 - cs) + sn * g_labY0;
         for (int i = 0; i < 4; ++i) t[8 + i] = g[8 + i] + za * (t[12 + i] - g[12 + i]);
+    }
+    // The hangar's picture is seen from a camera that stands high and looks straight ahead: its floor rises to
+    // the back, its uprights stay upright. The mech seen the same way: what is further away, higher in the
+    // picture - a shear, as an eye's step to the side is, and no turn (a tipped mech stands on the floor, but
+    // askew in the room). So much of it that the mech's middle is looked down on by [vr] menu_3d_view degrees;
+    // some of that the game's own camera does already, the mech being below its middle.
+    if (g_labView != 0.0f && p11 > 1e-6f && w0 > 1e-6f) {
+        const float sv = max(tanf(g_labView * 3.14159265f / 180.0f) * p11 + p11 * g_labY0 / w0, 0.0f);
+        t[4] += sv * t[12], t[5] += sv * t[13], t[6] += sv * t[14], t[7] += sv * (t[15] - w0);
     }
     std::vector<uint8_t> v;
     for (int e = 0; e < 2; ++e) {
