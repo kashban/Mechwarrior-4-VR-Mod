@@ -50,8 +50,8 @@ static int g_labState; // 0: not made yet, 1: ready, -1: failed
 static float g_labLayers = 1.0f;
 static float g_labTilt = 0.0f;  // degrees the mech is tipped, its top to the viewer (to try; it stands askew then)
 // where the hangar's lines into the depth meet: so far above the picture's middle and to its right, in halves of it
-static float g_labHorizon = 0.25f, g_labVanishX = 0.38f;
-static float g_labSize = 0.5f;     // the mech's size against the game's
+static float g_labHorizon = 0.17f, g_labVanishX = 0.375f; // (measured: the hangar picture's slanted lines)
+static float g_labSize = 0.6f;     // the mech's size against the game's (by the hangar's people: an Atlas 12 m)
 static double g_labXSum;
 static float g_labX0, g_labFeet, g_labTop, g_labFeetNow, g_labTopNow; // the mech's parts, clip space, a frame late
 static bool g_labWas; // there was a mech in the frame before
@@ -82,11 +82,11 @@ void labReadIni() {
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
     GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"0", b, 64, ini.c_str());
     g_labTilt = (float)_wtof(b);
-    GetPrivateProfileStringW(L"vr", L"menu_3d_horizon", L"0.25", b, 64, ini.c_str());
+    GetPrivateProfileStringW(L"vr", L"menu_3d_horizon", L"0.17", b, 64, ini.c_str());
     g_labHorizon = (float)_wtof(b);
-    GetPrivateProfileStringW(L"vr", L"menu_3d_vanish_x", L"0.38", b, 64, ini.c_str());
+    GetPrivateProfileStringW(L"vr", L"menu_3d_vanish_x", L"0.375", b, 64, ini.c_str());
     g_labVanishX = (float)_wtof(b);
-    GetPrivateProfileStringW(L"vr", L"menu_3d_size", L"0.5", b, 64, ini.c_str());
+    GetPrivateProfileStringW(L"vr", L"menu_3d_size", L"0.6", b, 64, ini.c_str());
     g_labSize = (float)_wtof(b);
     g_labHead = GetPrivateProfileIntW(L"vr", L"menu_3d_head", 1, ini.c_str());
     if (g_labOn)
