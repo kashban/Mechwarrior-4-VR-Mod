@@ -22,6 +22,10 @@ void labLabel(const wchar_t *name);
 // draws.cpp, in place of a flat draw of the game's in a menu (fn makes that draw): true - it was made here, for
 // the game and once more for each eye, to the side as its place in the frame's order says (the menu in layers)
 bool labFlat(ID3D11DeviceContext *c, const std::function<void()> &fn);
+// draws.cpp, in place of a copy of the game's (fn makes it, into and from what it is given): true - it was the
+// renderer's output pass, the game's target copied into the frame, and it was made here for each eye's picture
+bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
+             const std::function<void(ID3D11Resource *, ID3D11Resource *)> &fn);
 // vr.cpp, as a menu's frame goes into an eye's image: the picture to take (the frame, or the eye's own)
 ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb);
 

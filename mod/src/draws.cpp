@@ -725,6 +725,11 @@ static void STDMETHODCALLTYPE HP_CopyReg(ID3D11DeviceContext *c, ID3D11Resource 
         return;
     }
     RpOwn own;
+    // ([vr] menu_3d: the renderer's output pass where it is a copy, made for each eye's picture)
+    if (g_labOn && labCopy(c, d, sr, [&](ID3D11Resource *to, ID3D11Resource *from) {
+            ((PFN_CopyReg)g_tr[SL_COPYREG][V])(c, to, ds, x, y, z, from, ss, b);
+        }))
+        return;
     ((PFN_CopyReg)g_tr[SL_COPYREG][V])(c, d, ds, x, y, z, sr, ss, b);
     ID3D11Resource *td, *ts;
     if (rpCopyTwins(c, d, sr, &td, &ts)) ((PFN_CopyReg)g_tr[SL_COPYREG][V])(c, td, ds, x, y, z, ts, ss, b);
@@ -795,8 +800,8 @@ void hotpatchScan(ID3D11DeviceContext *ctx) {
                              VT_Ctx_CopySubresourceRegion,
                              VT_Ctx_GenerateMips};
     void **vt = *(void ***)ctx;
-    // (the clears' and copies' hooks are for replay.cpp alone: not placed without it)
-    for (int s = 0; s < (g_rpMode ? SL_N : SL_CLRRTV); ++s) {
+    // (the clears' and copies' hooks are for replay.cpp and for a menu's output pass, lab.cpp: not placed without)
+    for (int s = 0; s < (g_rpMode || g_labOn ? SL_N : SL_CLRRTV); ++s) {
         void *fn = vt[slots[s]];
         HMODULE m = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

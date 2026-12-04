@@ -1384,6 +1384,52 @@ static bool labOutput(ID3D11DeviceContext *c, ID3D11Resource *res, const std::fu
     return ok;
 }
 
+// The output pass without a draw: where the game's target goes into the frame as it is - the same size, no gamma
+// to apply - the renderer copies it there (a clear, then CopySubresourceRegion) and draws nothing. The copy is made
+// from each eye's picture into that eye's finished one, and from the left eye's into the frame itself.
+// (menu_3d=2, the right eye's picture half over the left eye's in the window, needs the draw.)
+bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
+             const std::function<void(ID3D11Resource *, ID3D11Resource *)> &fn) {
+    if (!g_labOn || !g_menuMode || !g_labInOut || (void *)c != (void *)g_imm || !g_dev || !to || !from) return false;
+    if (g_layFrame != g_frame || !g_lab[0].lay) return false;
+    D3D11_TEXTURE2D_DESC sd = {}, bd = {};
+    ID3D11Texture2D *tex = nullptr;
+    if (SUCCEEDED(from->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex)) && tex) {
+        tex->GetDesc(&sd);
+        tex->Release();
+    }
+    if (sd.Width != g_layW || sd.Height != g_layH || sd.Format != g_layFmt) return false; // (not the game's target)
+    tex = nullptr;
+    if (SUCCEEDED(to->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex)) && tex) {
+        tex->GetDesc(&bd);
+        tex->Release();
+    }
+    g_layWantW = g_layW, g_layWantH = g_layH; // (as labOutput: the next frame's first flat draw is known by it)
+    if (!bd.Width || bd.SampleDesc.Count != 1 || !labOut(bd)) {
+        static unsigned told;
+        if (told < 3) {
+            ++told;
+            logf("lab: the output pass copies into a frame that is not plain (%u x %u) - the menu stays flat", bd.Width,
+                 bd.Height);
+        }
+        return false;
+    }
+    labCompose(c);
+    const float black[4] = {0, 0, 0, 1};
+    for (int e = 0; e < 2; ++e) {
+        c->ClearRenderTargetView(g_lab[e].outRtv, black);
+        fn(g_lab[e].out, g_lab[e].lay);
+    }
+    fn(to, g_lab[0].lay);
+    g_labOutFrame = g_frame;
+    static unsigned logged;
+    if (logged < 3) {
+        ++logged;
+        logf("lab: frame %u: %u flat draws; the output pass copies the game's target into the frame", g_frame, g_layN);
+    }
+    return true;
+}
+
 // main.cpp: a top-level label of the renderer's begins (null: it ends)
 void labLabel(const wchar_t *name) {
     g_labInOut = name && wcsncmp(name, L"output", 6) == 0;
