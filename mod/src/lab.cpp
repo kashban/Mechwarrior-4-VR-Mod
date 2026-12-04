@@ -731,7 +731,7 @@ static unsigned g_sigFrame, g_sigN = ~0u, g_sigSince; // when it was looked at, 
 static ID3D11Texture2D *g_sigTex;
 static UINT g_sigW, g_sigH;
 static const UINT LAB_SIG_W = 16, LAB_SIG_H = 12;
-static const float LAB_SIG_NEAR = 8.0f; // two looks so far apart at most are one screen
+static const float LAB_SIG_NEAR = 5.0f; // two looks so far apart at most are one screen (labFar)
 static bool g_labInMovie;
 static std::unordered_map<ID3D11BlendState *, ID3D11BlendState *> g_uiBlend;
 static const UINT LAB_GX = 448, LAB_GY = 336; // the relief's mesh
@@ -899,6 +899,24 @@ static float labOff(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b
     return (float)sum / (float)a.size();
 }
 
+// How far two looks are apart as screens: the mean over the three quarters of their cells that differ least. A
+// screen's own contents change - another map's picture, another tab, a list - and with all cells counted that
+// alone took a screen over the limit (seen: 7.6 to 8.4, the relief coming and going). Two screens differ nearly
+// everywhere (11 and more among the known ones), one screen with other contents in a few cells only.
+static float labFar(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+    const size_t n = a.size() / 3;
+    if (a.size() != b.size() || n < 4) return 255.0f;
+    std::vector<unsigned> d(n);
+    for (size_t i = 0; i < n; ++i)
+        d[i] = (unsigned)(abs((int)a[i * 3] - (int)b[i * 3]) + abs((int)a[i * 3 + 1] - (int)b[i * 3 + 1]) +
+                          abs((int)a[i * 3 + 2] - (int)b[i * 3 + 2]));
+    const size_t keep = n * 3 / 4;
+    std::nth_element(d.begin(), d.begin() + keep, d.end());
+    unsigned sum = 0;
+    for (size_t i = 0; i < keep; ++i) sum += d[i];
+    return (float)sum / (float)(keep * 3);
+}
+
 // The look of this frame's backdrop (stage 1): its picture made small - a few cells, each the mean of its part.
 // (What the game's textures hold does not tell a screen: the game fills them anew when a screen is come back to.)
 static bool labLook(ID3D11DeviceContext *c, std::vector<uint8_t> &sig) {
@@ -953,7 +971,7 @@ static void labScreen(ID3D11DeviceContext *c) {
     int best = -1;
     float off = 255.0f;
     for (size_t i = 0; i < g_screens.size(); ++i) {
-        const float o = labOff(sig, g_screens[i].sig);
+        const float o = labFar(sig, g_screens[i].sig);
         if (o < off) off = o, best = (int)i;
     }
     const int scr = off <= LAB_SIG_NEAR ? best : -1;
