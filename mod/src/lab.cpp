@@ -49,7 +49,13 @@ static int g_labState; // 0: not made yet, 1: ready, -1: failed
 // the menu as a relief (see below)
 static float g_labLayers = 1.0f;
 static float g_labTilt = 0.0f;  // degrees the mech is tipped, its top to the viewer (to try; it stands askew then)
-static float g_labView = 20.0f; // degrees the hangar's floor is looked down on where the mech stands
+// where the hangar's lines into the depth meet: so far above the picture's middle and to its right, in halves of it
+static float g_labHorizon = 0.25f, g_labVanishX = 0.38f;
+static float g_labSize = 0.5f;     // the mech's size against the game's
+static double g_labXSum;
+static float g_labX0, g_labFeet, g_labTop, g_labFeetNow, g_labTopNow; // the mech's parts, clip space, a frame late
+static bool g_labWas; // there was a mech in the frame before
+static unsigned g_labTold;
 static int g_labHead = 1;       // the eyes' own places count: what is behind the screen moves as the head does
 static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
@@ -76,13 +82,17 @@ void labReadIni() {
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
     GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"0", b, 64, ini.c_str());
     g_labTilt = (float)_wtof(b);
-    GetPrivateProfileStringW(L"vr", L"menu_3d_view", L"20", b, 64, ini.c_str());
-    g_labView = (float)_wtof(b);
+    GetPrivateProfileStringW(L"vr", L"menu_3d_horizon", L"0.25", b, 64, ini.c_str());
+    g_labHorizon = (float)_wtof(b);
+    GetPrivateProfileStringW(L"vr", L"menu_3d_vanish_x", L"0.38", b, 64, ini.c_str());
+    g_labVanishX = (float)_wtof(b);
+    GetPrivateProfileStringW(L"vr", L"menu_3d_size", L"0.5", b, 64, ini.c_str());
+    g_labSize = (float)_wtof(b);
     g_labHead = GetPrivateProfileIntW(L"vr", L"menu_3d_head", 1, ini.c_str());
     if (g_labOn)
         logf("lab: [vr] menu_3d - a menu's backdrop as a relief (depth %.2f), the MechLab's mech drawn for each eye "
-             "(depth %.2f, seen %.0f degrees from above, tipped %.0f)%s%s",
-             g_labLayers, g_labDepth, g_labView, g_labTilt, g_labHead ? "; the head's place counts" : "", g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
+             "(depth %.2f, size %.2f, the lines into the depth meet at %.2f %.2f, tipped %.0f)%s%s",
+             g_labLayers, g_labDepth, g_labSize, g_labVanishX, g_labHorizon, g_labTilt, g_labHead ? "; the head's place counts" : "", g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
 }
 
 // hooks.cpp: the game wrote a constant buffer anew (all of it)
@@ -225,13 +235,16 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
             }
             g_labW0 = g_labWN ? (float)(g_labWSum / g_labWN) : ((const float *)(data->second.data() + off))[15];
             g_labY0 = g_labWN ? (float)(g_labYSum / g_labWN) : 0.0f;
+            g_labX0 = g_labWN ? (float)(g_labXSum / g_labWN) : 0.0f;
+            g_labFeet = g_labFeetNow, g_labTop = g_labTopNow, g_labWas = g_labWN > 0;
+            g_labFeetNow = 1e30f, g_labTopNow = -1e30f;
             if (g_labLogged < 3) {
                 ++g_labLogged;
                 logf("lab: frame %u: the mech's parts are drawn for each eye (%u in the frame before; its middle %.2f "
                      "away, the depth %s at nothing)",
                      g_frame, g_labDraws, g_labW0, g_labFar > 0.5f ? "1" : "0");
             }
-            g_labWSum = 0, g_labYSum = 0, g_labWN = 0, g_labDraws = 0;
+            g_labWSum = 0, g_labYSum = 0, g_labXSum = 0, g_labWN = 0, g_labDraws = 0;
             g_labFrame = g_frame;
         }
     }
@@ -259,33 +272,62 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     const float w0 = g_labW0;
     const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
     labEyes();
-    // The matrix's rows are clip space's x, y, z, w. The mech tipped about its middle: its height (y over P11) and
-    // its distance (w) turned into one another. P11 is what the y row is longer by than the w row.
+    // The matrix's rows are clip space's x, y, z, w. P11 is what the y row is longer by than the w row; z goes
+    // with w (z = za w + zb).
     float g[16];
     memcpy(g, data->second.data() + off, 64);
+    const float lx = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
     const float ly = sqrtf(g[4] * g[4] + g[5] * g[5] + g[6] * g[6]), lw = sqrtf(g[12] * g[12] + g[13] * g[13] + g[14] * g[14]);
     const float p11 = lw > 1e-6f ? ly / lw : 0.0f;
-    const float yMid = p11 > 1e-6f ? g[7] / p11 : 0.0f;
+    const float za = lw > 1e-6f ? (g[8] * g[12] + g[9] * g[13] + g[10] * g[14]) / (lw * lw) : 0.0f;
+    const float zb = g[11] - za * g[15];
+    if (g_labDraws == 0 && g_frame % 45 == 0 && g_labTold < 8 && lw > 1e-6f && ly > 1e-6f) {
+        ++g_labTold;
+        logf("lab: frame %u: the mech's camera: forward (%.3f %.3f %.3f), up (%.3f %.3f %.3f) in the first part's own "
+             "space, P00 %.3f P11 %.3f; the mech's middle %.2f away at %.3f of the picture's half height, its parts "
+             "from %.3f to %.3f, to the side %.3f",
+             g_frame, g[12] / lw, g[13] / lw, g[14] / lw, g[4] / ly, g[5] / ly, g[6] / ly, lx / lw, p11, w0,
+             w0 > 1e-6f ? p11 * g_labY0 / w0 : 0.0f, w0 > 1e-6f ? g_labFeet / w0 : 0.0f, w0 > 1e-6f ? g_labTop / w0 : 0.0f,
+             w0 > 1e-6f ? g_labX0 / w0 : 0.0f);
+    }
     float t[16];
     memcpy(t, g, 64);
+    // The mech's size ([vr] menu_3d_size): the game draws it larger than the hangar's people and barrels say. Made
+    // smaller about the place it stands on - the lowest of its parts, in its middle.
+    float yMidNow = g_labY0; // (its middle's height, over P11)
+    if (g_labSize != 1.0f && g_labSize > 0.05f && g_labWas && p11 > 1e-6f) {
+        const float k = g_labSize, piv[4] = {g_labX0, g_labFeet, za * w0 + zb, w0};
+        for (int r = 0; r < 4; ++r) {
+            for (int i = 0; i < 4; ++i) t[r * 4 + i] = k * g[r * 4 + i];
+            t[r * 4 + 3] += (1 - k) * piv[r];
+        }
+        yMidNow = (g_labFeet + k * (p11 * g_labY0 - g_labFeet)) / p11;
+    }
+    // [vr] menu_3d_tilt: the mech tipped about its middle, its top to the viewer - its height (y over P11) and
+    // its distance (w) turned into one another. (Below 0: the game's camera, if it looks down, set straight.)
     if (g_labTilt != 0.0f && p11 > 1e-6f) {
         const float ang = g_labTilt * 3.14159265f / 180.0f, cs = cosf(ang), sn = sinf(ang);
-        const float za = lw > 1e-6f ? (g[8] * g[12] + g[9] * g[13] + g[10] * g[14]) / (lw * lw) : 0.0f; // z = za w + ..
+        float u[16];
+        memcpy(u, t, 64);
         for (int i = 0; i < 4; ++i) {
-            t[4 + i] = cs * g[4 + i] + sn * p11 * g[12 + i];
-            t[12 + i] = cs * g[12 + i] - sn / p11 * g[4 + i];
+            t[4 + i] = cs * u[4 + i] + sn * p11 * u[12 + i];
+            t[12 + i] = cs * u[12 + i] - sn / p11 * u[4 + i];
         }
-        t[7] += p11 * g_labY0 * (1 - cs) - sn * p11 * w0;
-        t[15] += w0 * (1 - cs) + sn * g_labY0;
-        for (int i = 0; i < 4; ++i) t[8 + i] = g[8 + i] + za * (t[12 + i] - g[12 + i]);
+        t[7] += p11 * yMidNow * (1 - cs) - sn * p11 * w0;
+        t[15] += w0 * (1 - cs) + sn * yMidNow;
+        for (int i = 0; i < 4; ++i) t[8 + i] = u[8 + i] + za * (t[12 + i] - u[12 + i]);
     }
-    // The hangar's picture is seen from a camera that stands high and looks straight ahead: its floor rises to
-    // the back, its uprights stay upright. The mech seen the same way: what is further away, higher in the
-    // picture - a shear, as an eye's step to the side is, and no turn (a tipped mech stands on the floor, but
-    // askew in the room). So much of it that the mech's middle is looked down on by [vr] menu_3d_view degrees;
-    // some of that the game's own camera does already, the mech being below its middle.
-    if (g_labView != 0.0f && p11 > 1e-6f && w0 > 1e-6f) {
-        const float sv = max(tanf(g_labView * 3.14159265f / 180.0f) * p11 + p11 * g_labY0 / w0, 0.0f);
+    // The hangar's picture is that of a camera that looks straight ahead from high up and from the left of where
+    // the mech stands: its floor rises to the back, its uprights stay upright, and its lines into the depth meet
+    // in a point above and to the right of the picture's middle. The game's camera for the mech looks straight
+    // ahead as well (measured: no pitch), but its lines meet in the picture's middle - so the mech was seen from
+    // another side than the room it stands in. It is drawn the room's way now: what is further away comes to lie
+    // higher and further right (a shear, as an eye's step to the side is, and no turn), by so much that what is
+    // endlessly far lies where the hangar's lines meet: [vr] menu_3d_vanish_x and menu_3d_horizon, in halves
+    // of the picture from its middle.
+    if (g_labHorizon != 0.0f || g_labVanishX != 0.0f) {
+        const float sx = g_labVanishX, sv = g_labHorizon;
+        t[0] += sx * t[12], t[1] += sx * t[13], t[2] += sx * t[14], t[3] += sx * (t[15] - w0);
         t[4] += sv * t[12], t[5] += sv * t[13], t[6] += sv * t[14], t[7] += sv * (t[15] - w0);
     }
     std::vector<uint8_t> v;
@@ -311,7 +353,8 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     c->VSSetConstantBuffers(slot, 1, &game);
     if (both) c->PSSetConstantBuffers(slot, 1, &game);
     c->OMSetRenderTargets(1, &rt, ds);
-    g_labWSum += g[15], g_labYSum += yMid, ++g_labWN, ++g_labDraws;
+    g_labWSum += g[15], g_labYSum += p11 > 1e-6f ? g[7] / p11 : 0.0f, g_labXSum += g[3], ++g_labWN, ++g_labDraws;
+    g_labFeetNow = min(g_labFeetNow, g[7]), g_labTopNow = max(g_labTopNow, g[7]);
     if (ps) ps->Release();
     rt->Release();
     ds->Release();
