@@ -56,10 +56,28 @@ bool ofGroup(float4 c, int2 p) {
             return true;
     return false;
 }
-bool ofGroup(float4 c, float2 uv) {
+// Small red boxes at the cross-hair's very middle (seen where it lies on a building's edge, a tree: one for each
+// thing under it, half transparent, some 24 x 30 pixels, a few pixels off the middle). They are the cross-hair's
+// as well: left in the HUD's image they kept their size and stood in the small cross-hair as large as a third
+// of it. A mark's pixel near the middle whose run of mark pixels ends within 40 pixels to all four sides.
+bool ofAim(float4 c, int2 p) {
     uint w, h;
     t.GetDimensions(w, h);
-    return ofGroup(c, int2(uv * float2(w, h)));
+    if (!ofMark(c) || 4 * abs(2 * p.x - (int)w) > (int)w || 3 * abs(2 * p.y - (int)h) > (int)h) return false;
+    static const int2 dir[4] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1)};
+    for (int d = 0; d < 4; ++d) {
+        bool ends = false;
+        for (int k = 2; k <= 40 && !ends; k += 2) ends = !ofMark(t.Load(int3(p + k * dir[d], 0)));
+        if (!ends) return false;
+    }
+    return true;
+}
+// (what is red and yet the cross-hair's)
+bool own(float4 c, int2 p) { return ofGroup(c, p) || ofAim(c, p); }
+bool own(float4 c, float2 uv) {
+    uint w, h;
+    t.GetDimensions(w, h);
+    return own(c, int2(uv * float2(w, h)));
 }
 // in a green box (or a group's red one): its colour to the left and to the right, at most 48 pixels away. (The dark inside of a mark is dark
 // and opaque too: taken for a digit, it showed in the cross-hair's image as a dark ring that went with the mark.)
@@ -78,7 +96,7 @@ bool inGreen(float2 uv) {
 bool whole(float4 c, float2 uv) {
     bool yellow = uv.y < 0.28 && c.r > 0.35 && c.g > 0.35 && c.b < 0.5 * min(c.r, c.g);
     bool dark = max(c.r, max(c.g, c.b)) < 0.12 && c.a > 0.5;
-    return yellow || ofGroup(c, uv) || (dark && inGreen(uv));
+    return yellow || own(c, uv) || (dark && inGreen(uv));
 }
 // white and grey (a menu of the game's over the middle, its texts): neither the cross-hair nor a mark - it stays
 // where it is, whole. Split, it fell apart into green and purple.
@@ -109,7 +127,7 @@ float4 across(float2 uv) {
     for (int k = 1; k <= 24; ++k) {
         for (int d = 0; d < 2; ++d) {
             float4 a = t.Load(int3(p + k * dir[d], 0)), b = t.Load(int3(p - k * dir[d], 0));
-            if (ofMark(a) && ofMark(b) && !ofGroup(a, p + k * dir[d]) && !ofGroup(b, p - k * dir[d])) return 0.5 * (a + b);
+            if (ofMark(a) && ofMark(b) && !own(a, p + k * dir[d]) && !own(b, p - k * dir[d])) return 0.5 * (a + b);
         }
     }
     return float4(0, 0, 0, 0);
@@ -117,7 +135,7 @@ float4 across(float2 uv) {
 float4 ps_rest(V i) : SV_Target {
     float4 c = at(i.uv);
     if (grey(c)) return out4(c, i.lin);
-    if (ofMark(c) && !ofGroup(c, i.uv)) return out4(c, i.lin);
+    if (ofMark(c) && !own(c, i.uv)) return out4(c, i.lin);
     if (whole(c, i.uv) || ofCross(c)) {
         float4 f = across(i.uv);
         return f.a > 0.001 ? out4(f, i.lin) : float4(0, 0, 0, 0);
