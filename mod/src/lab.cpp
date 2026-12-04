@@ -1050,7 +1050,11 @@ static ID3D11BlendState *labUiBlend(ID3D11BlendState *game) {
     game->GetDesc(&d);
     ID3D11BlendState *twin = nullptr;
     if (d.RenderTarget[0].BlendEnable) {
-        d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE, d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        // (a draw that only adds its light - a glow, black where it has none - covers nothing: what lies behind
+        // the picture still shows there)
+        const bool light = d.RenderTarget[0].DestBlend == D3D11_BLEND_ONE && d.RenderTarget[0].BlendOp == D3D11_BLEND_OP_ADD;
+        d.RenderTarget[0].SrcBlendAlpha = light ? D3D11_BLEND_ZERO : D3D11_BLEND_ONE;
+        d.RenderTarget[0].DestBlendAlpha = light ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
         d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
         d.RenderTarget[0].RenderTargetWriteMask |= D3D11_COLOR_WRITE_ENABLE_ALPHA;
         g_dev->CreateBlendState(&d, &twin);
