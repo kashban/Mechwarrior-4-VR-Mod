@@ -581,9 +581,12 @@ static bool labOut(const D3D11_TEXTURE2D_DESC &bd) {
 // side. The depth maps are made for a screen's art so that all that is read and worked - texts, buttons, lists -
 // lies in the screen's plane, and the art around it leads up to it: a frame set back, a button raised to it, a
 // hangar far behind.
-// A depth map is a file of the screen's own, mw4vr_menu\<key>_<stage>.pgm in the game's folder (the key: what
-// the textures of the screen's art hold; a stage without a file stays flat). [vr] menu_3d_dump=1 writes each
-// screen's stages there as pictures (<key>_s<stage>.bmp), for the depth maps to be made from. The renderer's
+// A depth map is a file of the screen's own, mw4vr_menu\<name>_<stage>.pgm in the game's folder (a stage without
+// a file stays flat). A screen is known by its look: <name>_sig.ppm beside the maps is its backdrop's picture
+// made small, and a frame whose backdrop looks the same is that screen - whatever the game's textures hold,
+// for the game fills them anew each time a screen is come back to. [vr] menu_3d_dump=1 writes each screen that
+// is not known yet there - its look and its stages as pictures (<name>_s<stage>.bmp), for the depth maps to be
+// made from. The renderer's
 // output pass (gamma, into the frame) is made for each eye's picture, and those are what the headset's eyes
 // get; the window on the desktop shows the left eye's.
 // ---------------------------------------------------------------------------------------------
@@ -591,6 +594,7 @@ struct LabPic {
     ID3D11Texture2D *tex;
     ID3D11RenderTargetView *rtv;
     ID3D11ShaderResourceView *srv;
+    ID3D11ShaderResourceView *all; // (a stage's: with its smaller pictures, for its look)
 };
 static const int LAB_STAGES = 3;
 static LabPic g_stage[LAB_STAGES];
@@ -605,29 +609,44 @@ struct LabDepth {
 };
 static LabDepth g_dep[LAB_STAGES];
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
-static uint64_t g_layKey, g_depKey = ~0ull;     // this frame's screen; the screen the depth map was looked up for
-static bool g_layKeyed, g_layMechSeen;          // this frame: its screen is known; its mech has been drawn
-static void *g_laySet[16];                      // the textures the key was made of
-static unsigned g_layKeySince;                  // the frame the key has been the same since
+static bool g_layMechSeen; // this frame: its mech has been drawn
+struct LabScreen {
+    std::wstring name;
+    std::vector<uint8_t> sig; // its look: LAB_SIG_W x LAB_SIG_H cells of red, green, blue
+};
+static std::vector<LabScreen> g_screens;
+static bool g_screensRead;
+static int g_scr = -1, g_depScr = -2; // this frame's screen (-1: not known); the one the depth maps are of
+static std::vector<uint8_t> g_sig;    // the look last seen to change
+static unsigned g_sigFrame, g_sigN = ~0u, g_sigSince; // when it was looked at, with how many draws; unchanged since
+static ID3D11Texture2D *g_sigTex;
+static UINT g_sigW, g_sigH;
+static const UINT LAB_SIG_W = 16, LAB_SIG_H = 12;
+static const float LAB_SIG_NEAR = 8.0f; // two looks so far apart at most are one screen
 static bool g_labInMovie;
 static std::unordered_map<ID3D11BlendState *, ID3D11BlendState *> g_uiBlend;
-static const UINT LAB_GX = 320, LAB_GY = 240; // the relief's mesh
+static const UINT LAB_GX = 448, LAB_GY = 336; // the relief's mesh
 
 static void labPicDrop(LabPic &p) {
     if (p.rtv) p.rtv->Release();
     if (p.srv) p.srv->Release();
+    if (p.all) p.all->Release();
     if (p.tex) p.tex->Release();
-    p.rtv = nullptr, p.srv = nullptr, p.tex = nullptr;
+    p.rtv = nullptr, p.srv = nullptr, p.all = nullptr, p.tex = nullptr;
 }
 
-static bool labPicMake(LabPic &p, const D3D11_TEXTURE2D_DESC &td, DXGI_FORMAT view) {
+static bool labPicMake(LabPic &p, D3D11_TEXTURE2D_DESC td, DXGI_FORMAT view, bool mips) {
     D3D11_RENDER_TARGET_VIEW_DESC rv = {};
     rv.Format = view, rv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
     sv.Format = view, sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, sv.Texture2D.MipLevels = 1;
+    D3D11_SHADER_RESOURCE_VIEW_DESC av = sv;
+    av.Texture2D.MipLevels = (UINT)-1;
+    if (mips) td.MipLevels = 0, td.MiscFlags |= D3D11_RESOURCE_MISC_GENERATE_MIPS;
     return SUCCEEDED(g_dev->CreateTexture2D(&td, nullptr, &p.tex)) &&
            SUCCEEDED(g_dev->CreateRenderTargetView(p.tex, &rv, &p.rtv)) &&
-           SUCCEEDED(g_dev->CreateShaderResourceView(p.tex, &sv, &p.srv));
+           SUCCEEDED(g_dev->CreateShaderResourceView(p.tex, &sv, &p.srv)) &&
+           (!mips || SUCCEEDED(g_dev->CreateShaderResourceView(p.tex, &av, &p.all)));
 }
 
 static bool labLayers(UINT w, UINT h, DXGI_FORMAT fmt, DXGI_FORMAT view) {
@@ -649,10 +668,10 @@ static bool labLayers(UINT w, UINT h, DXGI_FORMAT fmt, DXGI_FORMAT view) {
     zd.Format = DXGI_FORMAT_D32_FLOAT, zd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     bool ok = SUCCEEDED(g_dev->CreateTexture2D(&zd, nullptr, &g_layZ)) &&
               SUCCEEDED(g_dev->CreateDepthStencilView(g_layZ, nullptr, &g_layZv));
-    for (LabPic &st : g_stage) ok = ok && labPicMake(st, td, view);
+    for (int st = 0; st < LAB_STAGES; ++st) ok = ok && labPicMake(g_stage[st], td, view, st == 1);
     for (LabEye &e : g_lab) {
         LabPic p = {};
-        ok = ok && labPicMake(p, td, view);
+        ok = ok && labPicMake(p, td, view, false);
         e.lay = p.tex, e.layRtv = p.rtv, e.laySrv = p.srv;
     }
     if (!ok) {
@@ -703,72 +722,145 @@ static bool labSave(ID3D11DeviceContext *c, ID3D11Texture2D *t, const std::wstri
     return ok;
 }
 
-// The screen a frame shows, as a number: what the textures of its backdrop's first draw hold. (Read back only
-// when other textures are bound there than in the frame before - a menu's screen has changed.)
-static void labKey(ID3D11DeviceContext *c) {
-    ID3D11ShaderResourceView *in[LAB_SLOTS] = {};
-    c->PSGetShaderResources(0, LAB_SLOTS, in);
-    void *set[16] = {};
-    ID3D11Texture2D *tex[16] = {};
-    int n = 0;
-    for (ID3D11ShaderResourceView *v : in) {
-        if (!v) continue;
-        ID3D11Resource *r = nullptr;
-        v->GetResource(&r);
-        ID3D11Texture2D *t = nullptr;
-        if (n < 16 && r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&t)) && t) {
-            D3D11_TEXTURE2D_DESC d;
-            t->GetDesc(&d);
-            // (a picture of the game's files: not a target, not written anew each frame)
-            if (!(d.BindFlags & D3D11_BIND_RENDER_TARGET) && d.Usage != D3D11_USAGE_DYNAMIC && d.Width <= 2048 &&
-                d.Height <= 2048 && d.SampleDesc.Count == 1)
-                set[n] = r, tex[n++] = t;
-            else
-                t->Release();
+// A grey or coloured picture of a file (PGM "P5" or PPM "P6", 8 bits). A comment may say
+// "#mw4vr far=<metres> mech=<0..1>".
+static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::vector<uint8_t> &px, float *farZ,
+                   float *mech) {
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    char line[256];
+    int got = 0, val[3] = {};
+    const bool head = fgets(line, sizeof line, f) && line[0] == 'P' && line[1] == kind;
+    while (head && got < 3 && fgets(line, sizeof line, f)) {
+        if (line[0] == '#') {
+            if (const char *t = strstr(line, "far="))
+                if (farZ) *farZ = (float)atof(t + 4);
+            if (const char *t = strstr(line, "mech="))
+                if (mech) *mech = (float)atof(t + 5);
+            continue;
         }
-        if (r) r->Release();
-        v->Release();
-    }
-    g_layKeyed = true;
-    if (memcmp(set, g_laySet, sizeof set) != 0) {
-        memcpy(g_laySet, set, sizeof set);
-        uint64_t key = 1469598103934665603ull;
-        for (int i = 0; i < n; ++i) {
-            D3D11_TEXTURE2D_DESC d;
-            tex[i]->GetDesc(&d);
-            const uint32_t head[3] = {d.Width, d.Height, (uint32_t)d.Format};
-            for (size_t k = 0; k < sizeof head; ++k) key = (key ^ ((const uint8_t *)head)[k]) * 1099511628211ull;
-            const bool plain = d.Format == DXGI_FORMAT_B8G8R8A8_UNORM || d.Format == DXGI_FORMAT_B8G8R8X8_UNORM ||
-                               d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
-                               d.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-            if (!plain) continue;
-            D3D11_TEXTURE2D_DESC sd = d;
-            sd.MipLevels = 1, sd.ArraySize = 1;
-            sd.Usage = D3D11_USAGE_STAGING, sd.BindFlags = 0, sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ, sd.MiscFlags = 0;
-            ID3D11Texture2D *st = nullptr;
-            if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &st)) || !st) continue;
-            c->CopySubresourceRegion(st, 0, 0, 0, 0, tex[i], 0, nullptr);
-            D3D11_MAPPED_SUBRESOURCE mp;
-            if (SUCCEEDED(c->Map(st, 0, D3D11_MAP_READ, 0, &mp))) {
-                for (UINT y = 0; y < d.Height; y += 4) { // (every fourth row tells one picture from another)
-                    const uint8_t *row = (const uint8_t *)mp.pData + (size_t)y * mp.RowPitch;
-                    for (UINT x = 0; x < d.Width * 4; ++x) key = (key ^ row[x]) * 1099511628211ull;
-                }
-                c->Unmap(st, 0);
-            }
-            st->Release();
+        char *t = line;
+        while (got < 3) {
+            char *e = t;
+            const long v = strtol(t, &e, 10);
+            if (e == t) break;
+            val[got++] = (int)v, t = e;
         }
-        if (key != g_layKey) g_layKeySince = g_frame;
-        g_layKey = key;
     }
-    for (int i = 0; i < n; ++i) tex[i]->Release();
+    px.clear();
+    if (head && got == 3 && val[0] > 0 && val[1] > 0 && val[0] <= 4096 && val[1] <= 4096 && val[2] == 255) {
+        w = (UINT)val[0], h = (UINT)val[1];
+        px.resize((size_t)w * h * (kind == '6' ? 3 : 1));
+        if (fread(px.data(), 1, px.size(), f) != px.size()) px.clear();
+    }
+    fclose(f);
+    return !px.empty();
 }
 
-// the screen's depth maps: mw4vr_menu\<key>_<stage>.pgm (grey, 8 bits; a comment may say
-// "#mw4vr far=<metres> mech=<0..1>")
+// The screens that are known: mw4vr_menu\<name>_sig.ppm is a screen's look, <name>_<stage>.pgm are its depth maps.
+static void labScreens() {
+    g_screensRead = true;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((g_dir + L"mw4vr_menu\\*_sig.ppm").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        LabScreen s;
+        s.name = fd.cFileName;
+        s.name.resize(s.name.size() - 8); // "_sig.ppm"
+        UINT w = 0, ht = 0;
+        if (labPnm(g_dir + L"mw4vr_menu\\" + fd.cFileName, '6', w, ht, s.sig, nullptr, nullptr) && w == LAB_SIG_W &&
+            ht == LAB_SIG_H)
+            g_screens.push_back(s);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm)", (unsigned)g_screens.size());
+}
+
+// how far two looks are apart: the mean of their bytes' differences
+static float labOff(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+    if (a.size() != b.size() || a.empty()) return 255.0f;
+    unsigned sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += (unsigned)abs((int)a[i] - (int)b[i]);
+    return (float)sum / (float)a.size();
+}
+
+// The look of this frame's backdrop (stage 1): its picture made small - a few cells, each the mean of its part.
+// (What the game's textures hold does not tell a screen: the game fills them anew when a screen is come back to.)
+static bool labLook(ID3D11DeviceContext *c, std::vector<uint8_t> &sig) {
+    if (!g_stage[1].all || g_layFmt != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
+    c->GenerateMips(g_stage[1].all);
+    UINT lv = 0, w = g_layW, h = g_layH;
+    while (w >= 4 * LAB_SIG_W) w = max(w / 2, 1u), h = max(h / 2, 1u), ++lv;
+    if (w < LAB_SIG_W || h < LAB_SIG_H) return false;
+    if (!g_sigTex || g_sigW != w || g_sigH != h) {
+        if (g_sigTex) g_sigTex->Release();
+        g_sigTex = nullptr;
+        D3D11_TEXTURE2D_DESC sd = {};
+        sd.Width = w, sd.Height = h, sd.MipLevels = 1, sd.ArraySize = 1, sd.Format = g_layFmt, sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING, sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_sigTex)) || !g_sigTex) return false;
+        g_sigW = w, g_sigH = h;
+    }
+    c->CopySubresourceRegion(g_sigTex, 0, 0, 0, 0, g_stage[1].tex, lv, nullptr);
+    D3D11_MAPPED_SUBRESOURCE mp;
+    if (FAILED(c->Map(g_sigTex, 0, D3D11_MAP_READ, 0, &mp))) return false;
+    sig.assign((size_t)LAB_SIG_W * LAB_SIG_H * 3, 0);
+    for (UINT cy = 0; cy < LAB_SIG_H; ++cy)
+        for (UINT cx = 0; cx < LAB_SIG_W; ++cx) {
+            const UINT x0 = cx * w / LAB_SIG_W, x1 = (cx + 1) * w / LAB_SIG_W;
+            const UINT y0 = cy * h / LAB_SIG_H, y1 = (cy + 1) * h / LAB_SIG_H;
+            unsigned sum[3] = {};
+            for (UINT y = y0; y < y1; ++y) {
+                const uint8_t *row = (const uint8_t *)mp.pData + (size_t)y * mp.RowPitch;
+                for (UINT x = x0; x < x1; ++x)
+                    for (int k = 0; k < 3; ++k) sum[k] += row[x * 4 + 2 - k]; // (red first)
+            }
+            const unsigned n = (x1 - x0) * (y1 - y0);
+            for (int k = 0; k < 3; ++k) sig[((size_t)cy * LAB_SIG_W + cx) * 3 + k] = (uint8_t)((sum[k] + n / 2) / n);
+        }
+    c->Unmap(g_sigTex, 0);
+    return true;
+}
+
+// Which screen this frame shows: looked at when its draws are other than the frame's before, and now and then.
+static void labScreen(ID3D11DeviceContext *c) {
+    if (!g_screensRead) labScreens();
+    if (!g_stageUsed[1]) { // (a frame with nothing but a film or texts)
+        g_scr = -1, g_sigN = ~0u;
+        return;
+    }
+    if (g_sigN == g_layN && g_frame - g_sigFrame < 8) return;
+    g_sigN = g_layN, g_sigFrame = g_frame;
+    std::vector<uint8_t> sig;
+    if (!labLook(c, sig)) return;
+    const bool moved = labOff(sig, g_sig) > 2.0f;
+    if (moved) g_sig = sig, g_sigSince = g_frame;
+    int best = -1;
+    float off = 255.0f;
+    for (size_t i = 0; i < g_screens.size(); ++i) {
+        const float o = labOff(sig, g_screens[i].sig);
+        if (o < off) off = o, best = (int)i;
+    }
+    const int scr = off <= LAB_SIG_NEAR ? best : -1;
+    static unsigned told;
+    if (scr != g_scr && scr >= 0)
+        logf("lab: frame %u: the screen is %ls (its look off by %.1f)", g_frame, g_screens[scr].name.c_str(), off);
+    else if (scr < 0 && (moved || g_scr >= 0) && told < 60) {
+        ++told;
+        if (best >= 0)
+            logf("lab: frame %u: a screen that is not known - it stays flat (the nearest: %ls, its look off by %.1f)",
+                 g_frame, g_screens[best].name.c_str(), off);
+        else
+            logf("lab: frame %u: a screen that is not known - it stays flat", g_frame);
+    }
+    g_scr = scr;
+}
+
+// the screen's depth maps: mw4vr_menu\<name>_<stage>.pgm (grey, 8 bits: white in the screen's plane, black "far"
+// metres behind it)
 static void labDepth() {
-    if (g_depKey == g_layKey && g_dep[0].srv) return;
-    g_depKey = g_layKey;
+    if (g_depScr == g_scr && g_dep[0].srv) return;
+    g_depScr = g_scr;
     g_depMech = 0.5f;
     int found = 0;
     for (int st = 0; st < LAB_STAGES; ++st) {
@@ -776,41 +868,15 @@ static void labDepth() {
         if (dp.srv) dp.srv->Release();
         if (dp.tex) dp.tex->Release();
         dp.srv = nullptr, dp.tex = nullptr, dp.have = false, dp.farZ = 1.5f;
-        wchar_t name[64];
-        swprintf(name, 64, L"mw4vr_menu\\%016llx_%d.pgm", (unsigned long long)g_layKey, st);
         std::vector<uint8_t> px;
         UINT w = 0, h = 0;
-        FILE *f = nullptr;
-        if (_wfopen_s(&f, (g_dir + name).c_str(), L"rb") == 0 && f) {
-            char line[256];
-            int got = 0, val[3] = {};
-            const bool p5 = fgets(line, sizeof line, f) && line[0] == 'P' && line[1] == '5';
-            while (p5 && got < 3 && fgets(line, sizeof line, f)) {
-                if (line[0] == '#') {
-                    if (const char *t = strstr(line, "far=")) dp.farZ = (float)atof(t + 4);
-                    if (const char *t = strstr(line, "mech=")) g_depMech = (float)atof(t + 5);
-                    continue;
-                }
-                char *t = line;
-                while (got < 3) {
-                    char *e = t;
-                    const long v = strtol(t, &e, 10);
-                    if (e == t) break;
-                    val[got++] = (int)v, t = e;
-                }
-            }
-            if (p5 && got == 3 && val[0] > 0 && val[1] > 0 && val[0] <= 4096 && val[1] <= 4096 && val[2] == 255) {
-                w = (UINT)val[0], h = (UINT)val[1];
-                px.resize((size_t)w * h);
-                if (fread(px.data(), 1, px.size(), f) != px.size()) px.clear();
-            }
-            fclose(f);
-            dp.have = !px.empty();
+        if (g_scr >= 0) {
+            const std::wstring &name = g_screens[g_scr].name;
+            dp.have = labPnm(g_dir + L"mw4vr_menu\\" + name + L"_" + std::to_wstring(st) + L".pgm", '5', w, h, px, &dp.farZ,
+                             &g_depMech);
             if (dp.have)
-                logf("lab: screen %016llx, stage %d: a depth map of %u x %u, black %.2f m behind the screen",
-                     (unsigned long long)g_layKey, st, w, h, dp.farZ), ++found;
-            else
-                logf("lab: %ls is no depth map (P5, 8 bits)", name);
+                logf("lab: screen %ls, stage %d: a depth map of %u x %u, black %.2f m behind the screen", name.c_str(), st,
+                     w, h, dp.farZ), ++found;
         }
         if (px.empty()) px.assign(1, 255), w = h = 1; // (all in the screen's plane)
         D3D11_TEXTURE2D_DESC td = {};
@@ -820,9 +886,43 @@ static void labDepth() {
         if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
-    if (!found)
-        logf("lab: screen %016llx has no depth maps (mw4vr_menu\\%016llx_<stage>.pgm) - it stays flat",
-             (unsigned long long)g_layKey, (unsigned long long)g_layKey);
+    if (g_scr >= 0 && !found)
+        logf("lab: screen %ls has no depth maps (mw4vr_menu\\%ls_<stage>.pgm) - it stays flat",
+             g_screens[g_scr].name.c_str(), g_screens[g_scr].name.c_str());
+}
+
+// [vr] menu_3d_dump: a screen's pictures as files, once it has stood for a moment - a screen not known yet under a
+// name made of its look, with that look beside them (2: a known screen's pictures too, anew)
+static void labDump(ID3D11DeviceContext *c) {
+    if (!g_labDump || !g_stageUsed[1] || g_sig.empty() || g_frame - g_sigSince != 45) return;
+    if (g_scr >= 0 && g_labDump < 2) return;
+    CreateDirectoryW((g_dir + L"mw4vr_menu").c_str(), nullptr);
+    std::wstring name;
+    bool ok = true;
+    if (g_scr >= 0)
+        name = g_screens[g_scr].name;
+    else {
+        uint64_t key = 1469598103934665603ull;
+        for (uint8_t b : g_sig) key = (key ^ b) * 1099511628211ull;
+        wchar_t hex[20];
+        swprintf(hex, 20, L"%016llx", (unsigned long long)key);
+        name = hex;
+        FILE *f = nullptr;
+        ok = _wfopen_s(&f, (g_dir + L"mw4vr_menu\\" + name + L"_sig.ppm").c_str(), L"wb") == 0 && f;
+        if (f) {
+            fprintf(f, "P6\n%u %u\n255\n", LAB_SIG_W, LAB_SIG_H);
+            fwrite(g_sig.data(), 1, g_sig.size(), f);
+            fclose(f);
+        }
+        LabScreen s;
+        s.name = name, s.sig = g_sig;
+        g_screens.push_back(s);
+    }
+    for (int st = 0; st < LAB_STAGES; ++st)
+        if (g_stageUsed[st])
+            ok = labSave(c, g_stage[st].tex, g_dir + L"mw4vr_menu\\" + name + L"_s" + std::to_wstring(st) + L".bmp") && ok;
+    logf("lab: screen %ls: its stages %s (mw4vr_menu)", name.c_str(),
+         ok ? "are written as pictures" : "could not be written");
 }
 
 // the game's blend for a draw into the picture of what is worked: the colours as the game blends them, and how
@@ -866,14 +966,13 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
             c->ClearRenderTargetView(g_stage[st].rtv, none);
             g_stageUsed[st] = false;
         }
-        g_layN = 0, g_layKeyed = false, g_layMechSeen = false;
+        g_layN = 0, g_layMechSeen = false;
         g_layFrame = g_frame;
     }
     // (the game's target is known by its size and kind: the renderer has more than one of them in a frame)
     if (td.Width != g_layW || td.Height != g_layH || td.Format != g_layFmt) return false;
     if (g_labFrame == g_frame) g_layMechSeen = true; // (the mech's parts have been drawn by now)
     const int stage = g_labInMovie ? 0 : (g_inHud || g_layMechSeen) ? 2 : 1;
-    if (stage == 1 && !g_layKeyed) labKey(c);
     g_stageUsed[stage] = true;
     fn();
     ID3D11RenderTargetView *oRT[8] = {};
@@ -901,7 +1000,7 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
 static void labCompose(ID3D11DeviceContext *c) {
     if (!g_labState) g_labState = labCreate() ? 1 : -1;
     if (g_labState < 0) return;
-    if (!g_layKeyed) g_layKey = 0; // (a frame with nothing but a film or texts)
+    labScreen(c);
     labDepth();
     for (const LabDepth &dp : g_dep)
         if (!dp.srv) return;
@@ -1047,25 +1146,7 @@ static void labCompose(ID3D11DeviceContext *c) {
     if (oSam) oSam->Release();
     if (oVsSam) oVsSam->Release();
 
-    // [vr] menu_3d_dump: a screen's pictures as files, once it has stood for a moment
-    if (g_labDump && g_layKeyed && g_frame - g_layKeySince == 45) {
-        CreateDirectoryW((g_dir + L"mw4vr_menu").c_str(), nullptr);
-        wchar_t name[80];
-        int first = -1;
-        for (int st = LAB_STAGES - 1; st >= 0; --st)
-            if (g_stageUsed[st]) first = st;
-        swprintf(name, 80, L"mw4vr_menu\\%016llx_s%d.bmp", (unsigned long long)g_layKey, max(first, 0));
-        if (first >= 0 && (g_labDump > 1 || GetFileAttributesW((g_dir + name).c_str()) == INVALID_FILE_ATTRIBUTES)) {
-            bool ok = true;
-            for (int st = 0; st < LAB_STAGES; ++st) {
-                if (!g_stageUsed[st]) continue;
-                swprintf(name, 80, L"mw4vr_menu\\%016llx_s%d.bmp", (unsigned long long)g_layKey, st);
-                ok = labSave(c, g_stage[st].tex, g_dir + name) && ok;
-            }
-            logf("lab: screen %016llx: its stages %s (mw4vr_menu)", (unsigned long long)g_layKey,
-                 ok ? "are written as pictures" : "could not be written");
-        }
-    }
+    labDump(c);
 }
 
 // the renderer's output pass, the game's target into the frame: made for each eye's picture, into that eye's
@@ -1153,8 +1234,7 @@ static bool labOutput(ID3D11DeviceContext *c, ID3D11Resource *res, const std::fu
         static unsigned logged;
         if (logged < 3) {
             ++logged;
-            logf("lab: frame %u: %u flat draws, screen %016llx; the output pass reads the game's target in slot %d",
-                 g_frame, g_layN, (unsigned long long)g_layKey, slot);
+            logf("lab: frame %u: %u flat draws; the output pass reads the game's target in slot %d", g_frame, g_layN, slot);
         }
     }
     for (ID3D11ShaderResourceView *v : in)
