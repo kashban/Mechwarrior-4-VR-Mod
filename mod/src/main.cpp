@@ -99,6 +99,7 @@ static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR 
         }
     }
     if (s->depth == 0 && !s->deferred) {
+        if (g_labOn) labLabel(name);
         g_inHud = name && wcsncmp(name, HK_LBL_HUD, 8) == 0;
         if (g_inHud) hudBegin((ID3D11DeviceContext *)s->self);
         if (g_inHud && (hudShift() != 0 || hudWideNow())) applyViewports((ID3D11DeviceContext *)s->self, s, true);
@@ -157,6 +158,7 @@ static INT STDMETHODCALLTYPE H_EndEvent(ID3DUserDefinedAnnotation *a) {
         if (g_inHud && (hudShift() != 0 || hudWideNow())) applyViewports((ID3D11DeviceContext *)s->self, s, false);
         if (g_inHud) hudEnd((ID3D11DeviceContext *)s->self);
         g_inHud = false;
+        if (g_labOn) labLabel(nullptr);
     }
     return ORIG(PFN_End, a, VT_Ann_EndEvent)(a);
 }

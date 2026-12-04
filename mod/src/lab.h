@@ -2,6 +2,8 @@
 #ifndef MW4VR_LAB_H
 #define MW4VR_LAB_H
 
+#include <functional>
+
 // [vr] menu_3d: 1 = the MechLab's mech is drawn for each eye and stands in the menu's screen with depth (a trial;
 // on the mod's own way, [vr] api=0)
 extern int g_labOn;
@@ -12,9 +14,15 @@ void labCbData(ID3D11Resource *r, const void *p, UINT sz);
 // images by fn; the game's own draw is left out
 typedef void(STDMETHODCALLTYPE *LabDrawFn)(ID3D11DeviceContext *, UINT, UINT, INT);
 bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d);
-// vr.cpp, as a menu's frame goes into an eye's image: the picture to take
-ID3D11Texture2D *labEye(ID3D11DeviceContext *c, int eye, ID3D11Texture2D *bb);
-// ... and after both: the window on the desktop shows the left eye's
-void labWindow(ID3D11DeviceContext *c, ID3D11Texture2D *bb);
+// draws.cpp, before a flat draw of the game's while a frame is captured (mw4vr_capture.txt): what it draws with,
+// into the capture's file. args: the indirect draw's buffer (null: a and b are the vertices' count and start)
+void labCensus(ID3D11DeviceContext *c, const char *kind, ID3D11Buffer *args, UINT a, UINT b);
+// main.cpp: a top-level label of the renderer's begins (null: it ends)
+void labLabel(const wchar_t *name);
+// draws.cpp, in place of a flat draw of the game's in a menu (fn makes that draw): true - it was made here, for
+// the game and once more for each eye, to the side as its place in the frame's order says (the menu in layers)
+bool labFlat(ID3D11DeviceContext *c, const std::function<void()> &fn);
+// vr.cpp, as a menu's frame goes into an eye's image: the picture to take (the frame, or the eye's own)
+ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb);
 
 #endif // MW4VR_LAB_H

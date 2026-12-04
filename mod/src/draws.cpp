@@ -390,6 +390,7 @@ template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, U
         return;
     }
     if ((void *)c == (void *)g_imm) rpWork("Draw");
+    if (g_labOn && g_cap) labCensus(c, "Draw", nullptr, a, b);
     rpRingFeed(c, 1);
     ++g_m5AllDraws;
     if (eyeHidden(c)) return;
@@ -398,7 +399,7 @@ template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, U
     int ck = sw && mechMeasuring() ? mechDraw(c, false, a, b, 0, g_camPassEye == 0) : 0;
     if (sw && g_mw5On) mw5Draw(c, (Mw5PFN_DrawIdx)g_tr[SL_DRAWIDX][V], ck);
     bool hw = hudWidePre(c);
-    {
+    if (!g_labOn || !labFlat(c, [&] { ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b); })) {
         PerfScope perfD3d(PF_D3D);
         ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b);
     }
@@ -501,11 +502,13 @@ static void STDMETHODCALLTYPE HP_DrawInstancedIndirect(ID3D11DeviceContext *c, I
         return;
     }
     if ((void *)c == (void *)g_imm) rpWork("DrawInstancedIndirect");
+    if (g_labOn && g_cap) labCensus(c, "DrawInstancedIndirect", b, o, 0);
     rpRingFeed(c, 0);
     if (eyeHidden(c)) return;
     bool sheet = hudSheetPre(c);
     bool hw = hudWidePre(c);
-    {
+    // ([vr] menu_3d: a menu's flat draw, made for the game and for each eye)
+    if (!g_labOn || !labFlat(c, [&] { ((PFN_BU)g_tr[SL_DRAWINSTIND][V])(c, b, o); })) {
         PerfScope perfD3d(PF_D3D);
         ((PFN_BU)g_tr[SL_DRAWINSTIND][V])(c, b, o);
     }
