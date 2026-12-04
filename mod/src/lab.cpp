@@ -35,6 +35,8 @@ static float g_labFar = 1.0f; // the depth nothing was drawn at
 static double g_labWSum;
 static unsigned g_labWN;
 static float g_labW0;
+static double g_labYSum;
+static float g_labY0; // the height of the mech's middle (clip space, over its P11), a frame late as g_labW0
 static ID3D11Buffer *g_labBuf, *g_labPsBuf;
 static UINT g_labBufSz;
 static std::unordered_map<void *, std::vector<uint8_t>> g_labCb; // a constant buffer -> what the game wrote last
@@ -46,6 +48,8 @@ static ID3D11RasterizerState *g_labRaster;
 static int g_labState; // 0: not made yet, 1: ready, -1: failed
 // the menu as a relief (see below)
 static float g_labLayers = 1.0f;
+static float g_labTilt = 15.0f; // degrees the mech is tipped, its top to the viewer: the hangar is seen from above
+static int g_labHead = 1;       // the eyes' own places count: what is behind the screen moves as the head does
 static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
 static unsigned g_layFrame = ~0u;    // the frame the menu's pictures are being drawn in
@@ -69,10 +73,13 @@ void labReadIni() {
     GetPrivateProfileStringW(L"vr", L"menu_3d_layers", L"1.0", b, 64, ini.c_str());
     g_labLayers = (float)_wtof(b);
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
+    GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"15", b, 64, ini.c_str());
+    g_labTilt = (float)_wtof(b);
+    g_labHead = GetPrivateProfileIntW(L"vr", L"menu_3d_head", 1, ini.c_str());
     if (g_labOn)
         logf("lab: [vr] menu_3d - a menu's backdrop as a relief (depth %.2f), the MechLab's mech drawn for each eye "
-             "(depth %.2f)%s",
-             g_labLayers, g_labDepth, g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
+             "(depth %.2f, tipped %.0f degrees)%s%s",
+             g_labLayers, g_labDepth, g_labTilt, g_labHead ? "; the head's place counts" : "", g_labDump ? "; the screens' pictures are written (menu_3d_dump)" : "");
 }
 
 // hooks.cpp: the game wrote a constant buffer anew (all of it)
@@ -121,6 +128,29 @@ static bool labTargets(UINT w, UINT h, DXGI_FORMAT fmt) {
     g_labW = w, g_labH = h, g_labFmt = fmt;
     logf("lab: the mech's images are %u x %u, format %d, one for each eye", w, h, (int)fmt);
     return true;
+}
+
+// Where each eye is, seen from the screen's middle: to the side, up, and away from it (metres). The screen stands
+// still in the room, so a head that moves sees what is behind the screen from another side - without that, what
+// is far in a picture seems to go along with the head. ([vr] menu_3d_head=0: the eyes as if they never moved.)
+static float g_eyeX[2], g_eyeY[2], g_eyeD[2];
+static unsigned g_eyeFrame = ~0u;
+static void labEyes() {
+    if (g_eyeFrame == g_frame) return;
+    g_eyeFrame = g_frame;
+    const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f;
+    float h[3] = {};
+    if (g_labHead && g_vr.tracking) {
+        const XrVector3f &a = g_vr.next[0].position, &b = g_vr.next[1].position;
+        const float mid[3] = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
+        for (int i = 0; i < 3; ++i)
+            if (mid[i] == mid[i]) h[i] = max(-0.6f, min(0.6f, mid[i])); // (no further than a seat allows)
+    }
+    for (int e = 0; e < 2; ++e) {
+        g_eyeX[e] = (e ? 0.5f : -0.5f) * g_vr.ipd + h[0];
+        g_eyeY[e] = h[1];
+        g_eyeD[e] = max(dist + h[2], 0.5f); // (the screen is at -distance before the room's origin)
+    }
 }
 
 // where the vertex shader in hand has its matrix into clip space: the buffer's slot and the bytes into it
@@ -191,13 +221,14 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
                 c->ClearDepthStencilView(e.dsv, D3D11_CLEAR_DEPTH, g_labFar, 0);
             }
             g_labW0 = g_labWN ? (float)(g_labWSum / g_labWN) : ((const float *)(data->second.data() + off))[15];
+            g_labY0 = g_labWN ? (float)(g_labYSum / g_labWN) : 0.0f;
             if (g_labLogged < 3) {
                 ++g_labLogged;
                 logf("lab: frame %u: the mech's parts are drawn for each eye (%u in the frame before; its middle %.2f "
                      "away, the depth %s at nothing)",
                      g_frame, g_labDraws, g_labW0, g_labFar > 0.5f ? "1" : "0");
             }
-            g_labWSum = 0, g_labWN = 0, g_labDraws = 0;
+            g_labWSum = 0, g_labYSum = 0, g_labWN = 0, g_labDraws = 0;
             g_labFrame = g_frame;
         }
     }
@@ -223,14 +254,38 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     c->PSGetConstantBuffers(slot, 1, &ps);
     const bool both = ps == game;
     const float w0 = g_labW0;
-    const float k = g_labDepth * g_vr.ipd / (g_vr.width > 0.1f ? g_vr.width : 4.0f);
+    const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+    labEyes();
+    // The matrix's rows are clip space's x, y, z, w. The mech tipped about its middle: its height (y over P11) and
+    // its distance (w) turned into one another. P11 is what the y row is longer by than the w row.
+    float g[16];
+    memcpy(g, data->second.data() + off, 64);
+    const float ly = sqrtf(g[4] * g[4] + g[5] * g[5] + g[6] * g[6]), lw = sqrtf(g[12] * g[12] + g[13] * g[13] + g[14] * g[14]);
+    const float p11 = lw > 1e-6f ? ly / lw : 0.0f;
+    const float yMid = p11 > 1e-6f ? g[7] / p11 : 0.0f;
+    float t[16];
+    memcpy(t, g, 64);
+    if (g_labTilt != 0.0f && p11 > 1e-6f) {
+        const float ang = g_labTilt * 3.14159265f / 180.0f, cs = cosf(ang), sn = sinf(ang);
+        const float za = lw > 1e-6f ? (g[8] * g[12] + g[9] * g[13] + g[10] * g[14]) / (lw * lw) : 0.0f; // z = za w + ..
+        for (int i = 0; i < 4; ++i) {
+            t[4 + i] = cs * g[4 + i] + sn * p11 * g[12 + i];
+            t[12 + i] = cs * g[12 + i] - sn / p11 * g[4 + i];
+        }
+        t[7] += p11 * g_labY0 * (1 - cs) - sn * p11 * w0;
+        t[15] += w0 * (1 - cs) + sn * g_labY0;
+        for (int i = 0; i < 4; ++i) t[8 + i] = g[8 + i] + za * (t[12 + i] - g[12 + i]);
+    }
     std::vector<uint8_t> v;
     for (int e = 0; e < 2; ++e) {
         v = data->second;
         float m[16];
-        memcpy(m, v.data() + off, 64);
-        const float sgn = e ? k : -k; // (the right eye sees what is near further left)
+        memcpy(m, t, 64);
+        // (the right eye sees what is near further left; an eye that is higher sees it lower)
+        const float sgn = g_labDepth * 2.0f * g_eyeX[e] / width;
+        const float sgy = g_labDepth * 2.0f * g_eyeY[e] / (width * (float)g_labH / (float)max(g_labW, 1u));
         m[0] += sgn * m[12], m[1] += sgn * m[13], m[2] += sgn * m[14], m[3] += sgn * (m[15] - w0);
+        m[4] += sgy * m[12], m[5] += sgy * m[13], m[6] += sgy * m[14], m[7] += sgy * (m[15] - w0);
         memcpy(v.data() + off, m, 64);
         D3D11_MAPPED_SUBRESOURCE mp;
         if (FAILED(c->Map(g_labBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) continue;
@@ -244,7 +299,7 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     c->VSSetConstantBuffers(slot, 1, &game);
     if (both) c->PSSetConstantBuffers(slot, 1, &game);
     c->OMSetRenderTargets(1, &rt, ds);
-    g_labWSum += ((const float *)(data->second.data() + off))[15], ++g_labWN, ++g_labDraws;
+    g_labWSum += g[15], g_labYSum += yMid, ++g_labWN, ++g_labDraws;
     if (ps) ps->Release();
     rt->Release();
     ds->Release();
@@ -447,10 +502,9 @@ Texture2D<float> relief : register(t1);
 SamplerState lin : register(s0);
 cbuffer R : register(b1) {
     float2 grid;
-    float ipdw; // the eyes' distance / the screen's width
-    float dist; // the screen's distance
+    float2 eye; // where the eye is, from the screen's middle: to the side and up, in halves of the screen
+    float dist; // how far the eye is from the screen
     float reliefFar;
-    float side; // 1: the left eye, -1: the right
     float2 pad2;
 };
 V vs_relief(uint id : SV_VertexID) {
@@ -461,9 +515,9 @@ V vs_relief(uint id : SV_VertexID) {
     o.uv = (float2(q % gx, q / gx) + corner[id % 6]) / grid;
     float d = relief.SampleLevel(lin, o.uv, 0);
     float behind = (1.0 - d) * reliefFar;
-    // (what is behind the screen, the left eye sees further left; a whole screen is 2 wide here)
-    float x = o.uv.x * 2.0 - 1.0 - side * ipdw * behind / (dist + behind);
-    o.p = float4(x, 1.0 - o.uv.y * 2.0, 1.0 - 0.9 * d, 1);
+    // (what is behind the screen goes with the eye: the left eye sees it further left; a whole screen is 2 wide)
+    float2 at = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0) + eye * behind / (dist + behind);
+    o.p = float4(at, 1.0 - 0.9 * d, 1);
     return o;
 }
 // (a stage's picture: its colours times how much it covers, and that beside them)
@@ -685,9 +739,15 @@ static bool labLayers(UINT w, UINT h, DXGI_FORMAT fmt, DXGI_FORMAT view) {
 
 // how far to the side (the pictures' pixels) an eye sees what stands z metres before the screen (behind: below 0)
 static float labShift(int eye, float z) {
-    const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f, width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
-    const float half = 0.5f * g_vr.ipd * z / max(dist - z, 0.2f) / width * (float)g_layW;
-    return eye ? -half : half; // (the right eye sees what is near further left)
+    const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+    labEyes();
+    return -g_eyeX[eye] * z / max(g_eyeD[eye] - z, 0.2f) / width * (float)g_layW; // (the right eye sees what is near
+                                                                                    // further left)
+}
+// and how far down
+static float labShiftY(int eye, float z) {
+    const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+    return g_eyeY[eye] * z / max(g_eyeD[eye] - z, 0.2f) / width * (float)g_layW;
 }
 
 // a picture of ours as a file: 32 bits a pixel, the top row first
@@ -1044,7 +1104,9 @@ static void labCompose(ID3D11DeviceContext *c) {
     c->VSGetSamplers(0, 1, &oVsSam);
 
     const FLOAT one[4] = {1, 1, 1, 1}, black[4] = {0, 0, 0, 1};
-    const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f, width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+    const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+    const float height = width * (float)g_layH / (float)max(g_layW, 1u);
+    labEyes();
     D3D11_VIEWPORT full = {};
     full.Width = (float)g_layW, full.Height = (float)g_layH, full.MaxDepth = 1.0f;
     c->IASetInputLayout(nullptr);
@@ -1071,7 +1133,9 @@ static void labCompose(ID3D11DeviceContext *c) {
             if (g_stageUsed[st]) { // the stage, a relief
                 const float farZ = g_dep[st].have ? g_dep[st].farZ * g_labLayers : 0.0f;
                 if (SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-                    const float cb[8] = {(float)LAB_GX, (float)LAB_GY, g_vr.ipd / width, dist, farZ, e ? -1.0f : 1.0f, 0, 0};
+                    const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
+                                         2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
+                                         0,                         0};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                 }
@@ -1093,6 +1157,7 @@ static void labCompose(ID3D11DeviceContext *c) {
                 const float farZ = g_dep[1].have ? g_dep[1].farZ * g_labLayers : 0.0f;
                 D3D11_VIEWPORT vp = full;
                 vp.TopLeftX = labShift(e, -(1.0f - g_depMech) * farZ);
+                vp.TopLeftY = labShiftY(e, -(1.0f - g_depMech) * farZ);
                 ID3D11ShaderResourceView *sv[2] = {g_lab[e].colSrv, g_lab[e].zSrv};
                 c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
                 c->OMSetBlendState(g_labBlend, one, 0xffffffff);
