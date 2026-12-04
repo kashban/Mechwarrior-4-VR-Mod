@@ -40,7 +40,8 @@ float4 at(float2 uv) {
 // a mark's pixel: red or blue, clearly; the cross-hair's: green, clearly
 bool ofMark(float4 c) { return max(c.r, c.b) > 0.03 && max(c.r, c.b) > 2 * c.g; }
 bool ofCross(float4 c) { return c.g > 0.03 && c.g > 2 * max(c.r, c.b); }
-// A weapon group's box turns red while its weapons load anew: solid and opaque (a mark is half transparent), right
+// A weapon group's box is red at times (seen without a shot fired or a target locked): solid and opaque (a mark
+// is half transparent), right
 // of the cross-hair's middle. It is the cross-hair's, as its green was - taken for a mark it stayed in the HUD's
 // image, four times as large beside the small cross-hair. Its edge's pixels, paler, go with it.
 bool solidRed(float4 c) { return c.a > 0.85 && c.r > 0.6 && max(c.g, c.b) < 0.25 * c.r; }
