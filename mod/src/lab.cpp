@@ -1479,6 +1479,9 @@ bool labFlat(ID3D11DeviceContext *c, const std::function<void()> &fn) {
     return done;
 }
 
+// vr.cpp: this frame has a picture of the menu for each eye
+bool labEyes2() { return g_labOn && g_labOutFrame == g_frame && g_lab[0].out && g_lab[1].out; }
+
 // vr.cpp, as a menu's frame goes into an eye's image: the picture to take - the frame itself (bb), or this eye's
 // own
 ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb) {

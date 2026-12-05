@@ -28,5 +28,7 @@ bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
              const std::function<void(ID3D11Resource *, ID3D11Resource *)> &fn);
 // vr.cpp, as a menu's frame goes into an eye's image: the picture to take (the frame, or the eye's own)
 ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb);
+// vr.cpp: this frame has a picture of the menu for each eye
+bool labEyes2();
 
 #endif // MW4VR_LAB_H

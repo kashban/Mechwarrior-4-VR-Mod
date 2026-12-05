@@ -2812,7 +2812,19 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         menuQ.pose.orientation = rq;
         menuQ.pose.position = {rp.x + o.x, rp.y + o.y, rp.z + o.z};
         menuQ.size = {W, W * g_vr.h / (float)g_vr.w};
-        layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
+        // ([vr] menu_3d: each eye has its own picture of the menu, lab.cpp - the screen shows each eye its own. With
+        // one image for both, the relief was gone from the first battle on: from then on the head is tracked, and
+        // the menus go this way.)
+        static XrCompositionLayerQuad menuR;
+        if (labEyes2() && g_vr.have[1]) {
+            menuQ.eyeVisibility = XR_EYE_VISIBILITY_LEFT;
+            menuR = menuQ;
+            menuR.eyeVisibility = XR_EYE_VISIBILITY_RIGHT;
+            menuR.subImage.swapchain = g_vr.sc[1];
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuR;
+        } else
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
     }
     if (track && battle && show && g_vr.layerOk[0] && g_vr.layerOk[1] && g_vr.have[0] && g_vr.have[1]) {
         for (int e = 0; e < 2; ++e) {
