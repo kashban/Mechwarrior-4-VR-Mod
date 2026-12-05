@@ -1391,13 +1391,20 @@ static bool labOutput(ID3D11DeviceContext *c, ID3D11Resource *res, const std::fu
 bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
              const std::function<void(ID3D11Resource *, ID3D11Resource *)> &fn) {
     if (!g_labOn || !g_menuMode || !g_labInOut || (void *)c != (void *)g_imm || !g_dev || !to || !from) return false;
-    if (g_layFrame != g_frame || !g_lab[0].lay) return false;
     D3D11_TEXTURE2D_DESC sd = {}, bd = {};
     ID3D11Texture2D *tex = nullptr;
     if (SUCCEEDED(from->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex)) && tex) {
         tex->GetDesc(&sd);
         tex->Release();
     }
+    // (What the output pass copies into the frame is the game's target: the next frame's first flat draw is known by
+    // its size, as in labOutput. Also in a frame without layers - a paused battle's output pass has said another
+    // size, 3200 x 3200 for a menu of 3200 x 2400, and with that every flat draw of the menu after it was turned
+    // away, so that no frame had layers and this place was never reached: the menu stayed flat until a screen
+    // came whose output pass is a draw.)
+    if (sd.Width && (sd.BindFlags & D3D11_BIND_RENDER_TARGET) && sd.SampleDesc.Count == 1)
+        g_layWantW = sd.Width, g_layWantH = sd.Height;
+    if (g_layFrame != g_frame || !g_lab[0].lay) return false;
     if (sd.Width != g_layW || sd.Height != g_layH || sd.Format != g_layFmt) return false; // (not the game's target)
     tex = nullptr;
     if (SUCCEEDED(to->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex)) && tex) {
