@@ -183,10 +183,17 @@ static bool labMatrixAt(const ShaderInfo *sh, UINT *slot, UINT *off) {
     return true;
 }
 
+static bool labBackdrop(); // this frame has flat draws in its backdrop's picture already
+
 // draws.cpp, before a DrawIndexed of the game's: true - it was a part of the MechLab's mech and is drawn, into
 // the eyes' images; the game's own draw is left out
 bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     if (!g_labOn || !g_menuMode || !g_in3D || (void *)c != (void *)g_imm || !g_dev) return false;
+    // (The MechLab draws its hangar, a flat picture, and then the mech before it. Where the frame's 3D draws come
+    // before any flat draw, they are no mech: a paused battle's world, behind a screen opened from its menu - the
+    // options. Taken for the mech, all of that screen became "what is worked", no backdrop was left to know the
+    // screen by, and it stayed flat. The world is left to the game; the screen's flat draws are its backdrop.)
+    if (g_labFrame != g_frame && !labBackdrop()) return false;
     CtxState *s = ctxOf(c);
     const ShaderInfo *sh = s->st[ST_VS].sh;
     UINT slot, off;
@@ -708,6 +715,8 @@ struct LabPic {
 static const int LAB_STAGES = 3;
 static LabPic g_stage[LAB_STAGES];
 static bool g_stageUsed[LAB_STAGES]; // this frame has drawn into it
+static bool g_layOverWorld;           // this frame's flat draws come after a battle's world: they are the backdrop
+static bool labBackdrop() { return g_layFrame == g_frame && g_stageUsed[1] && !g_layOverWorld; }
 static ID3D11Texture2D *g_layZ;
 static ID3D11DepthStencilView *g_layZv;
 struct LabDepth {
@@ -1103,13 +1112,23 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
             c->ClearRenderTargetView(g_stage[st].rtv, none);
             g_stageUsed[st] = false;
         }
-        g_layN = 0, g_layMechSeen = false;
+        g_layN = 0, g_layMechSeen = false, g_layOverWorld = false;
         g_layFrame = g_frame;
     }
     // (the game's target is known by its size and kind: the renderer has more than one of them in a frame)
     if (td.Width != g_layW || td.Height != g_layH || td.Format != g_layFmt) return false;
     if (g_labFrame == g_frame) g_layMechSeen = true; // (the mech's parts have been drawn by now)
-    const int stage = g_labInMovie ? 0 : (g_inHud || g_layMechSeen) ? 2 : 1;
+    // (A screen opened from a paused battle's menu - the options - is drawn after the battle's world, as the HUD is:
+    // all of it would be "what is worked", with no backdrop to know the screen by. It is the backdrop.)
+    if (g_inHud && !g_stageUsed[1] && !g_stageUsed[2] && g_labFrame != g_frame && !g_layOverWorld) {
+        g_layOverWorld = true;
+        static bool told;
+        if (!told) {
+            told = true;
+            logf("lab: frame %u: a screen drawn over a battle's world - its flat draws are its backdrop", g_frame);
+        }
+    }
+    const int stage = g_labInMovie ? 0 : g_layOverWorld ? 1 : (g_inHud || g_layMechSeen) ? 2 : 1;
     g_stageUsed[stage] = true;
     fn();
     ID3D11RenderTargetView *oRT[8] = {};
