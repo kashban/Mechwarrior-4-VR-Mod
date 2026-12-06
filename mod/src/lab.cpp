@@ -702,17 +702,25 @@ float4 ps_back(V i) : SV_Target {
     // outline. So the pointer's place is taken some pixels wider than its picture says.)
     float p = pointerAt(i.uv);
     for (int r = 0; r < 8; ++r) p = max(p, pointerAt(i.uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
-    if (p > 0.02) { // (under the pointer: what is beside it)
-        float3 back = c.rgb;
-        float least = 2.0;
-        for (int n = 0; n < 16; ++n) {
-            float a = n * 0.3927;
+    if (p > 0.02) {
+        // Under the pointer: the picture from all around it, grown together - to each side the first place past
+        // the pointer and its rim, the nearer ones counting more. (One place beside it, taken whole, stood there
+        // as a pane in the pointer's shape with the picture a little off in it.)
+        float3 sum = 0;
+        float weight = 0;
+        for (int n = 0; n < 12; ++n) {
+            float a = n * 0.5236;
             float2 dir = float2(cos(a), sin(a)) * px;
-            float2 at = i.uv + dir * ((n & 1) ? 7.0 : 12.0);
-            float t = max(pointerAt(at), pointerAt(at - dir * 3.0)); // (not on the rim either)
-            if (t < least) least = t, back = col.SampleLevel(lin, at, 0).rgb;
+            float far = 3.0;
+            for (int k = 0; k < 10; ++k) {
+                float2 at = i.uv + dir * far;
+                if (max(pointerAt(at), pointerAt(at - dir * 3.0)) < 0.02) break;
+                far += 2.5;
+            }
+            float w = 1.0 / (far * far);
+            sum += col.SampleLevel(lin, i.uv + dir * far, 0).rgb * w, weight += w;
         }
-        return float4(lerp(c.rgb, back, saturate(p * 4.0)), c.a);
+        return float4(lerp(c.rgb, sum / weight, saturate(p * 4.0)), c.a);
     }
     float m = keymap.Sample(lin, i.uv);
     if (m < 0.02) return c;
