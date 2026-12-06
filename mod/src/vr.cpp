@@ -2815,12 +2815,21 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         // ([vr] menu_3d: each eye has its own picture of the menu, lab.cpp - the screen shows each eye its own. With
         // one image for both, the relief was gone from the first battle on: from then on the head is tracked, and
         // the menus go this way.)
+        // The two images are shown as they are where the head is not tracked (below): each on a screen of its own
+        // before its eye, ipd_m apart, [vr] screen_width wide and screen_distance away - the pictures are made for
+        // that screen (lab.cpp), and on one screen of another size, with both images in one place, the relief was
+        // there but weaker than before the first battle. The screens stand in the room, at the reference.
         static XrCompositionLayerQuad menuR;
         if (labEyes2() && g_vr.have[1]) {
-            menuQ.eyeVisibility = XR_EYE_VISIBILITY_LEFT;
+            const float Dm = g_vr.distance > 0.1f ? g_vr.distance : 2.5f, Wm = g_vr.width > 0.1f ? g_vr.width : W;
+            menuQ.size = {Wm, Wm * g_vr.h / (float)g_vr.w};
             menuR = menuQ;
+            menuQ.eyeVisibility = XR_EYE_VISIBILITY_LEFT;
             menuR.eyeVisibility = XR_EYE_VISIBILITY_RIGHT;
             menuR.subImage.swapchain = g_vr.sc[1];
+            const XrVector3f ol = qrot(rq, {-0.5f * g_vr.ipd, 0, -Dm}), orr = qrot(rq, {0.5f * g_vr.ipd, 0, -Dm});
+            menuQ.pose.position = {rp.x + ol.x, rp.y + ol.y, rp.z + ol.z};
+            menuR.pose.position = {rp.x + orr.x, rp.y + orr.y, rp.z + orr.z};
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuR;
         } else
