@@ -748,7 +748,9 @@ float4 ps_front(V i) : SV_Target {
         return float4(saturate(c.rgb - (1.0 - k) * back), k) * rest;
     }
     float4 l = layer.SampleLevel(lin, i.uv, 0);
-    return float4(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), l.a) * rest;
+    // (not darker than the frame's picture there, as much as the writing covers: an entry the pointer is on glows
+    // more than the writing's picture has it, and a letter's rim came out black against that)
+    return float4(max(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), c.rgb * l.a), l.a) * rest;
 }
 float4 ps_pointer(V i) : SV_Target {
     float p = pointerAt(i.uv);
@@ -1323,8 +1325,11 @@ static void labDump(ID3D11DeviceContext *c) {
 
 // The pointer in a menu's whole picture (labApi). Its picture is a file, mw4vr_menu\pointer.bmp, as it looks in a
 // picture 975 high (its colours, and how much it covers beside them); the mouse says where about it is, and the
-// picture says where exactly: the game draws it a little off the mouse's place, by the same way all through a run.
-// That way is looked for wide until the pointer is found once, and then only near where it is expected.
+// picture says where exactly: the game draws it a little off the mouse's place, by the same way all through a run
+// (measured: 5 and 42 pixels, the same in every part of the picture). That way is the middle one of the last
+// places the pointer was found at, the mouse at rest - looked for wide until three of them say the same, then
+// only near. A frame's own find counts for that frame alone, and only if it is a sure one: followed from frame to
+// frame, the place wandered off over a picture with much in it, and the pointer's cut stood beside the pointer.
 static LabDepth g_ptr;
 static std::vector<uint8_t> g_ptrPx;
 static UINT g_ptrW, g_ptrH;
@@ -1332,7 +1337,9 @@ static bool g_ptrRead, g_ptrKnown;
 static ID3D11Texture2D *g_ptrStage;
 static const int LAB_PTR_N = 128; // the part of the picture that is looked at
 static float g_ptrOff[2], g_ptrRect[4];
-static unsigned g_ptrMiss;
+static float g_ptrFound[9][2]; // the last sure finds
+static unsigned g_ptrFoundN;
+static POINT g_ptrMouse;
 static void labPointer(ID3D11DeviceContext *c) {
     g_ptrRect[0] = g_ptrRect[1] = g_ptrRect[2] = g_ptrRect[3] = 0;
     if (!g_ptrRead) {
@@ -1380,7 +1387,7 @@ static void labPointer(ID3D11DeviceContext *c) {
         if (g_ptrStage && SUCCEEDED(c->Map(g_ptrStage, 0, D3D11_MAP_READ, 0, &mp))) {
             // how well the pointer's picture fits at a place: how much lighter the picture is where the pointer
             // covers than where it does not
-            const int R = wide ? 40 : 3;
+            const int R = wide ? 40 : 6;
             float best = -1.0f;
             int bx = 0, by = 0;
             for (int dy = -R; dy <= R; ++dy)
@@ -1394,7 +1401,8 @@ static void labPointer(ID3D11DeviceContext *c) {
                         const uint8_t *spr =
                             g_ptrPx.data() + (size_t)min((UINT)((float)sy / k), g_ptrH - 1) * g_ptrW * 4;
                         for (int sx = 0; sx < sw; ++sx) {
-                            const float a = (float)spr[(size_t)min((UINT)((float)sx / k), g_ptrW - 1) * 4 + 3] / 255.0f;
+                            const UINT at = min((UINT)((float)sx / k), g_ptrW - 1);
+                            const float a = (float)spr[(size_t)at * 4 + 3] / 255.0f;
                             const float lum = (float)(row[sx * 4] + row[sx * 4 + 1] + row[sx * 4 + 2]) / 765.0f;
                             on += a * lum, an += a, off += (1 - a) * lum, bn += 1 - a;
                         }
@@ -1403,17 +1411,35 @@ static void labPointer(ID3D11DeviceContext *c) {
                     if (fit > best) best = fit, bx = dx, by = dy;
                 }
             c->Unmap(g_ptrStage, 0);
-            if (best > 0.25f) {
-                if (!g_ptrKnown)
+            const bool rest = p.x == g_ptrMouse.x && p.y == g_ptrMouse.y;
+            if (best > 0.33f && rest) { // a find: one more for the way off the mouse's place
+                float (&f)[2] = g_ptrFound[g_ptrFoundN++ % 9];
+                f[0] = g_ptrOff[0] + (float)bx, f[1] = g_ptrOff[1] + (float)by;
+                const unsigned n = min(g_ptrFoundN, 9u);
+                float v[2][9];
+                for (unsigned q = 0; q < n; ++q) v[0][q] = g_ptrFound[q][0], v[1][q] = g_ptrFound[q][1];
+                std::sort(v[0], v[0] + n), std::sort(v[1], v[1] + n);
+                const float ox = v[0][n / 2], oy = v[1][n / 2];
+                unsigned same = 0; // (it is known once three finds say the same)
+                for (unsigned q = 0; q < n; ++q)
+                    same += fabsf(g_ptrFound[q][0] - ox) <= 2 && fabsf(g_ptrFound[q][1] - oy) <= 2 ? 1 : 0;
+                if (same >= 3 && !g_ptrKnown)
                     logf("lab: frame %u: the pointer is drawn %.0f, %.0f pixels off the mouse's place (fits by %.2f)",
-                         g_frame, g_ptrOff[0] + (float)bx, g_ptrOff[1] + (float)by, best);
-                g_ptrOff[0] += (float)bx, g_ptrOff[1] += (float)by, x += bx, y += by;
-                g_ptrKnown = true, g_ptrMiss = 0;
-            } else if (g_ptrKnown && ++g_ptrMiss > 600) {
-                g_ptrKnown = false; // (not seen for long where it was expected: looked for wide again)
+                         g_frame, ox, oy, best);
+                if (same >= 3 || g_ptrKnown) {
+                    // (this frame's find stays where it is)
+                    bx += (int)(g_ptrOff[0] - ox), by += (int)(g_ptrOff[1] - oy);
+                    x += (int)(ox - g_ptrOff[0]), y += (int)(oy - g_ptrOff[1]);
+                    g_ptrOff[0] = ox, g_ptrOff[1] = oy, g_ptrKnown = true;
+                } else {
+                    g_ptrOff[0] += (float)bx, g_ptrOff[1] += (float)by, x += bx, y += by, bx = by = 0;
+                }
             }
+            // (while the mouse moves, the game's place for it is a frame's way off ours)
+            if (best > 0.40f && g_ptrKnown) x += bx, y += by;
         }
     }
+    g_ptrMouse = p;
     if (!g_ptrKnown) return;
     g_ptrRect[0] = (float)x / (float)g_layW, g_ptrRect[1] = (float)y / (float)g_layH;
     g_ptrRect[2] = (float)(x + sw) / (float)g_layW, g_ptrRect[3] = (float)(y + sh) / (float)g_layH;
