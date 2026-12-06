@@ -103,9 +103,9 @@ def main(argv):
         if new:
             note = ', as MechWarriorVR rebuilt it'
             if had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
-                places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in given]
+                places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in new[2]]
                 with open(ini + '.new', 'w') as f:
-                    f.write(cc.ini_text(places, roles))
+                    f.write(cc.ini_text(places, new[3]))
                 note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
         screens = len([s for s in said if s.startswith('  screen ')])
         print('%-16s %2d monitors, %4d MB%s' % (name, screens, os.path.getsize(target) >> 20, note))
