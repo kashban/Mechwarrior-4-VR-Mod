@@ -613,7 +613,9 @@ Texture2D layer : register(t3);
 Texture2D pointer : register(t4);
 cbuffer P : register(b2) {
     float4 ptr; // the pointer's place in the picture: left, top, right, bottom (none: right not beyond left)
-    float4 stands; // x not 0: what stands in a known room - a mech - is shown in a plane of its own (ps_stands)
+    // x not 0: what stands in a known room - a mech - is shown in a plane of its own (ps_stands); y: its size
+    // against the picture's, about the place it stands on, zw (of the picture's width and height)
+    float4 stands;
 };
 // (the key map's kinds are told apart by their values: taken between two of its places, the rim of a white part
 // would read as grey)
@@ -790,7 +792,7 @@ float2 knownOf(float2 uv, float3 c, bool scales) {
     R"HLSL(
 // What stands in a known room, a mech: all that differs from the room's picture. (That picture is not the frame's
 // to the pixel - the least difference at the place and beside it counts. And a part of the mech may look as the
-// room behind it does: what differs much makes the places right around it the mech's too, which closes such gaps.)
+// room behind it does: a place with much that differs to two opposite sides of it is the mech's too.)
 float standsAt(float2 uv) {
     if (stands.x < 0.5) return 0.0;
     float2 px = stepOf();
@@ -805,13 +807,21 @@ float standsAt(float2 uv) {
         d = abs(c - layer.SampleLevel(lin, uv + o * 0.8, 0).rgb);
         off = min(off, max(d.r, max(d.g, d.b)));
     }
-    float a = saturate((off - 0.06) * 12.0);
+    // (steep: the mech is shown smaller, away from where the picture has it - what stayed there of a part that
+    // differs little from the room would show as its ghost)
+    float a = saturate((off - 0.04) * 30.0);
     // (not where writing may stand: a letter would make the places around it the mech's)
-    for (n = 0; n < 8 && keyAt(uv) < 0.4; ++n) {
-        float2 at = uv + float2(cos(n * 0.7854), sin(n * 0.7854)) * 3.0 * px;
-        float4 r = layer.SampleLevel(lin, at, 0);
-        d = abs(col.SampleLevel(lin, at, 0).rgb - r.rgb);
-        if (r.a > 0.98) a = max(a, saturate((max(d.r, max(d.g, d.b)) - 0.12) * 8.0));
+    if (keyAt(uv) < 0.4) {
+        float t[8];
+        for (n = 0; n < 8; ++n) {
+            float2 at = uv + float2(cos(n * 0.7854), sin(n * 0.7854)) * 3.0 * px;
+            float4 r = layer.SampleLevel(lin, at, 0);
+            d = abs(col.SampleLevel(lin, at, 0).rgb - r.rgb);
+            t[n] = r.a > 0.98 ? saturate((max(d.r, max(d.g, d.b)) - 0.12) * 8.0) : 0.0;
+        }
+        // (a gap in the mech has the mech to two opposite sides; its rim has not, and what is beside the mech is
+        // the room's - shown smaller with the mech it would stand elsewhere as a seam of the room's colours)
+        for (n = 0; n < 4; ++n) a = max(a, min(t[n], t[n + 4]));
     }
     return a;
 }
@@ -823,7 +833,7 @@ float3 backAt(float2 uv, float3 c) {
         float4 room = layer.SampleLevel(lin, uv, 0);
         if (room.a > 0.98) {
             float k = m > 0.6 ? knownOf(uv, c, m > 0.9).y : 0.0;
-            return lerp(c, room.rgb, k > 0.05 ? k : standsAt(uv));
+            return lerp(c, room.rgb, k > 0.05 ? k : saturate(standsAt(uv) * 4.0));
         }
         if (m < 0.4) return c;
     }
@@ -903,15 +913,26 @@ float4 standsOf(float2 uv) {
     float3 c = col.SampleLevel(lin, uv, 0).rgb;
     float a = standsAt(uv);
     if (a <= 0.0) return float4(0, 0, 0, 0);
-    if (m > 0.6 && knownOf(uv, c, m > 0.9).y > 0.05) return float4(0, 0, 0, 0); // (writing, or its soft rim)
+    if (m > 0.6) { // (not writing, nor its soft rim, nor what is right beside writing: the last of that rim)
+        if (knownOf(uv, c, m > 0.9).y > 0.05) return float4(0, 0, 0, 0);
+        float2 px = stepOf() * 2.5;
+        for (int n = 0; n < 4; ++n) {
+            float2 at = uv + float2(n == 0 ? px.x : n == 1 ? -px.x : 0.0, n == 2 ? px.y : n == 3 ? -px.y : 0.0);
+            if (knownOf(at, col.SampleLevel(lin, at, 0).rgb, m > 0.9).y > 0.05) return float4(0, 0, 0, 0);
+        }
+    }
     return float4(saturate(c - (1.0 - a) * room.rgb), a);
 }
 float4 ps_stands(V i) : SV_Target {
     if (stands.x < 0.5) return float4(0, 0, 0, 0);
     float2 px = stepOf();
-    float p = pointerAt(i.uv);
-    for (int r = 0; r < 8; ++r) p = max(p, pointerAt(i.uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
-    float4 here = standsOf(i.uv);
+    // (the game draws the mech larger than the room's people and barrels say: shown smaller, a place of the plane
+    // has what the picture has further from where the mech stands)
+    float2 uv = stands.zw + (i.uv - stands.zw) / max(stands.y, 0.05);
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return float4(0, 0, 0, 0);
+    float p = pointerAt(uv);
+    for (int r = 0; r < 8; ++r) p = max(p, pointerAt(uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
+    float4 here = standsOf(uv);
     if (p <= 0.02) return here;
     float4 sum = 0;
     float weight = 0;
@@ -920,12 +941,12 @@ float4 ps_stands(V i) : SV_Target {
         float2 dir = float2(cos(a), sin(a)) * px;
         float far = 3.0;
         for (int k = 0; k < 10; ++k) {
-            float2 at = i.uv + dir * far;
+            float2 at = uv + dir * far;
             if (max(pointerAt(at), pointerAt(at - dir * 3.0)) < 0.02) break;
             far += 2.5;
         }
         float w = 1.0 / (far * far);
-        sum += standsOf(i.uv + dir * (far + 2.0)) * w, weight += w;
+        sum += standsOf(uv + dir * (far + 2.0)) * w, weight += w;
     }
     return lerp(here, sum / weight, saturate(p * 4.0));
 }
@@ -1097,6 +1118,7 @@ static LabDepth g_keyLayer; // ... and the writing that is known, as a picture (
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
 // (a whole picture, labApi: a grey of its map, <name>_a.pgm, where what stands in a known room is shown; none: < 0)
 static float g_apiStands = -1.0f;
+static float g_apiFoot[2] = {0.5f, 0.8f}; // where it stands on the room's floor, of the picture's width and height
 static bool g_layMechSeen; // this frame: its mech has been drawn
 struct LabScreen {
     std::wstring name;
@@ -1218,9 +1240,9 @@ static bool labSave(ID3D11DeviceContext *c, ID3D11Texture2D *t, const std::wstri
 }
 
 // A grey or coloured picture of a file (PGM "P5" or PPM "P6", 8 bits). A comment may say
-// "#mw4vr far=<metres> mech=<0..1>".
+// "#mw4vr far=<metres> mech=<0..1> foot=<x>,<y>".
 static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::vector<uint8_t> &px, float *farZ,
-                   float *mech) {
+                   float *mech, float *foot = nullptr) {
     FILE *f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
     char line[256];
@@ -1232,6 +1254,11 @@ static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::v
                 if (farZ) *farZ = (float)atof(t + 4);
             if (const char *t = strstr(line, "mech="))
                 if (mech) *mech = (float)atof(t + 5);
+            if (const char *t = strstr(line, "foot="))
+                if (foot) {
+                    foot[0] = (float)atof(t + 5);
+                    if (const char *u = strchr(t, ',')) foot[1] = (float)atof(u + 1);
+                }
             continue;
         }
         char *t = line;
@@ -1419,6 +1446,7 @@ static void labDepth() {
     g_depScr = g_scr;
     g_depMech = 0.5f;
     g_apiStands = -1.0f;
+    g_apiFoot[0] = 0.5f, g_apiFoot[1] = 0.8f;
     int found = 0;
     for (int st = 0; st < LAB_STAGES; ++st) {
         LabDepth &dp = g_dep[st];
@@ -1431,7 +1459,8 @@ static void labDepth() {
             const std::wstring &name = g_screens[g_scr].name;
             // (the whole picture's map, where mw4hook's interface hands the menu over as one picture: <name>_a.pgm)
             dp.have = g_apiMode && st == 1 &&
-                      labPnm(g_dir + L"mw4vr_menu\\" + name + L"_a.pgm", '5', w, h, px, &dp.farZ, &g_apiStands);
+                      labPnm(g_dir + L"mw4vr_menu\\" + name + L"_a.pgm", '5', w, h, px, &dp.farZ, &g_apiStands,
+                             g_apiFoot);
             if (!dp.have)
                 dp.have = labPnm(g_dir + L"mw4vr_menu\\" + name + L"_" + std::to_wstring(st) + L".pgm", '5', w, h, px,
                                  &dp.farZ, &g_depMech);
@@ -1786,7 +1815,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         labPointer(c);
         if (SUCCEEDED(c->Map(g_labPtrBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
             const float cb[8] = {g_ptrRect[0], g_ptrRect[1], g_ptrRect[2], g_ptrRect[3],
-                                 g_apiStands >= 0.0f ? 1.0f : 0.0f};
+                                 g_apiStands >= 0.0f ? 1.0f : 0.0f, g_labSize, g_apiFoot[0], g_apiFoot[1]};
             memcpy(mp.pData, cb, sizeof cb);
             c->Unmap(g_labPtrBuf, 0);
         }
