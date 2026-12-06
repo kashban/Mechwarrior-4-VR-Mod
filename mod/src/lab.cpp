@@ -623,16 +623,29 @@ float2 stepOf() {
 float3 lessLayer(float2 uv, float4 l) {
     return saturate((col.SampleLevel(lin, uv, 0).rgb - l.rgb) / max(1.0 - l.a, 0.1));
 }
+// how much the writing covers at a place or right beside it
+float coverNear(float2 uv, float2 px) {
+    float a = layer.SampleLevel(lin, uv, 0).a;
+    a = max(a, layer.SampleLevel(lin, uv + float2(px.x, 0) * 1.5, 0).a);
+    a = max(a, layer.SampleLevel(lin, uv - float2(px.x, 0) * 1.5, 0).a);
+    a = max(a, layer.SampleLevel(lin, uv + float2(0, px.y) * 1.5, 0).a);
+    a = max(a, layer.SampleLevel(lin, uv - float2(0, px.y) * 1.5, 0).a);
+    return a;
+}
+// What is behind the writing. Its glow covers nothing and is taken off the picture as it is. Its letters are not:
+// the picture of the writing is not the frame's to the pixel, and a letter's rim taken off left faint white lines
+// of it in the relief. Where a letter is, or right beside one, it is what is behind the writing nearby, away
+// from all letters.
 float3 backOfLayer(float2 uv, float4 l) {
-    float3 back = lessLayer(uv, l);
-    if (l.a < 0.6) return back;
     float2 px = stepOf();
-    float least = l.a;
+    float3 back = lessLayer(uv, l);
+    float least = coverNear(uv, px);
+    if (least < 0.06) return back;
     for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
         float a = n * 0.3927;
-        float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.0 : 8.0) * px;
-        float4 t = layer.SampleLevel(lin, at, 0);
-        if (t.a < least) least = t.a, back = lessLayer(at, t);
+        float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.5 : 9.0) * px;
+        float t = coverNear(at, px);
+        if (t < least) least = t, back = lessLayer(at, layer.SampleLevel(lin, at, 0));
     }
     return back;
 }
