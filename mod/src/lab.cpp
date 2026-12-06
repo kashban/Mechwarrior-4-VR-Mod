@@ -726,23 +726,54 @@ float4 backOfScales(float2 uv, float3 c) {
 float lightOf(float3 c) {
     return max(max(saturate((min(c.r, min(c.g, c.b)) - 0.45) * 5.0), inkOf(c)), strongOf(c));
 }
+// (a scale's marks are one pixel wide and dim before a dark part of the room: there, all that is lighter than the
+// room is of writing's kind too; a text is white or the values' green)
+float kindOf(float3 c, float3 room, bool scales) {
+    if (!scales) return inkOf(c);
+    return max(lightOf(c), saturate((min(c.r - room.r, min(c.g - room.g, c.b - room.b)) - 0.04) * 20.0));
+}
+bool likeAt(float2 uv, bool scales) {
+    float3 c = col.SampleLevel(lin, uv, 0).rgb;
+    float3 room = layer.SampleLevel(lin, uv, 0).rgb;
+    float3 d = abs(c - room);
+    return max(d.r, max(d.g, d.b)) > 0.05 && kindOf(c, room, scales) > 0.25;
+}
+// A mech may stand in the room, and turn: it differs from the room's picture as writing does, and has light parts.
+// Writing is thin - a letter's stroke, a scale's bar: to two opposite sides of it, not far, there is none.
+// (A light part of the mech with a fine pattern has thin places too: but all around such a place, a little
+// further, is more of it - around writing are the gaps between its lines.)
+bool thinAt(float2 uv, bool scales) {
+    float2 px = stepOf();
+    int crowd = 0;
+    for (int r = 0; r < 8; ++r)
+        if (likeAt(uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 12.0 * px, scales)) ++crowd;
+    if (crowd >= 6) return false;
+    for (int n = 0; n < 8; ++n) {
+        float a = (n >> 1) * 0.7854;
+        float2 o = float2(cos(a), sin(a)) * ((n & 1) ? 7.5 : 3.5) * px;
+        if (!likeAt(uv + o, scales) && !likeAt(uv - o, scales)) return true;
+    }
+    return false;
+}
 float2 knownOf(float2 uv, float3 c, bool scales) {
     float2 px = stepOf();
     float3 room = layer.SampleLevel(lin, uv, 0).rgb;
     float3 d = abs(c - room);
     float off = max(d.r, max(d.g, d.b));
-    float kind = lightOf(c);
+    float kind = kindOf(c, room, scales);
     for (int n = 0; n < 4; ++n) {
         float2 o = float2(n == 0 ? px.x : n == 1 ? -px.x : 0.0, n == 2 ? px.y : n == 3 ? -px.y : 0.0);
         d = abs(c - layer.SampleLevel(lin, uv + o * 0.8, 0).rgb);
         off = min(off, max(d.r, max(d.g, d.b)));
-        kind = max(kind, lightOf(col.SampleLevel(lin, uv + o * 1.5, 0).rgb));
+        kind = max(kind, kindOf(col.SampleLevel(lin, uv + o * 1.5, 0).rgb, room, scales));
     }
-    // (a scale's marks are one pixel wide and dim before a dark part of the room: there, all that is lighter
-    // than the room)
-    if (scales) kind = max(kind, saturate((min(c.r - room.r, min(c.g - room.g, c.b - room.b)) - 0.04) * 20.0));
     kind = saturate(kind * 2.0);
-    return float2(saturate((off - 0.05) * 10.0), saturate((off - 0.02) * 30.0)) * kind;
+    float2 k = float2(saturate((off - 0.05) * 10.0), saturate((off - 0.02) * 30.0)) * kind;
+    if (k.y <= 0.0) return k;
+    bool thin = thinAt(uv, scales);
+    for (int m = 0; m < 4 && !thin; ++m) // (a place where strokes meet is thin by the stroke beside it)
+        thin = thinAt(uv + float2(m == 0 ? px.x : m == 1 ? -px.x : 0.0, m == 2 ? px.y : m == 3 ? -px.y : 0.0) * 2.0, scales);
+    return thin ? k : float2(0, 0);
 }
 // what the relief shows at a place: the picture, less the writing where the key map has some
 float3 backAt(float2 uv, float3 c) {
