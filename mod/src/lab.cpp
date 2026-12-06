@@ -598,6 +598,8 @@ float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
 //         and are what has a strong colour there.
 //  light grey  texts before a room, which change: what differs from the darkest and greyest nearby and is white
 //         or the values' green.
+//  white or light grey, and the layer covers all there: the room is known, not the writing - the layer is the
+//         room's picture, and writing is what differs from it (knownOf). The two above are for a room that is not.
 // The pointer is in the picture too, and would lie on whatever it points at: it is known by its own picture and by
 // where the mouse is (labPointer), taken out as writing is, and drawn last, in the screen's plane (ps_pointer).
 Texture2D<float> keymap : register(t2);
@@ -606,6 +608,13 @@ Texture2D pointer : register(t4);
 cbuffer P : register(b2) {
     float4 ptr; // the pointer's place in the picture: left, top, right, bottom (none: right not beyond left)
 };
+// (the key map's kinds are told apart by their values: taken between two of its places, the rim of a white part
+// would read as grey)
+float keyAt(float2 uv) {
+    float w, h;
+    keymap.GetDimensions(w, h);
+    return keymap.Load(int3(uv * float2(w, h), 0));
+}
 float pointerAt(float2 uv) {
     if (ptr.z <= ptr.x) return 0.0;
     float2 q = (uv - ptr.xy) / (ptr.zw - ptr.xy);
@@ -709,10 +718,40 @@ float4 backOfScales(float2 uv, float3 c) {
     }
     return float4(back, 1.0 - (1.0 - l.a) * (1.0 - k));
 }
+// Writing before a room that is known (the layer is the room's picture there, and covers all): what differs from
+// the room and is light or of a strong colour - at the place or right beside it, for a letter's soft rim. (The room's
+// picture is not the frame's to the pixel: the least difference to it at the place and beside it counts.)
+// x: how much is writing; y: how much of the room's picture the relief takes - it is as good as the frame's, so
+// at the least sign of writing, or a mark one pixel wide stayed in the relief as a faint line.
+float lightOf(float3 c) {
+    return max(max(saturate((min(c.r, min(c.g, c.b)) - 0.45) * 5.0), inkOf(c)), strongOf(c));
+}
+float2 knownOf(float2 uv, float3 c, bool scales) {
+    float2 px = stepOf();
+    float3 room = layer.SampleLevel(lin, uv, 0).rgb;
+    float3 d = abs(c - room);
+    float off = max(d.r, max(d.g, d.b));
+    float kind = lightOf(c);
+    for (int n = 0; n < 4; ++n) {
+        float2 o = float2(n == 0 ? px.x : n == 1 ? -px.x : 0.0, n == 2 ? px.y : n == 3 ? -px.y : 0.0);
+        d = abs(c - layer.SampleLevel(lin, uv + o * 0.8, 0).rgb);
+        off = min(off, max(d.r, max(d.g, d.b)));
+        kind = max(kind, lightOf(col.SampleLevel(lin, uv + o * 1.5, 0).rgb));
+    }
+    // (a scale's marks are one pixel wide and dim before a dark part of the room: there, all that is lighter
+    // than the room)
+    if (scales) kind = max(kind, saturate((min(c.r - room.r, min(c.g - room.g, c.b - room.b)) - 0.04) * 20.0));
+    kind = saturate(kind * 2.0);
+    return float2(saturate((off - 0.05) * 10.0), saturate((off - 0.02) * 30.0)) * kind;
+}
 // what the relief shows at a place: the picture, less the writing where the key map has some
 float3 backAt(float2 uv, float3 c) {
-    float m = keymap.SampleLevel(lin, uv, 0);
+    float m = keyAt(uv);
     if (m < 0.02) return c;
+    if (m > 0.6) {
+        float4 room = layer.SampleLevel(lin, uv, 0);
+        if (room.a > 0.98) return lerp(c, room.rgb, knownOf(uv, c, m > 0.9).y);
+    }
     if (m > 0.9) return backOfScales(uv, c).rgb;
     if (m > 0.6) {
         float3 back = backOfRoom(uv, c);
@@ -756,9 +795,16 @@ float4 ps_back(V i) : SV_Target {
 }
 float4 ps_front(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
-    float m = keymap.Sample(lin, i.uv);
+    float m = keyAt(i.uv);
     if (m < 0.02) return float4(0, 0, 0, 0);
     float rest = 1.0 - saturate(pointerAt(i.uv) * 3.0); // (the pointer is not writing)
+    if (m > 0.6) {
+        float4 room = layer.SampleLevel(lin, i.uv, 0);
+        if (room.a > 0.98) {
+            float k = knownOf(i.uv, c.rgb, m > 0.9).x;
+            return float4(saturate(c.rgb - (1.0 - k) * room.rgb), k) * rest;
+        }
+    }
     if (m > 0.9) {
         float4 b = backOfScales(i.uv, c.rgb);
         return float4(saturate(c.rgb - (1.0 - b.a) * b.rgb), b.a) * rest;
