@@ -427,7 +427,14 @@ void mw5Late(ID3D11DeviceContext *c) {
 // an implementation, so a hook can be entered from inside a hook. Such a call is passed on and nothing else:
 // it is no draw of the game's. (replay.cpp made a second "right eye's draw" inside the first then, and the
 // targets it put back were the wrong ones - a flicker in every frame where it happened.)
+// With mw4hook's interface ([vr] api=1) the hooks are there for the menus in depth alone (lab.cpp): a draw that is
+// no menu's is passed on, and nothing else of the mod's own way is done.
 template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, UINT a, UINT b) {
+    if (g_apiMode) {
+        RpOwn own;
+        if (g_rpOwn > 1 || !labFlat(c, [&] { ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b); })) ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b);
+        return;
+    }
     PerfScope perfHook(PF_HOOK);
     onWork(c, "Draw", false);
     RpOwn own;
@@ -458,6 +465,11 @@ template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, U
     if (sw) eyeTlPost(c);
 }
 template <int V> static void STDMETHODCALLTYPE HP_DrawIndexed(ID3D11DeviceContext *c, UINT a, UINT b, INT d) {
+    if (g_apiMode) {
+        RpOwn own;
+        if (g_rpOwn > 1 || !labDraw(c, (LabDrawFn)g_tr[SL_DRAWIDX][V], a, b, d)) ((PFN_U2I)g_tr[SL_DRAWIDX][V])(c, a, b, d);
+        return;
+    }
     PerfScope perfHook(PF_HOOK);
     onWork(c, "DrawIndexed", false);
     RpOwn own;
@@ -540,6 +552,12 @@ static void STDMETHODCALLTYPE HP_DrawIndexedInstanced(ID3D11DeviceContext *c, UI
 }
 template <int V>
 static void STDMETHODCALLTYPE HP_DrawInstancedIndirect(ID3D11DeviceContext *c, ID3D11Buffer *b, UINT o) {
+    if (g_apiMode) {
+        RpOwn own;
+        if (g_rpOwn > 1 || !labFlat(c, [&] { ((PFN_BU)g_tr[SL_DRAWINSTIND][V])(c, b, o); }))
+            ((PFN_BU)g_tr[SL_DRAWINSTIND][V])(c, b, o);
+        return;
+    }
     PerfScope perfHook(PF_HOOK);
     onWork(c, "DrawInstancedIndirect", false);
     RpOwn own;
@@ -635,7 +653,7 @@ static void STDMETHODCALLTYPE HP_Upd(ID3D11DeviceContext *c, ID3D11Resource *r, 
     }
     RpOwn own;
     if (!ctxOf(c)->foreign) updateCommon(r, box, src);
-    if ((void *)c == (void *)g_imm) rpUpdated(r, sub, box, src);
+    if (!g_apiMode && (void *)c == (void *)g_imm) rpUpdated(r, sub, box, src);
     if (g_cap) snapshot(r, src, box ? box->left : 0, box ? box->right - box->left : 0);
     ((PFN_Update)g_tr[SL_UPD][V])(c, r, sub, box, src, rp, dp);
 }
@@ -648,7 +666,7 @@ static void STDMETHODCALLTYPE HP_Upd1(ID3D11DeviceContext *c, ID3D11Resource *r,
     }
     RpOwn own;
     if (!ctxOf(c)->foreign) updateCommon(r, box, src);
-    if ((void *)c == (void *)g_imm) rpUpdated(r, sub, box, src);
+    if (!g_apiMode && (void *)c == (void *)g_imm) rpUpdated(r, sub, box, src);
     if (g_cap) snapshot(r, src, box ? box->left : 0, box ? box->right - box->left : 0);
     ((PFN_Update1)g_tr[SL_UPD1][V])(c, r, sub, box, src, rp, dp, fl);
 }
@@ -731,6 +749,7 @@ static void STDMETHODCALLTYPE HP_CopyReg(ID3D11DeviceContext *c, ID3D11Resource 
         }))
         return;
     ((PFN_CopyReg)g_tr[SL_COPYREG][V])(c, d, ds, x, y, z, sr, ss, b);
+    if (g_apiMode) return;
     ID3D11Resource *td, *ts;
     if (rpCopyTwins(c, d, sr, &td, &ts)) ((PFN_CopyReg)g_tr[SL_COPYREG][V])(c, td, ds, x, y, z, ts, ss, b);
 }
@@ -742,6 +761,40 @@ template <int V> static void STDMETHODCALLTYPE HP_GenMips(ID3D11DeviceContext *c
     RpOwn own;
     ((PFN_GenMips)g_tr[SL_GENMIPS][V])(c, v);
     if (ID3D11ShaderResourceView *t = rpMipsTwin(c, v)) ((PFN_GenMips)g_tr[SL_GENMIPS][V])(c, t);
+}
+
+// With mw4hook's interface, for the menus in depth (see SL_MAP): what a menu writes into a constant buffer, and the
+// vertex shader it draws with. All else is passed on.
+template <int V>
+static HRESULT STDMETHODCALLTYPE HP_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, D3D11_MAP t, UINT fl,
+                                        D3D11_MAPPED_SUBRESOURCE *m) {
+    const HRESULT hr = ((PFN_Map)g_tr[SL_MAP][V])(c, r, sub, t, fl, m);
+    if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && g_menuMode && g_imm && (void *)c == (void *)g_imm &&
+        !g_rpOwn && cbSize(r))
+        ctxOf(c)->mapped[r] = m->pData;
+    return hr;
+}
+template <int V> static void STDMETHODCALLTYPE HP_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub) {
+    if (g_imm && (void *)c == (void *)g_imm && !g_rpOwn) {
+        CtxState *s = ctxOf(c);
+        if (!s->mapped.empty()) {
+            auto it = s->mapped.find(r);
+            if (it != s->mapped.end()) {
+                labCbData(r, it->second, cbSize(r));
+                s->mapped.erase(it);
+            }
+        }
+    }
+    ((PFN_Unmap)g_tr[SL_UNMAP][V])(c, r, sub);
+}
+template <int V>
+static void STDMETHODCALLTYPE HP_VSSet(ID3D11DeviceContext *c, void *s, ID3D11ClassInstance *const *ci, UINT n) {
+    if (g_menuMode && g_imm && (void *)c == (void *)g_imm && !g_rpOwn) {
+        CtxState *q = ctxOf(c);
+        q->st[ST_VS].sh = lookupShader(s);
+        q->st[ST_VS].obj = s;
+    }
+    ((PFN_SetShader)g_tr[SL_VSSET][V])(c, s, ci, n);
 }
 
 #define HP_ROW(f) {(void *)&f<0>, (void *)&f<1>, (void *)&f<2>, (void *)&f<3>}
@@ -761,7 +814,10 @@ static void *const g_hpHook[SL_N][HP_VARS] = {HP_ROW(HP_Draw),
                                               HP_ROW(HP_ClearUavF),
                                               HP_ROW(HP_CopyRes),
                                               HP_ROW(HP_CopyReg),
-                                              HP_ROW(HP_GenMips)};
+                                              HP_ROW(HP_GenMips),
+                                              HP_ROW(HP_Map),
+                                              HP_ROW(HP_Unmap),
+                                              HP_ROW(HP_VSSet)};
 
 bool hotpatch(void *fn, void *hook) {
     uint8_t *p = (uint8_t *)fn;
@@ -798,10 +854,18 @@ void hotpatchScan(ID3D11DeviceContext *ctx) {
                              VT_Ctx_ClearUnorderedAccessViewFloat,
                              VT_Ctx_CopyResource,
                              VT_Ctx_CopySubresourceRegion,
-                             VT_Ctx_GenerateMips};
+                             VT_Ctx_GenerateMips,
+                             VT_Ctx_Map,
+                             VT_Ctx_Unmap,
+                             VT_Ctx_VSSetShader};
     void **vt = *(void ***)ctx;
     // (the clears' and copies' hooks are for replay.cpp and for a menu's output pass, lab.cpp: not placed without)
     for (int s = 0; s < (g_rpMode || g_labOn ? SL_N : SL_CLRRTV); ++s) {
+        // (mw4hook's interface: what the menus in depth need, and no other)
+        if (g_apiMode ? s != SL_DRAW && s != SL_DRAWIDX && s != SL_DRAWINSTIND && s != SL_UPD && s != SL_UPD1 &&
+                            s != SL_COPYREG && s < SL_MAP
+                      : s >= SL_MAP)
+            continue;
         void *fn = vt[slots[s]];
         HMODULE m = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

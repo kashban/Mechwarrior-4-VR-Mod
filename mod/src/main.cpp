@@ -67,6 +67,14 @@ static void waterBothEyes() {
 static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR name) {
     InterlockedIncrement(&g_statLabels);
     CtxState *s = ctxOfAnn(a);
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone - which of the renderer's passes this is)
+        if (s->depth == 0 && !s->deferred) {
+            g_in3D = name && wcscmp(name, HK_LBL_3D) == 0;
+            labLabel(name);
+        }
+        ++s->depth;
+        return ORIG(PFN_Begin, a, VT_Ann_BeginEvent)(a, name);
+    }
     if (!g_labelsSeen) {
         g_labelsSeen = true;
         logf("first annotation label: '%s'", narrow(name).c_str());
@@ -147,6 +155,14 @@ static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR 
 typedef INT(STDMETHODCALLTYPE *PFN_End)(ID3DUserDefinedAnnotation *);
 static INT STDMETHODCALLTYPE H_EndEvent(ID3DUserDefinedAnnotation *a) {
     CtxState *s = ctxOfAnn(a);
+    if (g_apiMode) {
+        if (s->depth > 0) --s->depth;
+        if (s->depth == 0 && !s->deferred) {
+            g_in3D = false;
+            labLabel(nullptr);
+        }
+        return ORIG(PFN_End, a, VT_Ann_EndEvent)(a);
+    }
     if (g_cap) flushPending(s);
     if (s->depth > 0) --s->depth;
     if (!s->deferred) rpLabel(nullptr, s->depth, false);
@@ -265,24 +281,30 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
         names += " " #idx;                                                                                             \
         if (repair && g_frame < 8) names += "(was " + moduleOf(g_lastReplaced) + ")";                                  \
     }
-    PT(ctx, VT_Ctx_VSSetShader, H_VSSetShader);
-    PT(ctx, VT_Ctx_PSSetShader, H_PSSetShader);
-    PT(ctx, VT_Ctx_CSSetShader, H_CSSetShader);
-    PT(ctx, VT_Ctx_VSSetConstantBuffers, H_VSSetConstantBuffers);
-    PT(ctx, VT_Ctx_VSSetShaderResources, H_VSSetShaderResources);
-    PT(ctx, VT_Ctx_PSSetConstantBuffers, H_PSSetConstantBuffers);
-    PT(ctx, VT_Ctx_CSSetConstantBuffers, H_CSSetConstantBuffers);
-    PT(ctx, VT_Ctx_Map, H_Map);
-    PT(ctx, VT_Ctx_Unmap, H_Unmap);
-    PT(ctx, VT_Ctx_OMSetRenderTargets, H_OMSetRenderTargets);
-    PT(ctx, VT_Ctx_OMSetRenderTargetsAndUAVs, H_OMSetRenderTargetsAndUAVs);
-    PT(ctx, VT_Ctx_RSSetViewports, H_RSSetViewports);
-    PT(ctx, VT_Ctx_ExecuteCommandList, H_ExecuteCommandList);
-    PT(ctx, VT_Ctx_FinishCommandList, H_FinishCommandList);
-    n += rpHookContext(ctx);
+    // (With mw4hook's interface the renderer draws both eyes itself, and the mod hooks nothing of a battle's. What
+    // the interface does not have - a menu's draws, for the menus in depth, lab.cpp - is taken by hooks as on the
+    // mod's own way: those few alone, each of which passes on all that is no menu's.)
+    const bool lab = g_apiMode;
+    if (!lab) { // (lab: these three are hooked in the code of d3d11.dll itself, draws.cpp - see SL_MAP)
+        PT(ctx, VT_Ctx_VSSetShader, H_VSSetShader);
+        PT(ctx, VT_Ctx_Map, H_Map);
+        PT(ctx, VT_Ctx_Unmap, H_Unmap);
+        PT(ctx, VT_Ctx_PSSetShader, H_PSSetShader);
+        PT(ctx, VT_Ctx_CSSetShader, H_CSSetShader);
+        PT(ctx, VT_Ctx_VSSetConstantBuffers, H_VSSetConstantBuffers);
+        PT(ctx, VT_Ctx_VSSetShaderResources, H_VSSetShaderResources);
+        PT(ctx, VT_Ctx_PSSetConstantBuffers, H_PSSetConstantBuffers);
+        PT(ctx, VT_Ctx_CSSetConstantBuffers, H_CSSetConstantBuffers);
+        PT(ctx, VT_Ctx_OMSetRenderTargets, H_OMSetRenderTargets);
+        PT(ctx, VT_Ctx_OMSetRenderTargetsAndUAVs, H_OMSetRenderTargetsAndUAVs);
+        PT(ctx, VT_Ctx_RSSetViewports, H_RSSetViewports);
+        PT(ctx, VT_Ctx_ExecuteCommandList, H_ExecuteCommandList);
+        PT(ctx, VT_Ctx_FinishCommandList, H_FinishCommandList);
+        n += rpHookContext(ctx);
+    }
 
     ID3D11DeviceContext1 *c1 = nullptr;
-    if (SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&c1))) {
+    if (!lab && SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&c1))) {
         if ((void *)c1 != (void *)ctx) logf("note: ID3D11DeviceContext1 pointer differs from the context");
         PT(c1, VT_Ctx_VSSetConstantBuffers1, H_VSSetConstantBuffers1);
         PT(c1, VT_Ctx_PSSetConstantBuffers1, H_PSSetConstantBuffers1);
@@ -297,8 +319,8 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
         }
         PT(ann, VT_Ann_BeginEvent, H_BeginEvent);
         PT(ann, VT_Ann_EndEvent, H_EndEvent);
-        PT(ann, VT_Ann_SetMarker, H_SetMarker);
-        PT(ann, VT_Ann_GetStatus, H_GetStatus);
+        if (!lab) PT(ann, VT_Ann_SetMarker, H_SetMarker);
+        PT(ann, VT_Ann_GetStatus, H_GetStatus); // (the renderer names its passes only where it is told somebody listens)
         ann->Release(); // the context keeps it alive; we only use the pointer as a key
     }
 #undef PT
@@ -313,14 +335,17 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
 }
 
 static void hookDevice(ID3D11Device *dev) {
+    const bool lab = g_apiMode; // (mw4hook's interface: the hooks the menus in depth need, see hookContext)
     patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
     patch(dev, VT_Dev_CreateVertexShader, (void *)H_CreateVertexShader);
-    patch(dev, VT_Dev_CreateInputLayout, (void *)H_CreateInputLayout);
-    patch(dev, VT_Dev_CreatePixelShader, (void *)H_CreatePixelShader);
-    patch(dev, VT_Dev_CreateComputeShader, (void *)H_CreateComputeShader);
-    patch(dev, VT_Dev_CreateGeometryShader, (void *)H_CreateGeometryShader);
-    patch(dev, VT_Dev_CreateHullShader, (void *)H_CreateHullShader);
-    patch(dev, VT_Dev_CreateDomainShader, (void *)H_CreateDomainShader);
+    if (!lab) {
+        patch(dev, VT_Dev_CreateInputLayout, (void *)H_CreateInputLayout);
+        patch(dev, VT_Dev_CreatePixelShader, (void *)H_CreatePixelShader);
+        patch(dev, VT_Dev_CreateComputeShader, (void *)H_CreateComputeShader);
+        patch(dev, VT_Dev_CreateGeometryShader, (void *)H_CreateGeometryShader);
+        patch(dev, VT_Dev_CreateHullShader, (void *)H_CreateHullShader);
+        patch(dev, VT_Dev_CreateDomainShader, (void *)H_CreateDomainShader);
+    }
     patch(dev, VT_Dev_CreateDeferredContext, (void *)H_CreateDeferredContext);
     ID3D11Device3 *d3 = nullptr;
     if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Device3), (void **)&d3))) {
@@ -346,7 +371,7 @@ static void hookDevice(ID3D11Device *dev) {
     }
 
     IDXGIDevice *dd = nullptr;
-    if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&dd))) {
+    if (!lab && SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&dd))) {
         IDXGIAdapter *ad = nullptr;
         if (SUCCEEDED(dd->GetAdapter(&ad))) {
             DXGI_ADAPTER_DESC adesc;
@@ -364,7 +389,7 @@ static void hookDevice(ID3D11Device *dev) {
         dd->Release();
     }
     if (g_imm) hotpatchScan(g_imm);
-    logf("device %p hooked (thread %lu)", dev, GetCurrentThreadId());
+    logf("device %p hooked%s (thread %lu)", dev, lab ? " for the menus in depth alone" : "", GetCurrentThreadId());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -651,6 +676,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter *a, D3D_DRIVER_TYP
     if (SUCCEEDED(hr) && dev && *dev) {
         if (api) {
             if (!g_vrInitRunning) apiRegister();
+            if (!g_vrInitRunning && g_labOn) hookDevice(*dev); // ([vr] menu_3d: a menu's draws, by hooks)
         } else if (g_vrInitRunning) {
             ID3D11DeviceContext *ic = nullptr;
             (*dev)->GetImmediateContext(&ic);
@@ -677,6 +703,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(IDXGIAdapter *a, D3
     logf("D3D11CreateDeviceAndSwapChain -> 0x%08lx", hr);
     if (apiProbe()) {
         if (SUCCEEDED(hr) && !g_vrInitRunning) apiRegister();
+        if (SUCCEEDED(hr) && !g_vrInitRunning && g_labOn && dev && *dev) hookDevice(*dev);
         return hr;
     }
     if (SUCCEEDED(hr) && dev && *dev) hookDevice(*dev);

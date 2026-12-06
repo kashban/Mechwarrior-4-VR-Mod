@@ -126,11 +126,13 @@ static std::mutex g_vtMx;
 void *origOf(void *self, int idx) {
     void **vt = *(void ***)self;
     LONG n = g_nvts;
+    // (a slot that is not hooked - with mw4hook's interface only a few are, for the menus in depth: the object's
+    // own method)
     for (LONG i = 0; i < n; ++i)
-        if (g_vts[i].vt == vt) return g_vts[i].o[idx];
+        if (g_vts[i].vt == vt) return g_vts[i].o[idx] ? g_vts[i].o[idx] : vt[idx];
     for (LONG i = 0; i < n; ++i) // vtable copied by the runtime with our pointer in it
         if (g_vts[i].o[idx]) return g_vts[i].o[idx];
-    return g_nvts ? nullptr : vt[idx]; // (nothing hooked at all - mw4hook's own interface: the object's own method)
+    return vt[idx]; // (hooked nowhere: the object's own method)
 }
 
 void *g_lastReplaced;

@@ -1131,8 +1131,13 @@ static bool g_layMechSeen; // this frame: its mech has been drawn
 struct LabScreen {
     std::wstring name;
     std::vector<uint8_t> sig; // its look: LAB_SIG_W x LAB_SIG_H cells of red, green, blue
-    std::vector<uint8_t> use; // a cell counts (not 0); empty: all do
+    // (the look of its whole picture, where the menu comes as one - labApi; empty: its backdrop is all of it)
+    std::vector<uint8_t> whole;
+    std::vector<uint8_t> use; // of the whole picture's: a cell counts (not 0); empty: all do
 };
+// This frame's menu is one finished picture (labApi, mw4hook's interface without the mod's hooks for a menu's
+// draws), not stages drawn one after another.
+static bool g_labPic, g_depPic;
 static std::vector<LabScreen> g_screens;
 static bool g_screensRead;
 static int g_scr = -1, g_depScr = -2; // this frame's screen (-1: not known); the one the depth maps are of
@@ -1337,7 +1342,7 @@ static void labScreens() {
         UINT w = 0, ht = 0;
         if (g_apiMode && labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
             w == LAB_SIG_W && ht == LAB_SIG_H) {
-            s.sig = whole;
+            s.whole = whole;
             // (a film shows in that picture, another of its pictures every frame: <name>_sigm.pgm says which cells
             // count - black: this one does not)
             if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, s.use, nullptr, nullptr) ||
@@ -1432,7 +1437,9 @@ static void labScreen(ID3D11DeviceContext *c) {
     int best = -1;
     float off = 255.0f;
     for (size_t i = 0; i < g_screens.size(); ++i) {
-        const float o = labFar(sig, g_screens[i].sig, g_screens[i].use);
+        const LabScreen &k = g_screens[i];
+        const bool pic = g_labPic && !k.whole.empty();
+        const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : std::vector<uint8_t>());
         if (o < off) off = o, best = (int)i;
     }
     const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
@@ -1453,8 +1460,8 @@ static void labScreen(ID3D11DeviceContext *c) {
 // the screen's depth maps: mw4vr_menu\<name>_<stage>.pgm (grey, 8 bits: white in the screen's plane, black "far"
 // metres behind it)
 static void labDepth() {
-    if (g_depScr == g_scr && g_dep[0].srv) return;
-    g_depScr = g_scr;
+    if (g_depScr == g_scr && g_depPic == g_labPic && g_dep[0].srv) return;
+    g_depScr = g_scr, g_depPic = g_labPic;
     g_depMech = 0.5f;
     g_apiStands = -1.0f;
     g_apiFoot[0] = 0.5f, g_apiFoot[1] = 0.8f;
@@ -1469,7 +1476,7 @@ static void labDepth() {
         if (g_scr >= 0) {
             const std::wstring &name = g_screens[g_scr].name;
             // (the whole picture's map, where mw4hook's interface hands the menu over as one picture: <name>_a.pgm)
-            dp.have = g_apiMode && st == 1 &&
+            dp.have = g_labPic && st == 1 &&
                       labPnm(g_dir + L"mw4vr_menu\\" + name + L"_a.pgm", '5', w, h, px, &dp.farZ, &g_apiStands,
                              g_apiFoot);
             if (!dp.have)
@@ -1494,7 +1501,7 @@ static void labDepth() {
         dp = {};
         std::vector<uint8_t> px;
         UINT w = 0, h = 0;
-        if (g_apiMode && g_scr >= 0) {
+        if (g_labPic && g_scr >= 0) {
             const std::wstring file = g_dir + L"mw4vr_menu\\" + g_screens[g_scr].name;
             dp.have = k ? labBmp(file + L"_w.bmp", w, h, px)
                         : labPnm(file + L"_k.pgm", '5', w, h, px, &dp.farZ, nullptr);
@@ -1516,6 +1523,8 @@ static void labDepth() {
 // [vr] menu_3d_dump: a screen's pictures as files, once it has stood for a moment - a screen not known yet under a
 // name made of its look, with that look beside them (2: a known screen's pictures too, anew)
 static void labDump(ID3D11DeviceContext *c) {
+    // (not with mw4hook's interface: the stages' looks are a little off those of the mod's own way there, and a
+    // screen that is known was written once more under another name)
     if (!g_labDump || g_apiMode || !g_stageUsed[1] || g_sig.empty() || g_frame - g_sigSince != 45) return;
     if (g_scr >= 0 && g_labDump < 2) return;
     CreateDirectoryW((g_dir + L"mw4vr_menu").c_str(), nullptr);
@@ -1715,7 +1724,7 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
             g_stageUsed[st] = false;
         }
         g_layN = 0, g_layMechSeen = false, g_layOverWorld = false;
-        g_layFrame = g_frame;
+        g_layFrame = g_frame, g_labPic = false;
     }
     // (the game's target is known by its size and kind: the renderer has more than one of them in a frame)
     if (td.Width != g_layW || td.Height != g_layH || td.Format != g_layFmt) return false;
@@ -1822,7 +1831,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         memcpy(mp.pData, cb, sizeof cb);
         c->Unmap(g_labPsBuf, 0);
     }
-    if (g_apiMode) { // (a whole picture: where its pointer is)
+    if (g_labPic) { // (a whole picture: where its pointer is)
         labPointer(c);
         if (SUCCEEDED(c->Map(g_labPtrBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
             const float cb[8] = {g_ptrRect[0], g_ptrRect[1], g_ptrRect[2], g_ptrRect[3],
@@ -1832,7 +1841,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         }
         c->PSSetConstantBuffers(2, 1, &g_labPtrBuf);
     }
-    const bool pointed = g_apiMode && g_ptrRect[2] > g_ptrRect[0];
+    const bool pointed = g_labPic && g_ptrRect[2] > g_ptrRect[0];
     for (int e = 0; e < 2; ++e) {
         ID3D11ShaderResourceView *none[2] = {};
         c->PSSetShaderResources(0, 2, none);
@@ -1857,7 +1866,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 c->OMSetDepthStencilState(g_labDepthOn, 0);
                 // (a whole picture: its writing, where a key map says so, and its pointer are taken out of the
                 // relief ...)
-                const bool whole = g_apiMode && st == 1 && g_key.srv && g_keyLayer.srv && g_ptr.srv;
+                const bool whole = g_labPic && st == 1 && g_key.srv && g_keyLayer.srv && g_ptr.srv;
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
                 c->PSSetShader(whole ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
@@ -2117,6 +2126,7 @@ bool labApi(ID3D11DeviceContext *c, ID3D11Texture2D *pic, ID3D11Texture2D **eyes
         return false;
     }
     c->CopySubresourceRegion(g_stage[1].tex, 0, 0, 0, 0, pic, 0, nullptr);
+    g_labPic = true;
     g_layFrame = g_frame, g_layN = 1, g_layMechSeen = false, g_layOverWorld = false;
     g_stageUsed[0] = g_stageUsed[2] = false, g_stageUsed[1] = true;
     if (!labCompose(c)) return false;
@@ -2124,6 +2134,20 @@ bool labApi(ID3D11DeviceContext *c, ID3D11Texture2D *pic, ID3D11Texture2D **eyes
     static bool told;
     if (!told)
         logf("lab: frame %u: the menu's whole picture, %u x %u, as a relief for each eye", g_frame, d.Width, d.Height);
+    told = true;
+    return true;
+}
+
+// api.cpp, as mw4hook's interface hands a menu's frame over, where the mod's hooks took the menu's draws apart
+// (labFlat, labDraw): the frame's stages put together for each eye. The interface hands the frame over before the
+// renderer's output pass, in which that is done on the mod's own way (labCopy, labOutput). false: no stages in
+// this frame.
+bool labStaged(ID3D11DeviceContext *c, ID3D11Texture2D **eyes) {
+    if (!g_labOn || !c || g_labPic || g_layFrame != g_frame || !g_layN || !g_lab[0].lay || !g_lab[1].lay) return false;
+    labCompose(c);
+    eyes[0] = g_lab[0].lay, eyes[1] = g_lab[1].lay;
+    static bool told;
+    if (!told) logf("lab: frame %u: %u flat draws of the menu's, put together for each eye", g_frame, g_layN);
     told = true;
     return true;
 }
