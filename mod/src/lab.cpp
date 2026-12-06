@@ -65,7 +65,7 @@ static unsigned g_layN;              // its flat draws so far
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
-static ID3D11PixelShader *g_labPSRelief;
+static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront;
 static ID3D11Buffer *g_labVsBuf;
 static ID3D11SamplerState *g_labLin;
 static ID3D11DepthStencilState *g_labDepthOn;
@@ -585,12 +585,71 @@ V vs_relief(uint id : SV_VertexID) {
 }
 // (a stage's picture: its colours times how much it covers, and that beside them)
 float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
+
+// A menu that comes as one finished picture (mw4hook's interface, labApi): its writing is in the picture, on
+// whatever is behind it. Where the screen's key map says so, writing is told by its colour and taken out of the
+// picture - it is drawn once more in the screen's plane, before the relief (ps_front) -, and the relief (ps_back)
+// shows there what is around the writing instead. The key map: white - writing is what is light or of a strong
+// colour (texts and scales on a dark room); grey - writing glows green, and what is light within the glow is
+// writing too (texts on a film, which is light and grey itself).
+Texture2D<float> keymap : register(t2);
+// (the glow's green is a strong one: a film's grass is not it)
+float glowOf(float3 c) { return saturate((c.g - max(c.r, c.b) - 0.14) * 6.0); }
+float whiteOf(float3 c) { return saturate((min(c.r, min(c.g, c.b)) - 0.55) * 4.0); }
+// (on a dark room: what is light, or of a strong colour - the scales' red, yellow and green)
+float lightOf(float3 c) {
+    float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+    return max(saturate((hi - 0.62) * 5.0), saturate((hi - lo - 0.25) * 5.0));
+}
+float2 stepOf() {
+    float w, h;
+    col.GetDimensions(w, h);
+    return float2(h / w, 1.0) / 975.0; // (a pixel of a picture 975 high)
+}
+float4 ps_back(V i) : SV_Target {
+    float4 c = col.Sample(lin, i.uv);
+    float m = keymap.Sample(lin, i.uv);
+    if (m < 0.02) return c;
+    bool light = m > 0.75;
+    float2 px = stepOf();
+    float own = max(glowOf(c.rgb), light ? lightOf(c.rgb) : 0.0);
+    float k = own, least = own;
+    float3 rest = c.rgb; // what is least writing nearby
+    for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
+        float a = n * 0.3927;
+        float far = (n & 1) ? 3.5 : 7.0;
+        float3 t = col.SampleLevel(lin, i.uv + float2(cos(a), sin(a)) * far * px, 0).rgb;
+        float tk = max(glowOf(t), light ? lightOf(t) : 0.0);
+        if (far < 4.0) k = max(k, tk); // (as far as an eye sees past the writing before it)
+        if (tk < least) least = tk, rest = t;
+    }
+    if (!light) rest.g = min(rest.g, max(rest.r, rest.b) + 0.14); // (and without the glow's green)
+    return float4(lerp(c.rgb, rest, saturate(k * 2.0) * saturate(m * 4.0)), c.a);
+}
+float4 ps_front(V i) : SV_Target {
+    float4 c = col.Sample(lin, i.uv);
+    float m = keymap.Sample(lin, i.uv);
+    float k = glowOf(c.rgb);
+    if (m > 0.75) {
+        k = max(k, lightOf(c.rgb));
+    } else if (m >= 0.02) {
+        float2 px = stepOf();
+        float around = k;
+        for (int n = 0; n < 8; ++n) {
+            float a = n * 0.7854;
+            around = max(around, glowOf(col.SampleLevel(lin, i.uv + float2(cos(a), sin(a)) * 6.0 * px, 0).rgb));
+        }
+        k = max(k, whiteOf(c.rgb) * saturate(around * 2.0));
+    }
+    k *= saturate(m * 4.0);
+    return float4(c.rgb * k, k);
+}
 )HLSL";
 
 static bool labCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[4] = {}, *err[4] = {};
-    HRESULT hr[4];
+    ID3DBlob *code[6] = {}, *err[6] = {};
+    HRESULT hr[6];
     hr[0] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps", "ps_5_0", 1 << 15, 0, &code[1],
@@ -599,8 +658,12 @@ static bool labCreate() {
                       &code[2], &err[2]);
     hr[3] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_relief", "ps_5_0", 1 << 15, 0,
                       &code[3], &err[3]);
+    hr[4] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_back", "ps_5_0", 1 << 15, 0,
+                      &code[4], &err[4]);
+    hr[5] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_front", "ps_5_0", 1 << 15, 0,
+                      &code[5], &err[5]);
     bool ok = true;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("lab: shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -616,7 +679,11 @@ static bool labCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreateVertexShader)(
                  g_dev, code[2]->GetBufferPointer(), code[2]->GetBufferSize(), nullptr, (void **)&g_labVSRelief)) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_labPSRelief));
+                 g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_labPSRelief)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[4]->GetBufferPointer(), code[4]->GetBufferSize(), nullptr, (void **)&g_labPSBack)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_labPSFront));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -727,6 +794,7 @@ struct LabDepth {
     float farZ; // black is so many metres behind the screen
 };
 static LabDepth g_dep[LAB_STAGES];
+static LabDepth g_key; // where writing is taken out of a whole picture by its colour (<name>_k.pgm; labApi)
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
 static bool g_layMechSeen; // this frame: its mech has been drawn
 struct LabScreen {
@@ -1053,6 +1121,23 @@ static void labDepth() {
         if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
+    {
+        if (g_key.srv) g_key.srv->Release();
+        if (g_key.tex) g_key.tex->Release();
+        g_key = {};
+        std::vector<uint8_t> px;
+        UINT w = 0, h = 0;
+        if (g_apiMode && g_scr >= 0)
+            g_key.have = labPnm(g_dir + L"mw4vr_menu\\" + g_screens[g_scr].name + L"_k.pgm", '5', w, h, px, nullptr,
+                                nullptr);
+        if (px.empty()) px.assign(1, 0), w = h = 1;
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = w, td.Height = h, td.MipLevels = 1, td.ArraySize = 1, td.Format = DXGI_FORMAT_R8_UNORM;
+        td.SampleDesc.Count = 1, td.Usage = D3D11_USAGE_IMMUTABLE, td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd = {px.data(), w, 0};
+        if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &g_key.tex)) && g_key.tex)
+            g_dev->CreateShaderResourceView(g_key.tex, nullptr, &g_key.srv);
+    }
     if (g_scr >= 0 && !found)
         logf("lab: screen %ls has no depth maps (mw4vr_menu\\%ls_<stage>.pgm) - it stays flat",
              g_screens[g_scr].name.c_str(), g_screens[g_scr].name.c_str());
@@ -1202,7 +1287,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     ID3D11GeometryShader *oGS = nullptr;
     ID3D11HullShader *oHS = nullptr;
     ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV[2] = {}, *oVsSRV = nullptr;
+    ID3D11ShaderResourceView *oSRV[3] = {}, *oVsSRV = nullptr;
     ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr;
     ID3D11SamplerState *oSam = nullptr, *oVsSam = nullptr;
     c->OMGetRenderTargets(8, oRT, &oDSV);
@@ -1217,7 +1302,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     c->GSGetShader(&oGS, nullptr, nullptr);
     c->HSGetShader(&oHS, nullptr, nullptr);
     c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 2, oSRV);
+    c->PSGetShaderResources(0, 3, oSRV);
     c->VSGetShaderResources(1, 1, &oVsSRV);
     c->PSGetConstantBuffers(0, 1, &oCb);
     c->VSGetConstantBuffers(1, 1, &oVsCb);
@@ -1266,12 +1351,26 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 // (the first lies on nothing: all of it, whatever it says of how much it covers)
                 c->OMSetBlendState(first ? nullptr : g_labBlend, one, 0xffffffff);
                 c->OMSetDepthStencilState(g_labDepthOn, 0);
+                // (a whole picture with a key map: its writing is taken out of the relief ...)
+                const bool keyed = g_apiMode && st == 1 && g_key.have && g_key.srv;
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
-                c->PSSetShader(g_labPSRelief, nullptr, 0);
+                c->PSSetShader(keyed ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
                 c->PSSetShaderResources(0, 2, none);
                 c->PSSetShaderResources(0, 1, &g_stage[st].srv);
+                if (keyed) c->PSSetShaderResources(2, 1, &g_key.srv);
                 c->Draw(LAB_GX * LAB_GY * 6, 0);
+                if (keyed && SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
+                    // (... and drawn over it in the screen's plane, the same for both eyes)
+                    const float cb[8] = {(float)LAB_GX, (float)LAB_GY, 0, 0, g_eyeD[e], 0, 0, 0};
+                    memcpy(mp.pData, cb, sizeof cb);
+                    c->Unmap(g_labVsBuf, 0);
+                    c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
+                    c->OMSetBlendState(g_labBlend, one, 0xffffffff);
+                    c->OMSetDepthStencilState(g_labNoDepth, 0);
+                    c->PSSetShader(g_labPSFront, nullptr, 0);
+                    c->Draw(LAB_GX * LAB_GY * 6, 0);
+                }
                 first = false;
             }
             if (st == 1 && mech) { // the mech, before the hangar
@@ -1294,7 +1393,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         }
     }
 
-    c->PSSetShaderResources(0, 2, oSRV);
+    c->PSSetShaderResources(0, 3, oSRV);
     c->VSSetShaderResources(1, 1, &oVsSRV);
     c->PSSetConstantBuffers(0, 1, &oCb);
     c->VSSetConstantBuffers(1, 1, &oVsCb);
