@@ -65,7 +65,8 @@ static unsigned g_layN;              // its flat draws so far
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
-static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront;
+static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront, *g_labPSPointer;
+static ID3D11Buffer *g_labPtrBuf;
 static ID3D11Buffer *g_labVsBuf;
 static ID3D11SamplerState *g_labLin;
 static ID3D11DepthStencilState *g_labDepthOn;
@@ -593,10 +594,27 @@ float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
 //  grey   the writing is known: a picture of it (layer: its colours times how much it covers, and that beside
 //         them) lies over a film. What is behind it is the picture less the writing, as much as the writing lets
 //         through; where it lets nothing through, what is behind it nearby.
-//  white  the writing changes (values, scales) and stands on a dark room: what differs from the darkest and
-//         greyest nearby is writing.
+//  white  scales before a room: their texts and marks are known (layer, as above); their bars and values change,
+//         and are what has a strong colour there.
+//  light grey  texts before a room, which change: what differs from the darkest and greyest nearby and is white
+//         or the values' green.
+// The pointer is in the picture too, and would lie on whatever it points at: it is known by its own picture and by
+// where the mouse is (labPointer), taken out as writing is, and drawn last, in the screen's plane (ps_pointer).
 Texture2D<float> keymap : register(t2);
 Texture2D layer : register(t3);
+Texture2D pointer : register(t4);
+cbuffer P : register(b2) {
+    float4 ptr; // the pointer's place in the picture: left, top, right, bottom (none: right not beyond left)
+};
+float pointerAt(float2 uv) {
+    if (ptr.z <= ptr.x) return 0.0;
+    float2 q = (uv - ptr.xy) / (ptr.zw - ptr.xy);
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return 0.0;
+    return pointer.SampleLevel(lin, q, 0).a;
+}
+float inkOf(float3 c) { // white, or the values' green
+    return max(saturate((min(c.r, min(c.g, c.b)) - 0.62) * 5.0), saturate((c.g - max(c.r, c.b) - 0.25) * 4.0));
+}
 float2 stepOf() {
     float w, h;
     col.GetDimensions(w, h);
@@ -634,13 +652,57 @@ float writingOf(float3 c, float3 back) {
     float3 d = abs(c - back);
     return saturate((max(d.r, max(d.g, d.b)) - 0.10) * 6.0);
 }
+// (a letter's soft rim counts with the letter beside it)
+float textOf(float2 uv, float3 c, float3 back) {
+    float2 px = stepOf() * 1.5;
+    float ink = inkOf(c);
+    ink = max(ink, inkOf(col.SampleLevel(lin, uv + float2(px.x, 0), 0).rgb));
+    ink = max(ink, inkOf(col.SampleLevel(lin, uv - float2(px.x, 0), 0).rgb));
+    ink = max(ink, inkOf(col.SampleLevel(lin, uv + float2(0, px.y), 0).rgb));
+    ink = max(ink, inkOf(col.SampleLevel(lin, uv - float2(0, px.y), 0).rgb));
+    return writingOf(c, back) * ink;
+}
+float strongOf(float3 c) { return saturate((max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)) - 0.22) * 6.0); }
+// scales: what is behind them (rgb) and how much they cover (a) - the known texts and marks, the coloured bars
+float4 backOfScales(float2 uv, float3 c) {
+    float4 l = layer.SampleLevel(lin, uv, 0);
+    float3 back = backOfLayer(uv, l);
+    float k = strongOf(c);
+    if (k > 0.0) {
+        float2 px = stepOf();
+        float least = k;
+        float3 beside = back;
+        for (int n = 0; n < 16; ++n) { // (a bar is some 10 pixels high)
+            float a = n * 0.3927;
+            float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 5.0 : 10.0) * px;
+            float t = strongOf(col.SampleLevel(lin, at, 0).rgb);
+            if (t < least) least = t, beside = lessLayer(at, layer.SampleLevel(lin, at, 0));
+        }
+        back = lerp(back, beside, saturate(k * 3.0));
+    }
+    return float4(back, 1.0 - (1.0 - l.a) * (1.0 - k));
+}
 float4 ps_back(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
+    float p = pointerAt(i.uv);
+    if (p > 0.02) { // (under the pointer: what is beside it)
+        float2 px = stepOf();
+        float3 back = c.rgb;
+        float least = p;
+        for (int n = 0; n < 16; ++n) {
+            float a = n * 0.3927;
+            float2 at = i.uv + float2(cos(a), sin(a)) * ((n & 1) ? 3.0 : 6.0) * px;
+            float t = pointerAt(at);
+            if (t < least) least = t, back = col.SampleLevel(lin, at, 0).rgb;
+        }
+        return float4(lerp(c.rgb, back, saturate(p * 3.0)), c.a);
+    }
     float m = keymap.Sample(lin, i.uv);
     if (m < 0.02) return c;
-    if (m > 0.75) {
+    if (m > 0.9) return float4(backOfScales(i.uv, c.rgb).rgb, c.a);
+    if (m > 0.6) {
         float3 back = backOfRoom(i.uv, c.rgb);
-        return float4(lerp(c.rgb, back, saturate(writingOf(c.rgb, back) * 3.0)), c.a);
+        return float4(lerp(c.rgb, back, saturate(textOf(i.uv, c.rgb, back) * 3.0)), c.a);
     }
     float4 l = layer.SampleLevel(lin, i.uv, 0);
     if (l.a + l.r + l.g + l.b < 0.01) return c;
@@ -650,20 +712,29 @@ float4 ps_front(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
     float m = keymap.Sample(lin, i.uv);
     if (m < 0.02) return float4(0, 0, 0, 0);
-    if (m > 0.75) {
+    float rest = 1.0 - saturate(pointerAt(i.uv) * 3.0); // (the pointer is not writing)
+    if (m > 0.9) {
+        float4 b = backOfScales(i.uv, c.rgb);
+        return float4(saturate(c.rgb - (1.0 - b.a) * b.rgb), b.a) * rest;
+    }
+    if (m > 0.6) {
         float3 back = backOfRoom(i.uv, c.rgb);
-        float k = writingOf(c.rgb, back);
-        return float4(saturate(c.rgb - (1.0 - k) * back), k);
+        float k = textOf(i.uv, c.rgb, back);
+        return float4(saturate(c.rgb - (1.0 - k) * back), k) * rest;
     }
     float4 l = layer.SampleLevel(lin, i.uv, 0);
-    return float4(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), l.a);
+    return float4(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), l.a) * rest;
+}
+float4 ps_pointer(V i) : SV_Target {
+    float p = pointerAt(i.uv);
+    return float4(col.Sample(lin, i.uv).rgb * p, p);
 }
 )HLSL";
 
 static bool labCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[6] = {}, *err[6] = {};
-    HRESULT hr[6];
+    ID3DBlob *code[7] = {}, *err[7] = {};
+    HRESULT hr[7];
     hr[0] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps", "ps_5_0", 1 << 15, 0, &code[1],
@@ -676,8 +747,10 @@ static bool labCreate() {
                       &code[4], &err[4]);
     hr[5] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_front", "ps_5_0", 1 << 15, 0,
                       &code[5], &err[5]);
+    hr[6] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_pointer", "ps_5_0", 1 << 15, 0,
+                      &code[6], &err[6]);
     bool ok = true;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("lab: shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -697,7 +770,9 @@ static bool labCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
                  g_dev, code[4]->GetBufferPointer(), code[4]->GetBufferSize(), nullptr, (void **)&g_labPSBack)) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_labPSFront));
+                 g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_labPSFront)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_labPSPointer));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -730,7 +805,8 @@ static bool labCreate() {
            SUCCEEDED(g_dev->CreateBlendState(&bd, &g_labBlend)) &&
            SUCCEEDED(g_dev->CreateDepthStencilState(&dd, &g_labNoDepth)) &&
            SUCCEEDED(g_dev->CreateRasterizerState(&rd, &g_labRaster)) &&
-           SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_labPsBuf));
+           SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_labPsBuf)) &&
+           SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_labPtrBuf));
 }
 
 // an eye's finished picture, as large as the frame, to be written into as plain values whatever the frame's
@@ -1220,6 +1296,104 @@ static void labDump(ID3D11DeviceContext *c) {
          ok ? "are written as pictures" : "could not be written");
 }
 
+// The pointer in a menu's whole picture (labApi). Its picture is a file, mw4vr_menu\pointer.bmp, as it looks in a
+// picture 975 high (its colours, and how much it covers beside them); the mouse says where about it is, and the
+// picture says where exactly: the game draws it a little off the mouse's place, by the same way all through a run.
+// That way is looked for wide until the pointer is found once, and then only near where it is expected.
+static LabDepth g_ptr;
+static std::vector<uint8_t> g_ptrPx;
+static UINT g_ptrW, g_ptrH;
+static bool g_ptrRead, g_ptrKnown;
+static ID3D11Texture2D *g_ptrStage;
+static const int LAB_PTR_N = 128; // the part of the picture that is looked at
+static float g_ptrOff[2], g_ptrRect[4];
+static unsigned g_ptrMiss;
+static void labPointer(ID3D11DeviceContext *c) {
+    g_ptrRect[0] = g_ptrRect[1] = g_ptrRect[2] = g_ptrRect[3] = 0;
+    if (!g_ptrRead) {
+        g_ptrRead = true;
+        g_ptr.have = labBmp(g_dir + L"mw4vr_menu\\pointer.bmp", g_ptrW, g_ptrH, g_ptrPx) && g_ptrW <= 64 &&
+                     g_ptrH <= 64;
+        std::vector<uint8_t> none(4, 0);
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = g_ptr.have ? g_ptrW : 1, td.Height = g_ptr.have ? g_ptrH : 1, td.MipLevels = 1, td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM, td.SampleDesc.Count = 1, td.Usage = D3D11_USAGE_IMMUTABLE;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd = {g_ptr.have ? g_ptrPx.data() : none.data(), td.Width * 4, 0};
+        if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &g_ptr.tex)) && g_ptr.tex)
+            g_dev->CreateShaderResourceView(g_ptr.tex, nullptr, &g_ptr.srv);
+        if (g_ptr.have) logf("lab: the pointer's picture is %u x %u (mw4vr_menu\\pointer.bmp)", g_ptrW, g_ptrH);
+    }
+    const int N = LAB_PTR_N;
+    if (!g_ptr.have || g_layFmt != DXGI_FORMAT_B8G8R8A8_UNORM || (int)g_layW < N || (int)g_layH < N) return;
+    HWND w = *(HWND *)GM_HWND;
+    RECT r;
+    POINT p;
+    if (!w || !GetClientRect(w, &r) || r.right < 16 || r.bottom < 16 || !GetCursorPos(&p) || !ScreenToClient(w, &p))
+        return;
+    // (the picture in the window: as large as fits, in its middle)
+    const float s = min((float)r.right / (float)g_layW, (float)r.bottom / (float)g_layH);
+    const float k = (float)g_layH / 975.0f;
+    const int sw = max((int)((float)g_ptrW * k + 0.5f), 2), sh = max((int)((float)g_ptrH * k + 0.5f), 2);
+    int x = (int)(((float)p.x - ((float)r.right - (float)g_layW * s) * 0.5f) / s + g_ptrOff[0] + 0.5f);
+    int y = (int)(((float)p.y - ((float)r.bottom - (float)g_layH * s) * 0.5f) / s + g_ptrOff[1] + 0.5f);
+    // (not in the picture)
+    if (x < -sw || y < -sh || x > (int)g_layW || y > (int)g_layH || sw > N / 2 || sh > N / 2) return;
+    const bool wide = !g_ptrKnown;
+    if (!wide || g_frame % 8 == 0) {
+        if (!g_ptrStage) {
+            D3D11_TEXTURE2D_DESC sd = {};
+            sd.Width = sd.Height = (UINT)N, sd.MipLevels = 1, sd.ArraySize = 1, sd.Format = g_layFmt;
+            sd.SampleDesc.Count = 1, sd.Usage = D3D11_USAGE_STAGING, sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_ptrStage))) g_ptrStage = nullptr;
+        }
+        const int x0 = max(0, min((int)g_layW - N, x + sw / 2 - N / 2));
+        const int y0 = max(0, min((int)g_layH - N, y + sh / 2 - N / 2));
+        const D3D11_BOX box = {(UINT)x0, (UINT)y0, 0, (UINT)(x0 + N), (UINT)(y0 + N), 1};
+        D3D11_MAPPED_SUBRESOURCE mp;
+        if (g_ptrStage) c->CopySubresourceRegion(g_ptrStage, 0, 0, 0, 0, g_stage[1].tex, 0, &box);
+        if (g_ptrStage && SUCCEEDED(c->Map(g_ptrStage, 0, D3D11_MAP_READ, 0, &mp))) {
+            // how well the pointer's picture fits at a place: how much lighter the picture is where the pointer
+            // covers than where it does not
+            const int R = wide ? 40 : 3;
+            float best = -1.0f;
+            int bx = 0, by = 0;
+            for (int dy = -R; dy <= R; ++dy)
+                for (int dx = -R; dx <= R; ++dx) {
+                    const int ax = x - x0 + dx, ay = y - y0 + dy;
+                    if (ax < 0 || ay < 0 || ax + sw > N || ay + sh > N) continue;
+                    float on = 0, off = 0, an = 0, bn = 0;
+                    for (int sy = 0; sy < sh; ++sy) {
+                        const uint8_t *row =
+                            (const uint8_t *)mp.pData + (size_t)(ay + sy) * mp.RowPitch + (size_t)ax * 4;
+                        const uint8_t *spr =
+                            g_ptrPx.data() + (size_t)min((UINT)((float)sy / k), g_ptrH - 1) * g_ptrW * 4;
+                        for (int sx = 0; sx < sw; ++sx) {
+                            const float a = (float)spr[(size_t)min((UINT)((float)sx / k), g_ptrW - 1) * 4 + 3] / 255.0f;
+                            const float lum = (float)(row[sx * 4] + row[sx * 4 + 1] + row[sx * 4 + 2]) / 765.0f;
+                            on += a * lum, an += a, off += (1 - a) * lum, bn += 1 - a;
+                        }
+                    }
+                    const float fit = an > 1 && bn > 1 ? on / an - off / bn : -1.0f;
+                    if (fit > best) best = fit, bx = dx, by = dy;
+                }
+            c->Unmap(g_ptrStage, 0);
+            if (best > 0.25f) {
+                if (!g_ptrKnown)
+                    logf("lab: frame %u: the pointer is drawn %.0f, %.0f pixels off the mouse's place (fits by %.2f)",
+                         g_frame, g_ptrOff[0] + (float)bx, g_ptrOff[1] + (float)by, best);
+                g_ptrOff[0] += (float)bx, g_ptrOff[1] += (float)by, x += bx, y += by;
+                g_ptrKnown = true, g_ptrMiss = 0;
+            } else if (g_ptrKnown && ++g_ptrMiss > 600) {
+                g_ptrKnown = false; // (not seen for long where it was expected: looked for wide again)
+            }
+        }
+    }
+    if (!g_ptrKnown) return;
+    g_ptrRect[0] = (float)x / (float)g_layW, g_ptrRect[1] = (float)y / (float)g_layH;
+    g_ptrRect[2] = (float)(x + sw) / (float)g_layW, g_ptrRect[3] = (float)(y + sh) / (float)g_layH;
+}
+
 // the game's blend for a draw into the picture of what is worked: the colours as the game blends them, and how
 // much of the picture is covered kept beside them
 static ID3D11BlendState *labUiBlend(ID3D11BlendState *game) {
@@ -1330,8 +1504,8 @@ static bool labCompose(ID3D11DeviceContext *c) {
     ID3D11GeometryShader *oGS = nullptr;
     ID3D11HullShader *oHS = nullptr;
     ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV[4] = {}, *oVsSRV = nullptr;
-    ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr;
+    ID3D11ShaderResourceView *oSRV[5] = {}, *oVsSRV = nullptr;
+    ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr, *oCb2 = nullptr;
     ID3D11SamplerState *oSam = nullptr, *oVsSam = nullptr;
     c->OMGetRenderTargets(8, oRT, &oDSV);
     c->OMGetBlendState(&oBlend, oFactor, &oMask);
@@ -1345,9 +1519,10 @@ static bool labCompose(ID3D11DeviceContext *c) {
     c->GSGetShader(&oGS, nullptr, nullptr);
     c->HSGetShader(&oHS, nullptr, nullptr);
     c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 4, oSRV);
+    c->PSGetShaderResources(0, 5, oSRV);
     c->VSGetShaderResources(1, 1, &oVsSRV);
     c->PSGetConstantBuffers(0, 1, &oCb);
+    c->PSGetConstantBuffers(2, 1, &oCb2);
     c->VSGetConstantBuffers(1, 1, &oVsCb);
     c->PSGetSamplers(0, 1, &oSam);
     c->VSGetSamplers(0, 1, &oVsSam);
@@ -1372,6 +1547,15 @@ static bool labCompose(ID3D11DeviceContext *c) {
         memcpy(mp.pData, cb, sizeof cb);
         c->Unmap(g_labPsBuf, 0);
     }
+    if (g_apiMode) { // (a whole picture: where its pointer is)
+        labPointer(c);
+        if (SUCCEEDED(c->Map(g_labPtrBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
+            memcpy(mp.pData, g_ptrRect, sizeof g_ptrRect);
+            c->Unmap(g_labPtrBuf, 0);
+        }
+        c->PSSetConstantBuffers(2, 1, &g_labPtrBuf);
+    }
+    const bool pointed = g_apiMode && g_ptrRect[2] > g_ptrRect[0];
     for (int e = 0; e < 2; ++e) {
         ID3D11ShaderResourceView *none[2] = {};
         c->PSSetShaderResources(0, 2, none);
@@ -1394,26 +1578,33 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 // (the first lies on nothing: all of it, whatever it says of how much it covers)
                 c->OMSetBlendState(first ? nullptr : g_labBlend, one, 0xffffffff);
                 c->OMSetDepthStencilState(g_labDepthOn, 0);
-                // (a whole picture with a key map: its writing is taken out of the relief ...)
-                const bool keyed = g_apiMode && st == 1 && g_key.have && g_key.srv && g_keyLayer.srv;
+                // (a whole picture: its writing, where a key map says so, and its pointer are taken out of the
+                // relief ...)
+                const bool whole = g_apiMode && st == 1 && g_key.srv && g_keyLayer.srv && g_ptr.srv;
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
-                c->PSSetShader(keyed ? g_labPSBack : g_labPSRelief, nullptr, 0);
+                c->PSSetShader(whole ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
                 c->PSSetShaderResources(0, 2, none);
                 c->PSSetShaderResources(0, 1, &g_stage[st].srv);
-                if (keyed) c->PSSetShaderResources(2, 1, &g_key.srv), c->PSSetShaderResources(3, 1, &g_keyLayer.srv);
+                if (whole) {
+                    ID3D11ShaderResourceView *more[3] = {g_key.srv, g_keyLayer.srv, g_ptr.srv};
+                    c->PSSetShaderResources(2, 3, more);
+                }
                 c->Draw(LAB_GX * LAB_GY * 6, 0);
-                if (keyed && SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-                    // (... and drawn over it, all in one plane: as far behind the screen as the key map says)
+                // (... and drawn over it, each all in one plane: the writing as far behind the screen as the key map
+                // says, then the pointer in the screen's plane)
+                for (int over = 0; whole && over < 2; ++over) {
+                    if (over ? !pointed : !g_key.have) continue;
+                    if (FAILED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) continue;
                     const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
                                          2.0f * g_eyeY[e] / height, g_eyeD[e],     0,
-                                         1,                         g_key.farZ * g_labLayers};
+                                         1,                         over ? 0.0f : g_key.farZ * g_labLayers};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                     c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
                     c->OMSetBlendState(g_labBlend, one, 0xffffffff);
                     c->OMSetDepthStencilState(g_labNoDepth, 0);
-                    c->PSSetShader(g_labPSFront, nullptr, 0);
+                    c->PSSetShader(over ? g_labPSPointer : g_labPSFront, nullptr, 0);
                     c->Draw(LAB_GX * LAB_GY * 6, 0);
                 }
                 first = false;
@@ -1438,9 +1629,10 @@ static bool labCompose(ID3D11DeviceContext *c) {
         }
     }
 
-    c->PSSetShaderResources(0, 4, oSRV);
+    c->PSSetShaderResources(0, 5, oSRV);
     c->VSSetShaderResources(1, 1, &oVsSRV);
     c->PSSetConstantBuffers(0, 1, &oCb);
+    c->PSSetConstantBuffers(2, 1, &oCb2);
     c->VSSetConstantBuffers(1, 1, &oVsCb);
     c->PSSetSamplers(0, 1, &oSam);
     c->VSSetSamplers(0, 1, &oVsSam);
@@ -1472,6 +1664,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     if (oHS) oHS->Release();
     if (oDom) oDom->Release();
     if (oCb) oCb->Release();
+    if (oCb2) oCb2->Release();
     if (oVsCb) oVsCb->Release();
     if (oSam) oSam->Release();
     if (oVsSam) oVsSam->Release();
