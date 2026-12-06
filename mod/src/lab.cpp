@@ -810,18 +810,24 @@ float standsAt(float2 uv) {
     // (steep: the mech is shown smaller, away from where the picture has it - what stayed there of a part that
     // differs little from the room would show as its ghost)
     float a = saturate((off - 0.04) * 30.0);
-    // (not where writing may stand: a letter would make the places around it the mech's)
-    if (keyAt(uv) < 0.4) {
-        float t[8];
+    // A part of the mech may look as the room behind it does, and would be a hole in it: a place that has much
+    // that differs to all sides of it, not far, is the mech's too. (Not where writing may stand: a letter would
+    // make the places around it the mech's. And not the mech's rim: what is beside the mech is the room's - shown
+    // smaller with the mech it would stand elsewhere, as a seam of the room's colours.)
+    if (a < 1.0 && keyAt(uv) < 0.4) {
+        float least = 1.0;
         for (n = 0; n < 8; ++n) {
-            float2 at = uv + float2(cos(n * 0.7854), sin(n * 0.7854)) * 3.0 * px;
-            float4 r = layer.SampleLevel(lin, at, 0);
-            d = abs(col.SampleLevel(lin, at, 0).rgb - r.rgb);
-            t[n] = r.a > 0.98 ? saturate((max(d.r, max(d.g, d.b)) - 0.12) * 8.0) : 0.0;
+            float2 dir = float2(cos(n * 0.7854), sin(n * 0.7854)) * px;
+            float side = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                float2 at = uv + dir * (k == 0 ? 3.0 : k == 1 ? 8.0 : 16.0);
+                float4 r = layer.SampleLevel(lin, at, 0);
+                d = abs(col.SampleLevel(lin, at, 0).rgb - r.rgb);
+                if (r.a > 0.98) side = max(side, saturate((max(d.r, max(d.g, d.b)) - 0.12) * 8.0));
+            }
+            least = min(least, side);
         }
-        // (a gap in the mech has the mech to two opposite sides; its rim has not, and what is beside the mech is
-        // the room's - shown smaller with the mech it would stand elsewhere as a seam of the room's colours)
-        for (n = 0; n < 4; ++n) a = max(a, min(t[n], t[n + 4]));
+        a = max(a, least);
     }
     return a;
 }
@@ -832,8 +838,10 @@ float3 backAt(float2 uv, float3 c) {
     if (m < 0.4 || m > 0.6) {
         float4 room = layer.SampleLevel(lin, uv, 0);
         if (room.a > 0.98) {
-            float k = m > 0.6 ? knownOf(uv, c, m > 0.9).y : 0.0;
-            return lerp(c, room.rgb, k > 0.05 ? k : saturate(standsAt(uv) * 4.0));
+            // (with a plane for what stands in the room, the relief is the room's picture: all that differs from
+            // it is writing or the mech, and of a mech shown smaller its rim stood on here as its outline)
+            if (stands.x > 0.5) return room.rgb;
+            return lerp(c, room.rgb, m > 0.6 ? knownOf(uv, c, m > 0.9).y : 0.0);
         }
         if (m < 0.4) return c;
     }
@@ -1134,6 +1142,9 @@ static ID3D11Texture2D *g_sigTex;
 static UINT g_sigW, g_sigH;
 static const UINT LAB_SIG_W = 16, LAB_SIG_H = 12;
 static const float LAB_SIG_NEAR = 5.0f; // two looks so far apart at most are one screen (labFar)
+// (the screen that was shown stays the screen while its look is so far off at most, and no other is nearer: a list
+// opened over a part of it - the MechLab's types, 6.0 to 6.6 off - made all of it flat for as long)
+static const float LAB_SIG_STAY = 8.0f;
 static bool g_labInMovie;
 static std::unordered_map<ID3D11BlendState *, ID3D11BlendState *> g_uiBlend;
 static const UINT LAB_GX = 448, LAB_GY = 336; // the relief's mesh
@@ -1424,7 +1435,7 @@ static void labScreen(ID3D11DeviceContext *c) {
         const float o = labFar(sig, g_screens[i].sig, g_screens[i].use);
         if (o < off) off = o, best = (int)i;
     }
-    const int scr = off <= LAB_SIG_NEAR ? best : -1;
+    const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
     static unsigned told;
     if (scr != g_scr && scr >= 0)
         logf("lab: frame %u: the screen is %ls (its look off by %.1f)", g_frame, g_screens[scr].name.c_str(), off);
