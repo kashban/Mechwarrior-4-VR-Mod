@@ -102,26 +102,35 @@ class Rebuilt(unittest.TestCase):
             blueprints = {'/../elsewhere/atlas_cockpit_skm': 'x'}
             self.assertIsNone(ca.rebuilt(root, os.path.join(d, 'elsewhere', 'Atlas_Cockpit_SKM'), blueprints))
 
-    def test_an_ini_of_yours_that_names_no_monitor(self):
+    def test_an_ini_of_yours_is_kept_and_the_new_one_put_beside_it(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, 'out')
             os.makedirs(out)
             put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
             said = run(export(d), out)
-            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it (your .ini names no monitor: see atlas.ini.new)')
+            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it (your .ini is kept: the monitors are in atlas.ini.new)')
             self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
             new = get(os.path.join(out, 'atlas.ini.new'), 'r')
             self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], new)
             self.assertIn(';   2: 0.18 m to the right, 0.47 m ahead, 207 cm2', new)
 
-    def test_an_ini_of_yours_that_names_monitors(self):
+    def test_an_ini_of_yours_that_names_the_old_monitors(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, 'out')
             os.makedirs(out)
             put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
             said = run(export(d), out)
-            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it')
-            self.assertFalse(os.path.exists(os.path.join(out, 'atlas.ini.new')))
+            self.assertIn('atlas.ini.new', said[0])  # the old numbers are other monitors now
+            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
+            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], get(os.path.join(out, 'atlas.ini.new'), 'r'))
+
+    def test_the_games_own_cockpit_gets_no_second_ini(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            put(os.path.join(out, 'crab.ini'), 'mine')
+            run(export(d), out)
+            self.assertFalse(os.path.exists(os.path.join(out, 'crab.ini.new')))
 
     def test_a_mods_own_cockpit_is_not_looked_up(self):
         with tempfile.TemporaryDirectory() as d:

@@ -5,8 +5,9 @@
 # .mwc is already there is left alone; delete the file to have it made again.
 # A cockpit the MechWarrior 5 mod MechWarriorVR rebuilt (the export has it under <export root>/vr, with the mod's
 # blueprints) is taken in that form: blank plates in place of painted instruments, and on them the screens the
-# mod's blueprint places - each showing its part of the HUD. Where such a cockpit's .ini is there already and
-# names no monitor, the new one is written beside it as <name>.ini.new: yours to take over or not.
+# mod's blueprint places - each showing its part of the HUD. Where such a cockpit's .ini is there already (from
+# the cockpit as the game has it: other monitors, or none), the new one is written beside it as <name>.ini.new:
+# yours to take over or not.
 import json
 import os
 import sys
@@ -52,12 +53,6 @@ def rebuilt(root, path, blueprints, log=print):
         log('  what MechWarriorVR made of this cockpit is not readable (%s): the cockpit as the game has it' % e)
         return None
     return (gltf, os.path.join(root, VR), *vr.monitors(found), names) if found else None
-
-
-def names_monitors(ini):
-    """does the .ini say what a monitor shows?"""
-    with open(ini, encoding='utf-8', errors='replace') as f:
-        return any(line.startswith('screen_') for line in f)
 
 
 def main(argv):
@@ -107,11 +102,11 @@ def main(argv):
         note = ''
         if new:
             note = ', as MechWarriorVR rebuilt it'
-            if had and not names_monitors(ini):
+            if had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
                 places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in given]
                 with open(ini + '.new', 'w') as f:
                     f.write(cc.ini_text(places, roles))
-                note += ' (your .ini names no monitor: see %s.ini.new)' % name
+                note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
         screens = len([s for s in said if s.startswith('  screen ')])
         print('%-16s %2d monitors, %4d MB%s' % (name, screens, os.path.getsize(target) >> 20, note))
     print('%d converted, %d failed' % (done, failed))

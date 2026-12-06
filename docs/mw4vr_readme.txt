@@ -137,8 +137,8 @@ MechWarriorVR: with that MechWarrior 5 mod installed (and the mods ticked in the
 game's cockpits are taken as it rebuilt them for the headset - blank framed plates where the painted
 instruments were, and on them real monitors for target, map, weapons, your mech's damage and the lance,
 each showing that part of the HUD. A cockpit converted before stays as it is until you delete its .mwc
-and run the setup again; your .ini is kept, and where it names no monitor yet the new one is written
-beside it as <name>.ini.new (rename it to take it over).
+and run the setup again; your .ini is kept, and the new one is written beside it as <name>.ini.new
+(take its screen lines over, or rename it).
 
 Cockpits of MechWarrior 5 mods: the setup can export those too ("Also the cockpits of the MechWarrior 5
 mods installed there"; by hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). They are often plainer
@@ -395,8 +395,7 @@ siehe unten), werden die Cockpits des Spiels so genommen, wie es sie für das He
 leere gerahmte Platten statt gemalter Instrumente, darauf echte Monitore für Ziel, Karte, Waffen,
 Schaden des eigenen Mechs und Lanze, jeder mit seinem Teil des HUD. Ein früher umgewandeltes Cockpit
 bleibt, bis du seine .mwc löschst und das Setup noch einmal laufen lässt; deine .ini bleibt erhalten,
-und wo sie noch keinen Monitor nennt, steht die neue als <name>.ini.new daneben (umbenennen, um sie zu
-übernehmen).
+die neue steht als <name>.ini.new daneben (ihre screen-Zeilen übernehmen, oder sie umbenennen).
 
 Cockpits aus MechWarrior-5-Mods: Das Setup kann auch die exportieren ("Also the cockpits of the
 MechWarrior 5 mods installed there"; von Hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). Sie sind

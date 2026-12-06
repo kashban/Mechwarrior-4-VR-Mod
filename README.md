@@ -151,8 +151,8 @@ With the MechWarrior 5 mod MechWarriorVR installed (and `-Mods <...\MW5Mercs\Mod
 game's cockpits are taken as that mod rebuilt them for the headset: blank framed plates where the painted
 instruments were, and on them the screens its blueprints place - target, map, weapons, the own mech's damage and
 the lance, each showing that part of MW4's HUD (`tools/vr_screens.py` reads the places). A cockpit converted
-before keeps its `.mwc` until you delete it; where its `.ini` names no monitor yet, the new one is written beside
-it as `<name>.ini.new`.
+before keeps its `.mwc` until you delete it; its `.ini` is kept too, and the new one written beside it as
+`<name>.ini.new`.
 
 A cockpit of a mod often has no pictures, only one paint a part: the converter takes that paint (and a paint mask's
 second and third), shades it with the mesh's vertex colours and takes the mod's hologram materials as monitors.
