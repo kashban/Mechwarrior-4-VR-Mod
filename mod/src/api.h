@@ -28,6 +28,7 @@ struct ApiEnd {
     bool stereo;           // the renderer drew both eyes
     bool dark;             // ... but they are not shown yet (the world is not complete)
     ID3D11Texture2D *flat; // no eyes: the game's picture (a menu, a film), shown as a screen
+    ID3D11Texture2D *flatR; // ... and the right eye's own, where flat is the left eye's ([vr] menu_3d); else null
     ID3D11Texture2D *hud;  // with the eyes: the HUD's picture (premultiplied), shown far ahead
     float p00, p11;        // the game camera's projection: what the HUD's picture spans
     bool paused;           // a paused battle: the HUD's picture is its menu, shown as one screen

@@ -3463,7 +3463,7 @@ struct ApiScreen {
     std::vector<XrSwapchainImageD3D11KHR> img;
     UINT w = 0, h = 0;
 };
-static ApiScreen g_apiFlat, g_apiHudSc;
+static ApiScreen g_apiFlat, g_apiFlatR, g_apiHudSc;
 // the picture into the screen's next image; false: not shown this frame
 // hud: 1 - the HUD's picture: notes and the page of keys are written into it; 2 - and the cross-hair is taken
 // out of it first, into its own image (vrCrossImage)
@@ -3866,10 +3866,26 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
             }
         }
     } else if (!end.stereo && end.flat && g_apiWanted && vrApiPut(g_apiFlat, ctx, end.flat, "menus")) {
-        // menus, loading, films: the game's picture as a screen 3 m away
-        const float dist = 3.0f, width = 3.6f;
-        vrApiQuad(hq[0], g_apiFlat, dist, width, width * (float)g_apiFlat.h / (float)g_apiFlat.w, false);
-        layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
+        if (end.flatR && vrApiPut(g_apiFlatR, ctx, end.flatR, "menus, the right eye")) {
+            // [vr] menu_3d: a picture for each eye, each on the screen its relief was made for - screen_width wide,
+            // screen_distance away, ipd_m apart, as on the mod's own way
+            const float dist = g_vr.distance > 0.1f ? g_vr.distance : 2.5f;
+            const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+            const float height = width * (float)g_apiFlat.h / (float)g_apiFlat.w;
+            for (int e = 0; e < 2; ++e) {
+                XrCompositionLayerQuad &q = hq[e];
+                vrApiQuad(q, e ? g_apiFlatR : g_apiFlat, dist, width, height, false);
+                q.eyeVisibility = e ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
+                const XrVector3f side = qrot(q.pose.orientation, XrVector3f{(e ? 0.5f : -0.5f) * g_vr.ipd, 0, 0});
+                q.pose.position = {q.pose.position.x + side.x, q.pose.position.y + side.y, q.pose.position.z + side.z};
+                layers[nl++] = (const XrCompositionLayerBaseHeader *)&q;
+            }
+        } else {
+            // menus, loading, films: the game's picture as a screen 3 m away
+            const float dist = 3.0f, width = 3.6f;
+            vrApiQuad(hq[0], g_apiFlat, dist, width, width * (float)g_apiFlat.h / (float)g_apiFlat.w, false);
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
+        }
         recScreen(g_apiFlat.sc);
     }
     if (rec) recFrame(ctx, layers, nl); // what the headset is about to show, into the video

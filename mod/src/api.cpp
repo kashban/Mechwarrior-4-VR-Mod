@@ -247,6 +247,9 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         end.hold = g_apiHold ? mcHoldStep(hold, battle, info->worldComplete != 0, (double)GetTickCount64()) : 0;
         end.dark = stereo && end.hold >= 1;
         end.flat = stereo ? nullptr : info->colour;
+        ID3D11Texture2D *relief[2] = {}; // ([vr] menu_3d: the menu's picture as a relief, one for each eye)
+        if (end.flat && info->screen == MW4_MENU && labApi(info->context, info->colour, relief))
+            end.flat = relief[0], end.flatR = relief[1];
         end.hud = stereo && g_apiHudNow ? g_apiHud : nullptr;
         end.p00 = g_apiP00, end.p11 = g_apiP11;
         end.paused = info->screen == MW4_PAUSED;

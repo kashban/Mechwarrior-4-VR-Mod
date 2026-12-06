@@ -30,5 +30,7 @@ bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
 ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb);
 // vr.cpp: this frame has a picture of the menu for each eye
 bool labEyes2();
+// api.cpp: a menu's finished picture as a relief - each eye's picture of it (false: none, the menu stays flat)
+bool labApi(ID3D11DeviceContext *c, ID3D11Texture2D *pic, ID3D11Texture2D **eyes);
 
 #endif // MW4VR_LAB_H
