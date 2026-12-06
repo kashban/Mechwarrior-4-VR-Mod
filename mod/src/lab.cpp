@@ -620,6 +620,16 @@ float2 stepOf() {
     col.GetDimensions(w, h);
     return float2(h / w, 1.0) / 975.0; // (a pixel of a picture 975 high)
 }
+// The pointer or its rim is at a place. (What is behind the writing is looked for beside it; a place the pointer
+// is on has the pointer's white, and that less the writing's green stood in the relief as a magenta stain.)
+bool pointerNear(float2 uv, float2 px) {
+    float p = pointerAt(uv);
+    p = max(p, pointerAt(uv + float2(px.x, 0) * 3.0));
+    p = max(p, pointerAt(uv - float2(px.x, 0) * 3.0));
+    p = max(p, pointerAt(uv + float2(0, px.y) * 3.0));
+    p = max(p, pointerAt(uv - float2(0, px.y) * 3.0));
+    return p > 0.02;
+}
 float3 lessLayer(float2 uv, float4 l) {
     return saturate((col.SampleLevel(lin, uv, 0).rgb - l.rgb) / max(1.0 - l.a, 0.1));
 }
@@ -644,6 +654,7 @@ float3 backOfLayer(float2 uv, float4 l) {
     for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
         float a = n * 0.3927;
         float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.5 : 9.0) * px;
+        if (pointerNear(at, px)) continue;
         float t = coverNear(at, px);
         if (t < least) least = t, back = lessLayer(at, layer.SampleLevel(lin, at, 0));
     }
@@ -655,7 +666,9 @@ float3 backOfRoom(float2 uv, float3 c) {
     float least = dot(c, 0.333) + 2.0 * (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
     for (int n = 0; n < 16; ++n) {
         float a = n * 0.3927;
-        float3 t = col.SampleLevel(lin, uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.0 : 8.0) * px, 0).rgb;
+        float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.0 : 8.0) * px;
+        if (pointerNear(at, px)) continue;
+        float3 t = col.SampleLevel(lin, at, 0).rgb;
         float v = dot(t, 0.333) + 2.0 * (max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b)));
         if (v < least) least = v, back = t;
     }
@@ -688,6 +701,7 @@ float4 backOfScales(float2 uv, float3 c) {
         for (int n = 0; n < 16; ++n) { // (a bar is some 10 pixels high)
             float a = n * 0.3927;
             float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 5.0 : 10.0) * px;
+            if (pointerNear(at, px)) continue;
             float t = strongOf(col.SampleLevel(lin, at, 0).rgb);
             if (t < least) least = t, beside = lessLayer(at, layer.SampleLevel(lin, at, 0));
         }
@@ -733,7 +747,7 @@ float4 ps_back(V i) : SV_Target {
                 far += 2.5;
             }
             float w = 1.0 / (far * far);
-            float2 at = i.uv + dir * far;
+            float2 at = i.uv + dir * (far + 2.0);
             sum += backAt(at, col.SampleLevel(lin, at, 0).rgb) * w, weight += w;
         }
         return float4(lerp(here, sum / weight, saturate(p * 4.0)), c.a);
