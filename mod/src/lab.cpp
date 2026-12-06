@@ -684,18 +684,22 @@ float4 backOfScales(float2 uv, float3 c) {
 }
 float4 ps_back(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
+    float2 px = stepOf();
+    // (The pointer has a dark rim its picture hardly tells of: left in the relief, it stood there as the pointer's
+    // outline. So the pointer's place is taken some pixels wider than its picture says.)
     float p = pointerAt(i.uv);
+    for (int r = 0; r < 8; ++r) p = max(p, pointerAt(i.uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
     if (p > 0.02) { // (under the pointer: what is beside it)
-        float2 px = stepOf();
         float3 back = c.rgb;
-        float least = p;
+        float least = 2.0;
         for (int n = 0; n < 16; ++n) {
             float a = n * 0.3927;
-            float2 at = i.uv + float2(cos(a), sin(a)) * ((n & 1) ? 3.0 : 6.0) * px;
-            float t = pointerAt(at);
+            float2 dir = float2(cos(a), sin(a)) * px;
+            float2 at = i.uv + dir * ((n & 1) ? 7.0 : 12.0);
+            float t = max(pointerAt(at), pointerAt(at - dir * 3.0)); // (not on the rim either)
             if (t < least) least = t, back = col.SampleLevel(lin, at, 0).rgb;
         }
-        return float4(lerp(c.rgb, back, saturate(p * 3.0)), c.a);
+        return float4(lerp(c.rgb, back, saturate(p * 4.0)), c.a);
     }
     float m = keymap.Sample(lin, i.uv);
     if (m < 0.02) return c;
