@@ -769,7 +769,7 @@ template <int V>
 static HRESULT STDMETHODCALLTYPE HP_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, D3D11_MAP t, UINT fl,
                                         D3D11_MAPPED_SUBRESOURCE *m) {
     const HRESULT hr = ((PFN_Map)g_tr[SL_MAP][V])(c, r, sub, t, fl, m);
-    if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && g_menuMode && g_imm && (void *)c == (void *)g_imm &&
+    if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && labMenu() && g_imm && (void *)c == (void *)g_imm &&
         !g_rpOwn && cbSize(r))
         ctxOf(c)->mapped[r] = m->pData;
     return hr;
@@ -789,7 +789,7 @@ template <int V> static void STDMETHODCALLTYPE HP_Unmap(ID3D11DeviceContext *c, 
 }
 template <int V>
 static void STDMETHODCALLTYPE HP_VSSet(ID3D11DeviceContext *c, void *s, ID3D11ClassInstance *const *ci, UINT n) {
-    if (g_menuMode && g_imm && (void *)c == (void *)g_imm && !g_rpOwn) {
+    if (labMenu() && g_imm && (void *)c == (void *)g_imm && !g_rpOwn) {
         CtxState *q = ctxOf(c);
         q->st[ST_VS].sh = lookupShader(s);
         q->st[ST_VS].obj = s;

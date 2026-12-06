@@ -31,6 +31,8 @@ bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
 ID3D11Texture2D *labEye(int eye, ID3D11Texture2D *bb);
 // vr.cpp: this frame has a picture of the menu for each eye
 bool labEyes2();
+// a menu is up whose draws lab.cpp takes apart (hooks.cpp, draws.cpp: what is worth looking at for it)
+bool labMenu();
 // api.cpp: the menu's stages, taken by the mod's hooks, put together for each eye (false: none in this frame)
 bool labStaged(ID3D11DeviceContext *c, ID3D11Texture2D **eyes);
 // api.cpp: a menu's finished picture as a relief - each eye's picture of it (false: none, the menu stays flat)

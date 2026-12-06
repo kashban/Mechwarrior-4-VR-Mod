@@ -98,8 +98,13 @@ void labReadIni() {
 }
 
 // hooks.cpp: the game wrote a constant buffer anew (all of it)
+// A menu is up, whose draws are taken apart here. With mw4hook's interface that is a menu's own screen alone: a
+// cutscene is no battle either, but the renderer draws it for both eyes itself - taken for a menu, its draws went
+// into the menu's pictures and the right eye's picture was left without them.
+bool labMenu() { return g_menuMode && (!g_apiMode || g_apiMenu); }
+
 void labCbData(ID3D11Resource *r, const void *p, UINT sz) {
-    if (!g_labOn || !g_menuMode || g_rpOwn || !p || !sz || sz > 4096) return;
+    if (!g_labOn || !labMenu() || g_rpOwn || !p || !sz || sz > 4096) return;
     if (g_labCb.size() > 2048) g_labCb.clear();
     g_labCb[r].assign((const uint8_t *)p, (const uint8_t *)p + sz);
 }
@@ -190,7 +195,7 @@ static bool labBackdrop(); // this frame has flat draws in its backdrop's pictur
 // draws.cpp, before a DrawIndexed of the game's: true - it was a part of the MechLab's mech and is drawn, into
 // the eyes' images; the game's own draw is left out
 bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
-    if (!g_labOn || !g_menuMode || !g_in3D || (void *)c != (void *)g_imm || !g_dev) return false;
+    if (!g_labOn || !labMenu() || !g_in3D || (void *)c != (void *)g_imm || !g_dev) return false;
     // (The MechLab draws its hangar, a flat picture, and then the mech before it. Where the frame's 3D draws come
     // before any flat draw, they are no mech: a paused battle's world, behind a screen opened from its menu - the
     // options. Taken for the mech, all of that screen became "what is worked", no backdrop was left to know the
@@ -413,7 +418,7 @@ static std::string labFloats(const uint8_t *p, UINT bytes) {
     return s;
 }
 void labCensus(ID3D11DeviceContext *c, const char *kind, ID3D11Buffer *args, UINT a, UINT b) {
-    if (!g_menuMode || g_in3D || (void *)c != (void *)g_imm || !g_dev) return;
+    if (!labMenu() || g_in3D || (void *)c != (void *)g_imm || !g_dev) return;
     CtxState *s = ctxOf(c);
     static unsigned frame = ~0u, n;
     if (frame != g_frame) frame = g_frame, n = 0;
@@ -563,13 +568,16 @@ float4 ps(V i) : SV_Target {
 // The backdrop as a relief: a mesh over the picture, each corner to the side as its depth says - white (1) in
 // the screen's plane, black reliefFar metres behind it.
 Texture2D<float> relief : register(t1);
+// (a few cells over the picture: x a cell's own depth, the middle one of its map; y how much the relief is made
+// level there - see labLevel)
+Texture2D<float2> level : register(t2);
 SamplerState lin : register(s0);
 cbuffer R : register(b1) {
     float2 grid;
     float2 eye; // where the eye is, from the screen's middle: to the side and up, in halves of the screen
     float dist; // how far the eye is from the screen
     float reliefFar;
-    float2 plane; // x not 0: all of it in one plane, y metres behind the screen
+    float2 plane; // x above 0: all of it in one plane, y metres behind the screen; x below 0: made level by cells
 };
 V vs_relief(uint id : SV_VertexID) {
     static const float2 corner[6] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)};
@@ -578,6 +586,10 @@ V vs_relief(uint id : SV_VertexID) {
     V o;
     o.uv = (float2(q % gx, q / gx) + corner[id % 6]) / grid;
     float d = relief.SampleLevel(lin, o.uv, 0);
+    if (plane.x < -0.5) {
+        float2 lv = level.SampleLevel(lin, o.uv, 0);
+        d = lerp(d, lv.x, saturate(lv.y * 2.0));
+    }
     float behind = plane.x > 0.5 ? plane.y : (1.0 - d) * reliefFar;
     // (what is behind the screen goes with the eye: the left eye sees it further left; a whole screen is 2 wide)
     float2 at = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0) + eye * behind / (dist + behind);
@@ -1138,6 +1150,14 @@ struct LabScreen {
 // This frame's menu is one finished picture (labApi, mw4hook's interface without the mod's hooks for a menu's
 // draws), not stages drawn one after another.
 static bool g_labPic, g_depPic;
+// A list opened over a screen - a black box with its lines of text - lies on the backdrop's relief as the backdrop
+// itself does: where it reaches over a raised part, a frame's edge, that line of the list stood out before the
+// others. The backdrop's look tells where: a cell that is dark and without colour now, and has colour or is much
+// lighter in the screen's known look, is made level - the relief takes the cell's middle depth there.
+static uint8_t g_lvMid[16 * 12], g_lvOn[16 * 12]; // (LAB_SIG_W x LAB_SIG_H cells)
+static bool g_lvHave, g_lvAny, g_lvNew;
+static ID3D11Texture2D *g_lvTex;
+static ID3D11ShaderResourceView *g_lvSrv;
 static std::vector<LabScreen> g_screens;
 static bool g_screensRead;
 static int g_scr = -1, g_depScr = -2; // this frame's screen (-1: not known); the one the depth maps are of
@@ -1146,6 +1166,7 @@ static unsigned g_sigFrame, g_sigN = ~0u, g_sigSince; // when it was looked at, 
 static ID3D11Texture2D *g_sigTex;
 static UINT g_sigW, g_sigH;
 static const UINT LAB_SIG_W = 16, LAB_SIG_H = 12;
+static_assert(sizeof g_lvMid == LAB_SIG_W * LAB_SIG_H, "the cells of labLevel are the look's");
 static const float LAB_SIG_NEAR = 5.0f; // two looks so far apart at most are one screen (labFar)
 // (the screen that was shown stays the screen while its look is so far off at most, and no other is nearer: a list
 // opened over a part of it - the MechLab's types, 6.0 to 6.6 off - made all of it flat for as long)
@@ -1443,6 +1464,45 @@ static void labScreen(ID3D11DeviceContext *c) {
         if (o < off) off = o, best = (int)i;
     }
     const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
+    { // (the cells a list lies over: dark and grey now, and not so in the screen's known look)
+        uint8_t on[sizeof g_lvOn] = {};
+        bool any = false;
+        const std::vector<uint8_t> *was = scr >= 0 && !g_labPic ? &g_screens[scr].sig : nullptr;
+        for (size_t i = 0; was && was->size() == sig.size() && i < sig.size() / 3 && i < sizeof on; ++i) {
+            const int r = sig[i * 3], g = sig[i * 3 + 1], b = sig[i * 3 + 2];
+            const int hi = max(r, max(g, b)), lo = min(r, min(g, b));
+            const int wr = (*was)[i * 3], wg = (*was)[i * 3 + 1], wb = (*was)[i * 3 + 2];
+            const int whi = max(wr, max(wg, wb)), wlo = min(wr, min(wg, wb));
+            // (a list's box is black, its text white: dark and without colour - where the screen has colour, or is
+            // a good deal lighter. A frame's steel is dark and grey too, but it is so in the known look as well.)
+            if (hi < 90 && hi - lo < 14 && (whi - wlo >= 18 || whi - hi > 30)) on[i] = 255, any = true;
+        }
+        { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
+            unsigned n = 0;
+            for (uint8_t v : on) n += v ? 1 : 0;
+            if (n < 3) memset(on, 0, sizeof on), any = false;
+        }
+        if (any) { // (and the cells around those: a list's rim covers a part of a cell, its marked line has colour)
+            uint8_t wide[sizeof on] = {};
+            for (int y = 0; y < (int)LAB_SIG_H; ++y)
+                for (int x = 0; x < (int)LAB_SIG_W; ++x)
+                    for (int k = 0; k < 9 && !wide[y * LAB_SIG_W + x]; ++k) {
+                        const int u = x + k % 3 - 1, v = y + k / 3 - 1;
+                        if (u >= 0 && v >= 0 && u < (int)LAB_SIG_W && v < (int)LAB_SIG_H && on[v * LAB_SIG_W + u])
+                            wide[y * LAB_SIG_W + x] = 255;
+                    }
+            memcpy(on, wide, sizeof on);
+        }
+        if (memcmp(on, g_lvOn, sizeof on) != 0) memcpy(g_lvOn, on, sizeof on), g_lvNew = true;
+        static unsigned toldLevel;
+        if (any && !g_lvAny && toldLevel < 6) {
+            ++toldLevel;
+            unsigned n = 0;
+            for (uint8_t v : on) n += v ? 1 : 0;
+            logf("lab: frame %u: a list lies over the screen - the relief is made level in %u of its cells", g_frame, n);
+        }
+        g_lvAny = any;
+    }
     static unsigned told;
     if (scr != g_scr && scr >= 0)
         logf("lab: frame %u: the screen is %ls (its look off by %.1f)", g_frame, g_screens[scr].name.c_str(), off);
@@ -1485,6 +1545,19 @@ static void labDepth() {
             if (dp.have)
                 logf("lab: screen %ls, stage %d: a depth map of %u x %u, black %.2f m behind the screen", name.c_str(), st,
                      w, h, dp.farZ), ++found;
+        }
+        if (st == 1) { // (each cell's middle depth, for labLevel)
+            g_lvHave = dp.have && w >= LAB_SIG_W && h >= LAB_SIG_H && px.size() >= (size_t)w * h;
+            for (UINT cy = 0; g_lvHave && cy < LAB_SIG_H; ++cy)
+                for (UINT cx = 0; cx < LAB_SIG_W; ++cx) {
+                    unsigned hist[256] = {}, n = 0;
+                    for (UINT y = cy * h / LAB_SIG_H; y < (cy + 1) * h / LAB_SIG_H; y += 2)
+                        for (UINT x = cx * w / LAB_SIG_W; x < (cx + 1) * w / LAB_SIG_W; x += 2) ++hist[px[(size_t)y * w + x]], ++n;
+                    unsigned v = 0, sum = 0;
+                    while (v < 255 && (sum += hist[v]) * 2 < n) ++v;
+                    g_lvMid[cy * LAB_SIG_W + cx] = (uint8_t)v;
+                }
+            g_lvNew = true;
         }
         if (px.empty()) px.assign(1, 255), w = h = 1; // (all in the screen's plane)
         D3D11_TEXTURE2D_DESC td = {};
@@ -1764,11 +1837,35 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
 }
 
 // each eye's picture, put together: the stages as reliefs, the mech between them
+// the cells' texture for the relief's shader (labLevel), written anew when the cells changed
+static void labLevel(ID3D11DeviceContext *c) {
+    if (!g_lvTex) {
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = LAB_SIG_W, td.Height = LAB_SIG_H, td.MipLevels = 1, td.ArraySize = 1, td.Format = DXGI_FORMAT_R8G8_UNORM;
+        td.SampleDesc.Count = 1, td.Usage = D3D11_USAGE_DYNAMIC, td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_lvTex)) || !g_lvTex) return;
+        g_dev->CreateShaderResourceView(g_lvTex, nullptr, &g_lvSrv);
+        g_lvNew = true;
+    }
+    if (!g_lvNew) return;
+    D3D11_MAPPED_SUBRESOURCE mp;
+    if (FAILED(c->Map(g_lvTex, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) return;
+    for (UINT y = 0; y < LAB_SIG_H; ++y) {
+        uint8_t *row = (uint8_t *)mp.pData + (size_t)y * mp.RowPitch;
+        for (UINT x = 0; x < LAB_SIG_W; ++x)
+            row[x * 2] = g_lvMid[y * LAB_SIG_W + x], row[x * 2 + 1] = g_lvOn[y * LAB_SIG_W + x];
+    }
+    c->Unmap(g_lvTex, 0);
+    g_lvNew = false;
+}
+
 static bool labCompose(ID3D11DeviceContext *c) {
     if (!g_labState) g_labState = labCreate() ? 1 : -1;
     if (g_labState < 0) return false;
     labScreen(c);
     labDepth();
+    labLevel(c);
     for (const LabDepth &dp : g_dep)
         if (!dp.srv) return false;
     const bool mech = g_labFrame == g_frame && g_lab[0].col;
@@ -1788,7 +1885,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     ID3D11GeometryShader *oGS = nullptr;
     ID3D11HullShader *oHS = nullptr;
     ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV[5] = {}, *oVsSRV = nullptr;
+    ID3D11ShaderResourceView *oSRV[5] = {}, *oVsSRV = nullptr, *oVsSRV2 = nullptr;
     ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr, *oCb2 = nullptr;
     ID3D11SamplerState *oSam = nullptr, *oVsSam = nullptr;
     c->OMGetRenderTargets(8, oRT, &oDSV);
@@ -1805,6 +1902,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     c->DSGetShader(&oDom, nullptr, nullptr);
     c->PSGetShaderResources(0, 5, oSRV);
     c->VSGetShaderResources(1, 1, &oVsSRV);
+    c->VSGetShaderResources(2, 1, &oVsSRV2);
     c->PSGetConstantBuffers(0, 1, &oCb);
     c->PSGetConstantBuffers(2, 1, &oCb2);
     c->VSGetConstantBuffers(1, 1, &oVsCb);
@@ -1852,9 +1950,11 @@ static bool labCompose(ID3D11DeviceContext *c) {
             if (g_stageUsed[st]) { // the stage, a relief
                 const float farZ = g_dep[st].have ? g_dep[st].farZ * g_labLayers : 0.0f;
                 if (SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
+                    // (the backdrop under an opened list, made level: see labLevel)
+                    const bool level = st == 1 && !g_labPic && g_lvHave && g_lvAny && g_lvSrv;
                     const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
                                          2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
-                                         0,                         0};
+                                         level ? -1.0f : 0.0f,      0};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                 }
@@ -1870,6 +1970,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
                 c->PSSetShader(whole ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
+                c->VSSetShaderResources(2, 1, &g_lvSrv);
                 c->PSSetShaderResources(0, 2, none);
                 c->PSSetShaderResources(0, 1, &g_stage[st].srv);
                 if (whole) {
@@ -1920,6 +2021,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
 
     c->PSSetShaderResources(0, 5, oSRV);
     c->VSSetShaderResources(1, 1, &oVsSRV);
+    c->VSSetShaderResources(2, 1, &oVsSRV2);
     c->PSSetConstantBuffers(0, 1, &oCb);
     c->PSSetConstantBuffers(2, 1, &oCb2);
     c->VSSetConstantBuffers(1, 1, &oVsCb);
@@ -1942,6 +2044,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     for (ID3D11ShaderResourceView *v : oSRV)
         if (v) v->Release();
     if (oVsSRV) oVsSRV->Release();
+    if (oVsSRV2) oVsSRV2->Release();
     if (oDSV) oDSV->Release();
     if (oBlend) oBlend->Release();
     if (oDS) oDS->Release();
@@ -2061,7 +2164,7 @@ static bool labOutput(ID3D11DeviceContext *c, ID3D11Resource *res, const std::fu
 // (menu_3d=2, the right eye's picture half over the left eye's in the window, needs the draw.)
 bool labCopy(ID3D11DeviceContext *c, ID3D11Resource *to, ID3D11Resource *from,
              const std::function<void(ID3D11Resource *, ID3D11Resource *)> &fn) {
-    if (!g_labOn || !g_menuMode || !g_labInOut || (void *)c != (void *)g_imm || !g_dev || !to || !from) return false;
+    if (!g_labOn || !labMenu() || !g_labInOut || (void *)c != (void *)g_imm || !g_dev || !to || !from) return false;
     D3D11_TEXTURE2D_DESC sd = {}, bd = {};
     ID3D11Texture2D *tex = nullptr;
     if (SUCCEEDED(from->QueryInterface(__uuidof(ID3D11Texture2D), (void **)&tex)) && tex) {
@@ -2161,7 +2264,7 @@ void labLabel(const wchar_t *name) {
 // draws.cpp, in place of a flat draw of the game's (fn makes it): true - it was made here, for the game and for
 // the menu's pictures
 bool labFlat(ID3D11DeviceContext *c, const std::function<void()> &fn) {
-    if (!g_labOn || !g_menuMode || g_in3D || (void *)c != (void *)g_imm || !g_dev) return false;
+    if (!g_labOn || !labMenu() || g_in3D || (void *)c != (void *)g_imm || !g_dev) return false;
     ID3D11RenderTargetView *rt = nullptr;
     ID3D11DepthStencilView *ds = nullptr;
     c->OMGetRenderTargets(1, &rt, &ds);

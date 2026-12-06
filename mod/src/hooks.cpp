@@ -295,7 +295,7 @@ HRESULT STDMETHODCALLTYPE H_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT 
     HRESULT hr;
     if (g_apiMode) { // (mw4hook's interface: the menus in depth alone - what a menu writes into a constant buffer)
         hr = ORIG(PFN_Map, c, VT_Ctx_Map)(c, r, sub, t, fl, m);
-        if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && g_menuMode && (void *)c == (void *)g_imm && cbSize(r))
+        if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && labMenu() && (void *)c == (void *)g_imm && cbSize(r))
             ctxOf(c)->mapped[r] = m->pData;
         return hr;
     }
@@ -397,7 +397,7 @@ void updateCommon(ID3D11Resource *r, const D3D11_BOX *box, const void *&src) {
     if (!src) return;
     UINT csz = cbSize(r);
     if (g_apiMode) { // (mw4hook's interface: the menus in depth alone)
-        if (csz && !box && g_menuMode) labCbData(r, src, csz);
+        if (csz && !box && labMenu()) labCbData(r, src, csz);
         return;
     }
     if (csz == 48 && !box) frameCbSeen(r, src);

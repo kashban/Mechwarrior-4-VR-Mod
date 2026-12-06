@@ -9,6 +9,7 @@
 // matrices, the HUD's own target, the hooks of Direct3D - is installed.
 extern bool g_apiMode;
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
+extern bool g_apiMenu;   // this frame is a menu's own screen, one flat picture (no battle, cutscene or loading screen)
 
 // main.cpp, before the game's device is made: is the interface there, and wanted ([vr] api, 1 unless 0)?
 bool apiProbe();

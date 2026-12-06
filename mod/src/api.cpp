@@ -12,7 +12,7 @@
 
 #include "mod.h"
 
-bool g_apiMode, g_apiPaused;
+bool g_apiMode, g_apiPaused, g_apiMenu;
 static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
@@ -290,6 +290,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
 
 static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, void *) {
     if (!info) return;
+    g_apiMenu = info->screen == MW4_MENU && !info->stereo;
     RpOwn own; // (what the mod draws itself in here is no draw of a menu's: the hooks for the menus in depth pass it on)
     if (g_dbg && g_frame % 600 == 450) { // [debug] level=1: now and then a frame's phases in their order
         static LONGLONG t0;
