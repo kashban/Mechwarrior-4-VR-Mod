@@ -568,7 +568,7 @@ cbuffer R : register(b1) {
     float2 eye; // where the eye is, from the screen's middle: to the side and up, in halves of the screen
     float dist; // how far the eye is from the screen
     float reliefFar;
-    float2 pad2;
+    float2 plane; // x not 0: all of it in one plane, y metres behind the screen
 };
 V vs_relief(uint id : SV_VertexID) {
     static const float2 corner[6] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)};
@@ -577,7 +577,7 @@ V vs_relief(uint id : SV_VertexID) {
     V o;
     o.uv = (float2(q % gx, q / gx) + corner[id % 6]) / grid;
     float d = relief.SampleLevel(lin, o.uv, 0);
-    float behind = (1.0 - d) * reliefFar;
+    float behind = plane.x > 0.5 ? plane.y : (1.0 - d) * reliefFar;
     // (what is behind the screen goes with the eye: the left eye sees it further left; a whole screen is 2 wide)
     float2 at = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0) + eye * behind / (dist + behind);
     o.p = float4(at, 1.0 - 0.9 * d, 1);
@@ -587,62 +587,76 @@ V vs_relief(uint id : SV_VertexID) {
 float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
 
 // A menu that comes as one finished picture (mw4hook's interface, labApi): its writing is in the picture, on
-// whatever is behind it. Where the screen's key map says so, writing is told by its colour and taken out of the
-// picture - it is drawn once more in the screen's plane, before the relief (ps_front) -, and the relief (ps_back)
-// shows there what is around the writing instead. The key map: white - writing is what is light or of a strong
-// colour (texts and scales on a dark room); grey - writing glows green, and what is light within the glow is
-// writing too (texts on a film, which is light and grey itself).
+// whatever is behind it. Where the screen's key map says so, the writing is taken out of the picture - it is
+// drawn once more before the relief, in a plane of its own (ps_front) -, and the relief (ps_back) shows there what
+// is behind the writing instead. The key map:
+//  grey   the writing is known: a picture of it (layer: its colours times how much it covers, and that beside
+//         them) lies over a film. What is behind it is the picture less the writing, as much as the writing lets
+//         through; where it lets nothing through, what is behind it nearby.
+//  white  the writing changes (values, scales) and stands on a dark room: what differs from the darkest and
+//         greyest nearby is writing.
 Texture2D<float> keymap : register(t2);
-// (the glow's green is a strong one: a film's grass is not it)
-float glowOf(float3 c) { return saturate((c.g - max(c.r, c.b) - 0.14) * 6.0); }
-float whiteOf(float3 c) { return saturate((min(c.r, min(c.g, c.b)) - 0.55) * 4.0); }
-// (on a dark room: what is light, or of a strong colour - the scales' red, yellow and green)
-float lightOf(float3 c) {
-    float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
-    return max(saturate((hi - 0.62) * 5.0), saturate((hi - lo - 0.25) * 5.0));
-}
+Texture2D layer : register(t3);
 float2 stepOf() {
     float w, h;
     col.GetDimensions(w, h);
     return float2(h / w, 1.0) / 975.0; // (a pixel of a picture 975 high)
 }
+float3 lessLayer(float2 uv, float4 l) {
+    return saturate((col.SampleLevel(lin, uv, 0).rgb - l.rgb) / max(1.0 - l.a, 0.1));
+}
+float3 backOfLayer(float2 uv, float4 l) {
+    float3 back = lessLayer(uv, l);
+    if (l.a < 0.6) return back;
+    float2 px = stepOf();
+    float least = l.a;
+    for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
+        float a = n * 0.3927;
+        float2 at = uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.0 : 8.0) * px;
+        float4 t = layer.SampleLevel(lin, at, 0);
+        if (t.a < least) least = t.a, back = lessLayer(at, t);
+    }
+    return back;
+}
+float3 backOfRoom(float2 uv, float3 c) {
+    float2 px = stepOf();
+    float3 back = c;
+    float least = dot(c, 0.333) + 2.0 * (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
+    for (int n = 0; n < 16; ++n) {
+        float a = n * 0.3927;
+        float3 t = col.SampleLevel(lin, uv + float2(cos(a), sin(a)) * ((n & 1) ? 4.0 : 8.0) * px, 0).rgb;
+        float v = dot(t, 0.333) + 2.0 * (max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b)));
+        if (v < least) least = v, back = t;
+    }
+    return back;
+}
+float writingOf(float3 c, float3 back) {
+    float3 d = abs(c - back);
+    return saturate((max(d.r, max(d.g, d.b)) - 0.10) * 6.0);
+}
 float4 ps_back(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
     float m = keymap.Sample(lin, i.uv);
     if (m < 0.02) return c;
-    bool light = m > 0.75;
-    float2 px = stepOf();
-    float own = max(glowOf(c.rgb), light ? lightOf(c.rgb) : 0.0);
-    float k = own, least = own;
-    float3 rest = c.rgb; // what is least writing nearby
-    for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
-        float a = n * 0.3927;
-        float far = (n & 1) ? 3.5 : 7.0;
-        float3 t = col.SampleLevel(lin, i.uv + float2(cos(a), sin(a)) * far * px, 0).rgb;
-        float tk = max(glowOf(t), light ? lightOf(t) : 0.0);
-        if (far < 4.0) k = max(k, tk); // (as far as an eye sees past the writing before it)
-        if (tk < least) least = tk, rest = t;
+    if (m > 0.75) {
+        float3 back = backOfRoom(i.uv, c.rgb);
+        return float4(lerp(c.rgb, back, saturate(writingOf(c.rgb, back) * 3.0)), c.a);
     }
-    if (!light) rest.g = min(rest.g, max(rest.r, rest.b) + 0.14); // (and without the glow's green)
-    return float4(lerp(c.rgb, rest, saturate(k * 2.0) * saturate(m * 4.0)), c.a);
+    float4 l = layer.SampleLevel(lin, i.uv, 0);
+    if (l.a + l.r + l.g + l.b < 0.01) return c;
+    return float4(backOfLayer(i.uv, l), c.a);
 }
 float4 ps_front(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
     float m = keymap.Sample(lin, i.uv);
-    float k = glowOf(c.rgb);
+    if (m < 0.02) return float4(0, 0, 0, 0);
     if (m > 0.75) {
-        k = max(k, lightOf(c.rgb));
-    } else if (m >= 0.02) {
-        float2 px = stepOf();
-        float around = k;
-        for (int n = 0; n < 8; ++n) {
-            float a = n * 0.7854;
-            around = max(around, glowOf(col.SampleLevel(lin, i.uv + float2(cos(a), sin(a)) * 6.0 * px, 0).rgb));
-        }
-        k = max(k, whiteOf(c.rgb) * saturate(around * 2.0));
+        float3 back = backOfRoom(i.uv, c.rgb);
+        float k = writingOf(c.rgb, back);
+        return float4(saturate(c.rgb - (1.0 - k) * back), k);
     }
-    k *= saturate(m * 4.0);
-    return float4(c.rgb * k, k);
+    float4 l = layer.SampleLevel(lin, i.uv, 0);
+    return float4(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), l.a);
 }
 )HLSL";
 
@@ -794,7 +808,8 @@ struct LabDepth {
     float farZ; // black is so many metres behind the screen
 };
 static LabDepth g_dep[LAB_STAGES];
-static LabDepth g_key; // where writing is taken out of a whole picture by its colour (<name>_k.pgm; labApi)
+static LabDepth g_key; // where writing is taken out of a whole picture (<name>_k.pgm; labApi); farZ: its plane
+static LabDepth g_keyLayer; // ... and the writing that is known, as a picture (<name>_w.bmp)
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
 static bool g_layMechSeen; // this frame: its mech has been drawn
 struct LabScreen {
@@ -946,6 +961,30 @@ static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::v
         w = (UINT)val[0], h = (UINT)val[1];
         px.resize((size_t)w * h * (kind == '6' ? 3 : 1));
         if (fread(px.data(), 1, px.size(), f) != px.size()) px.clear();
+    }
+    fclose(f);
+    return !px.empty();
+}
+
+// a picture of a file as labSave writes them: 32 bits a pixel (blue, green, red, how much it covers)
+static bool labBmp(const std::wstring &path, UINT &w, UINT &h, std::vector<uint8_t> &px) {
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    uint8_t hd[54];
+    px.clear();
+    if (fread(hd, 1, sizeof hd, f) == sizeof hd && hd[0] == 'B' && hd[1] == 'M') {
+        uint32_t off = 0;
+        int32_t bw = 0, bh = 0;
+        uint16_t bits = 0;
+        memcpy(&off, hd + 10, 4), memcpy(&bw, hd + 18, 4), memcpy(&bh, hd + 22, 4), memcpy(&bits, hd + 28, 2);
+        const UINT rows = (UINT)(bh < 0 ? -bh : bh);
+        if (bits == 32 && bw > 0 && bw <= 4096 && rows > 0 && rows <= 4096 && fseek(f, (long)off, SEEK_SET) == 0) {
+            w = (UINT)bw, h = rows;
+            px.resize((size_t)w * h * 4);
+            const size_t row = (size_t)w * 4;
+            for (UINT y = 0; y < h && !px.empty(); ++y) // (the top row first in ours; the bottom row in others)
+                if (fread(px.data() + (size_t)(bh < 0 ? y : h - 1 - y) * row, 1, row, f) != row) px.clear();
+        }
     }
     fclose(f);
     return !px.empty();
@@ -1121,22 +1160,26 @@ static void labDepth() {
         if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
-    {
-        if (g_key.srv) g_key.srv->Release();
-        if (g_key.tex) g_key.tex->Release();
-        g_key = {};
+    for (int k = 0; k < 2; ++k) { // the key map and the picture of the writing (labApi)
+        LabDepth &dp = k ? g_keyLayer : g_key;
+        if (dp.srv) dp.srv->Release();
+        if (dp.tex) dp.tex->Release();
+        dp = {};
         std::vector<uint8_t> px;
         UINT w = 0, h = 0;
-        if (g_apiMode && g_scr >= 0)
-            g_key.have = labPnm(g_dir + L"mw4vr_menu\\" + g_screens[g_scr].name + L"_k.pgm", '5', w, h, px, nullptr,
-                                nullptr);
-        if (px.empty()) px.assign(1, 0), w = h = 1;
+        if (g_apiMode && g_scr >= 0) {
+            const std::wstring file = g_dir + L"mw4vr_menu\\" + g_screens[g_scr].name;
+            dp.have = k ? labBmp(file + L"_w.bmp", w, h, px)
+                        : labPnm(file + L"_k.pgm", '5', w, h, px, &dp.farZ, nullptr);
+        }
+        if (px.empty()) px.assign(k ? 4 : 1, 0), w = h = 1;
         D3D11_TEXTURE2D_DESC td = {};
-        td.Width = w, td.Height = h, td.MipLevels = 1, td.ArraySize = 1, td.Format = DXGI_FORMAT_R8_UNORM;
+        td.Width = w, td.Height = h, td.MipLevels = 1, td.ArraySize = 1;
+        td.Format = k ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8_UNORM;
         td.SampleDesc.Count = 1, td.Usage = D3D11_USAGE_IMMUTABLE, td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        D3D11_SUBRESOURCE_DATA sd = {px.data(), w, 0};
-        if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &g_key.tex)) && g_key.tex)
-            g_dev->CreateShaderResourceView(g_key.tex, nullptr, &g_key.srv);
+        D3D11_SUBRESOURCE_DATA sd = {px.data(), w * (k ? 4 : 1), 0};
+        if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
+            g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
     if (g_scr >= 0 && !found)
         logf("lab: screen %ls has no depth maps (mw4vr_menu\\%ls_<stage>.pgm) - it stays flat",
@@ -1287,7 +1330,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     ID3D11GeometryShader *oGS = nullptr;
     ID3D11HullShader *oHS = nullptr;
     ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV[3] = {}, *oVsSRV = nullptr;
+    ID3D11ShaderResourceView *oSRV[4] = {}, *oVsSRV = nullptr;
     ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr;
     ID3D11SamplerState *oSam = nullptr, *oVsSam = nullptr;
     c->OMGetRenderTargets(8, oRT, &oDSV);
@@ -1302,7 +1345,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     c->GSGetShader(&oGS, nullptr, nullptr);
     c->HSGetShader(&oHS, nullptr, nullptr);
     c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 3, oSRV);
+    c->PSGetShaderResources(0, 4, oSRV);
     c->VSGetShaderResources(1, 1, &oVsSRV);
     c->PSGetConstantBuffers(0, 1, &oCb);
     c->VSGetConstantBuffers(1, 1, &oVsCb);
@@ -1352,17 +1395,19 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 c->OMSetBlendState(first ? nullptr : g_labBlend, one, 0xffffffff);
                 c->OMSetDepthStencilState(g_labDepthOn, 0);
                 // (a whole picture with a key map: its writing is taken out of the relief ...)
-                const bool keyed = g_apiMode && st == 1 && g_key.have && g_key.srv;
+                const bool keyed = g_apiMode && st == 1 && g_key.have && g_key.srv && g_keyLayer.srv;
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
                 c->PSSetShader(keyed ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
                 c->PSSetShaderResources(0, 2, none);
                 c->PSSetShaderResources(0, 1, &g_stage[st].srv);
-                if (keyed) c->PSSetShaderResources(2, 1, &g_key.srv);
+                if (keyed) c->PSSetShaderResources(2, 1, &g_key.srv), c->PSSetShaderResources(3, 1, &g_keyLayer.srv);
                 c->Draw(LAB_GX * LAB_GY * 6, 0);
                 if (keyed && SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-                    // (... and drawn over it in the screen's plane, the same for both eyes)
-                    const float cb[8] = {(float)LAB_GX, (float)LAB_GY, 0, 0, g_eyeD[e], 0, 0, 0};
+                    // (... and drawn over it, all in one plane: as far behind the screen as the key map says)
+                    const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
+                                         2.0f * g_eyeY[e] / height, g_eyeD[e],     0,
+                                         1,                         g_key.farZ * g_labLayers};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                     c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
@@ -1393,7 +1438,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         }
     }
 
-    c->PSSetShaderResources(0, 3, oSRV);
+    c->PSSetShaderResources(0, 4, oSRV);
     c->VSSetShaderResources(1, 1, &oVsSRV);
     c->PSSetConstantBuffers(0, 1, &oCb);
     c->VSSetConstantBuffers(1, 1, &oVsCb);
