@@ -695,6 +695,19 @@ float4 backOfScales(float2 uv, float3 c) {
     }
     return float4(back, 1.0 - (1.0 - l.a) * (1.0 - k));
 }
+// what the relief shows at a place: the picture, less the writing where the key map has some
+float3 backAt(float2 uv, float3 c) {
+    float m = keymap.SampleLevel(lin, uv, 0);
+    if (m < 0.02) return c;
+    if (m > 0.9) return backOfScales(uv, c).rgb;
+    if (m > 0.6) {
+        float3 back = backOfRoom(uv, c);
+        return lerp(c, back, saturate(textOf(uv, c, back) * 3.0));
+    }
+    float4 l = layer.SampleLevel(lin, uv, 0);
+    if (l.a + l.r + l.g + l.b < 0.01) return c;
+    return backOfLayer(uv, l);
+}
 float4 ps_back(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
     float2 px = stepOf();
@@ -702,13 +715,15 @@ float4 ps_back(V i) : SV_Target {
     // outline. So the pointer's place is taken some pixels wider than its picture says.)
     float p = pointerAt(i.uv);
     for (int r = 0; r < 8; ++r) p = max(p, pointerAt(i.uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
+    float3 here = backAt(i.uv, c.rgb);
     if (p > 0.02) {
-        // Under the pointer: the picture from all around it, grown together - to each side the first place past
+        // Under the pointer: the relief from all around it, grown together - to each side the first place past
         // the pointer and its rim, the nearer ones counting more. (One place beside it, taken whole, stood there
-        // as a pane in the pointer's shape with the picture a little off in it.)
+        // as a pane in the pointer's shape with the picture a little off in it. And the picture as it is, with the
+        // writing's glow in it, stood there as a green pointer behind the white one.)
         float3 sum = 0;
         float weight = 0;
-        for (int n = 0; n < 12; ++n) {
+        [loop] for (int n = 0; n < 12; ++n) {
             float a = n * 0.5236;
             float2 dir = float2(cos(a), sin(a)) * px;
             float far = 3.0;
@@ -718,20 +733,12 @@ float4 ps_back(V i) : SV_Target {
                 far += 2.5;
             }
             float w = 1.0 / (far * far);
-            sum += col.SampleLevel(lin, i.uv + dir * far, 0).rgb * w, weight += w;
+            float2 at = i.uv + dir * far;
+            sum += backAt(at, col.SampleLevel(lin, at, 0).rgb) * w, weight += w;
         }
-        return float4(lerp(c.rgb, sum / weight, saturate(p * 4.0)), c.a);
+        return float4(lerp(here, sum / weight, saturate(p * 4.0)), c.a);
     }
-    float m = keymap.Sample(lin, i.uv);
-    if (m < 0.02) return c;
-    if (m > 0.9) return float4(backOfScales(i.uv, c.rgb).rgb, c.a);
-    if (m > 0.6) {
-        float3 back = backOfRoom(i.uv, c.rgb);
-        return float4(lerp(c.rgb, back, saturate(textOf(i.uv, c.rgb, back) * 3.0)), c.a);
-    }
-    float4 l = layer.SampleLevel(lin, i.uv, 0);
-    if (l.a + l.r + l.g + l.b < 0.01) return c;
-    return float4(backOfLayer(i.uv, l), c.a);
+    return float4(here, c.a);
 }
 float4 ps_front(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
