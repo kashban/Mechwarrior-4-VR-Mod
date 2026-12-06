@@ -10,6 +10,8 @@
 # Cockpits made by players (MechWarrior 5 mods) are often built otherwise: a material without a colour texture
 # takes its paint colour (PaintColorPrimary), a cockpit without Panels* has its monitors in the materials made
 # from the game's Projection_Hologram, and the canopy's glass - a sheet over the windows - is left out.
+# A cockpit rebuilt by the MechWarrior 5 mod MechWarriorVR has blank plates where its screens stand: those are read
+# from its blueprint (tools/vr_screens.py) and given to convert, which then takes no face for a monitor.
 # Beside the .mwc a <name>.ini is written once - which monitor shows which part of the HUD, the eye's place -
 # for the mod to read and for you to change.
 import json
@@ -344,9 +346,10 @@ def assign(places):
     return res
 
 
-def ini_text(places):
-    """the text of a cockpit's .ini for monitors at places (see assign)"""
-    roles = assign(places)
+def ini_text(places, roles=None):
+    """the text of a cockpit's .ini for monitors at places; roles: {part: monitor} where the cockpit says itself
+    what each shows, else guessed from the places (see assign)"""
+    roles = assign(places) if roles is None else roles
     lines = [
         '; Settings of this cockpit for MW4VR. Written once by cockpit_convert.py; change it as you like.',
         '[cockpit]',
@@ -385,13 +388,29 @@ def is_canopy_glass(name):
     return 'glass_cockpittp' in n and 'opaque' not in n
 
 
-def build_groups(g, buf, props, root, log=print, shade=False):
+def add_screen(groups, places, monitor, log=print):
+    """the monitor (see screen) as the next group and place"""
+    p, n, uv, i, asp, (w, h) = monitor
+    c = p.mean(0)
+    log('  screen %d: centre %.2f %.2f %.2f m, %.0f x %.0f cm' % (len(places), *c, 100 * w, 100 * h))
+    groups.append(('SCREEN:%d' % len(places), p, n, uv, i, flat(0, 0, 0), None, float(asp)))
+    places.append((float(c[0]), float(c[2]), w * h))
+
+
+def material_names(g):
+    """the name of each primitive's material, in the primitives' order"""
+    return [g['materials'][prim['material']]['name'] for prim in g['meshes'][0]['primitives']]
+
+
+def build_groups(g, buf, props, root, log=print, shade=False, find=True, names=None):
     """-> (groups, lo, hi, places); a group: (name, P, N, UV, I, colour image, emissive image or None, emissive
-    strength - for a screen its width / height); places: the monitors' (x, z, area)"""
+    strength - for a screen its width / height); places: the monitors' (x, z, area). find: look for the monitors
+    among the faces (not for a cockpit whose monitors are given: its faces all stay what they are). names: the
+    primitives' materials where the glTF has not their names (see convert)"""
     groups: list = []
     places: list = []
     lo, hi = np.full(3, 1e9), np.full(3, -1e9)
-    names = [g['materials'][prim['material']]['name'] for prim in g['meshes'][0]['primitives']]
+    names = material_names(g) if names is None else names
     panels = any(is_screen_material(n) for n in names)  # the game's way of naming monitors; else: the holograms
     for prim, name in zip(g['meshes'][0]['primitives'], names):  # noqa: B905 - one name for each primitive, made above
         if is_canopy_glass(name):
@@ -405,15 +424,12 @@ def build_groups(g, buf, props, root, log=print, shade=False):
         N[:, 2] = -N[:, 2]
         lo, hi = np.minimum(lo, P.min(0)), np.maximum(hi, P.max(0))
         text = props_text(props, name)
-        if is_screen_material(name) or (
-            not panels and (is_hologram(text) or is_display(name))
+        if find and (
+            is_screen_material(name) or (not panels and (is_hologram(text) or is_display(name)))
         ):  # the monitors: one group each
             found, I = monitors(P, N, I)
-            for p, n, uv, i, asp, (w, h) in found:
-                c = p.mean(0)
-                log('  screen %d: centre %.2f %.2f %.2f m, %.0f x %.0f cm' % (len(places), *c, 100 * w, 100 * h))
-                groups.append(('SCREEN:%d' % len(places), p, n, uv, i, flat(0, 0, 0), None, float(asp)))
-                places.append((float(c[0]), float(c[2]), w * h))
+            for m in found:
+                add_screen(groups, places, m, log)
             if not len(I):
                 continue
         clr, ems, strength = material(props, root, name, log)
@@ -494,19 +510,25 @@ def read_mwc(path):
         return res
 
 
-def convert(gltf, root, out, tmax=TMAX, log=print, shade=False):
+def convert(gltf, root, out, tmax=TMAX, log=print, shade=False, given=None, roles=None, names=None):
     """shade: a cockpit of a mod - its one-coloured parts take the shade of their vertex colours (in the game's own
-    cockpits those colours mean other things), and its painted metal is marked for the mod to draw as such"""
+    cockpits those colours mean other things), and its painted metal is marked for the mod to draw as such.
+    given: the cockpit's monitors where something else than its faces tells them (tools/vr_screens.py), each as
+    screen returns one, in the mod's space - then no face is taken for a monitor; roles: {part: monitor} of those.
+    names: the name of each primitive's material, for a mesh exported without its materials (the glTF then calls
+    them dummy_material_<n>)"""
     with open(gltf) as f:
         g = json.load(f)
     with open(os.path.join(os.path.dirname(gltf), g['buffers'][0]['uri']), 'rb') as f:
         buf = f.read()
-    groups, lo, hi, places = build_groups(g, buf, find_props(root), root, log, shade)
+    groups, lo, hi, places = build_groups(g, buf, find_props(root), root, log, shade, given is None, names)
+    for m in given or []:
+        add_screen(groups, places, m, log)
     write_mwc(out, groups, tmax, log)
     ini = os.path.splitext(out)[0] + '.ini'
     if not os.path.exists(ini):  # yours once it is there
         with open(ini, 'w') as f:
-            f.write(ini_text(places))
+            f.write(ini_text(places, roles))
     log(
         'bounds x {:.2f}..{:.2f}  y {:.2f}..{:.2f}  z {:.2f}..{:.2f} m'.format(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])
     )

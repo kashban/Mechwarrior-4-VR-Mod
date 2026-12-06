@@ -49,6 +49,10 @@ SCOPES = [
      'run': lambda path: ([sys.executable, 'tests/test_convert.py'], {'MW4VR_CONVERT': path} if path else {}),
      'skip': [r'^\s*log\(', r'^\s*#', r"^if __name__", r'^\s*""".*"""\s*$', r'^\s*main\(sys\.argv'],
      'skip_blocks': [(r'^\s*"""[^"]*$', r'"""')]},
+    {'name': 'vr_screens', 'file': 'tools/vr_screens.py', 'ops': PYTHON, 'comment': '#',
+     'run': lambda path: ([sys.executable, 'tests/test_vr_screens.py'], {'MW4VR_VR_SCREENS': path} if path else {}),
+     'skip': [r'^\s*log\(', r'^\s*#', r"^if __name__", r'^\s*""".*"""\s*$', r'^\s*main\(sys\.argv'],
+     'skip_blocks': [(r'^\s*"""[^"]*$', r'"""')]},
     # core.h: the constants' own values (enum) and the structs' layouts are not behaviour a test of the header
     # alone could see; a declared array's size neither (one more element changes nothing)
     {'name': 'core', 'file': 'mod/src/core.h', 'ops': CPP, 'comment': '//', 'vcvars': True, 'timeout': 30,

@@ -133,6 +133,13 @@ Every mech has a cockpit to start with (mw4vr_cockpit_map.ini): its own where Me
 otherwise one with a similar face. At the start of a battle the mod shows the mech's and the cockpit's
 name.
 
+MechWarriorVR: with that MechWarrior 5 mod installed (and the mods ticked in the setup, see below), the
+game's cockpits are taken as it rebuilt them for the headset - blank framed plates where the painted
+instruments were, and on them real monitors for target, map, weapons, your mech's damage and the lance,
+each showing that part of the HUD. A cockpit converted before stays as it is until you delete its .mwc
+and run the setup again; your .ini is kept, and where it names no monitor yet the new one is written
+beside it as <name>.ini.new (rename it to take it over).
+
 Cockpits of MechWarrior 5 mods: the setup can export those too ("Also the cockpits of the MechWarrior 5
 mods installed there"; by hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). They are often plainer
 than the game's own - painted in one colour a part, without pictures. MechWarrior 5 draws such painted
@@ -382,6 +389,14 @@ UE Viewer (umodel), Python 3 mit numpy und Pillow, etwa 6 GB Plattenplatz. Aus "
 
 Jeder Mech hat ein Cockpit vorab (mw4vr_cockpit_map.ini): sein eigenes, wo MechWarrior 5 es hat,
 sonst eines mit ähnlichem Gesicht. Bei Gefechtsbeginn zeigt der Mod Mech- und Cockpit-Namen.
+
+MechWarriorVR: Ist dieses MechWarrior-5-Mod installiert (und im Setup der Haken bei den Mods gesetzt,
+siehe unten), werden die Cockpits des Spiels so genommen, wie es sie für das Headset umgebaut hat -
+leere gerahmte Platten statt gemalter Instrumente, darauf echte Monitore für Ziel, Karte, Waffen,
+Schaden des eigenen Mechs und Lanze, jeder mit seinem Teil des HUD. Ein früher umgewandeltes Cockpit
+bleibt, bis du seine .mwc löschst und das Setup noch einmal laufen lässt; deine .ini bleibt erhalten,
+und wo sie noch keinen Monitor nennt, steht die neue als <name>.ini.new daneben (umbenennen, um sie zu
+übernehmen).
 
 Cockpits aus MechWarrior-5-Mods: Das Setup kann auch die exportieren ("Also the cockpits of the
 MechWarrior 5 mods installed there"; von Hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). Sie sind

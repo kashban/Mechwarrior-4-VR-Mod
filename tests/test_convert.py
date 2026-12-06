@@ -1047,5 +1047,115 @@ class PaintedMetal(unittest.TestCase):
             self.assertEqual([g['name'] for g in cc.read_mwc(os.path.join(d, 'c.mwc'))][:4], ['Dash_LOD', 'Hull_MTI', 'Lamp_MTI', 'dummy_material_0'])
 
 
+def monitor(x, w, h, z=0.5):
+    """a monitor as given to convert (the mod's space, z forward): upright at x, its middle at eye height"""
+    P = np.array([[x - w / 2, h / 2, z], [x + w / 2, h / 2, z], [x + w / 2, -h / 2, z], [x - w / 2, -h / 2, z]], np.float32)
+    N = np.tile(np.array([0, 0, -1], np.float32), (4, 1))
+    UV = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)
+    return P, N, UV, np.array([0, 1, 2, 0, 2, 3], np.uint32), w / h, (w, h)
+
+
+class Given(unittest.TestCase):
+    """a cockpit whose monitors are told from outside (MechWarriorVR's blueprint): tools/vr_screens.py"""
+
+    def convert(self, d, prims, given, roles=None):
+        path = write_gltf(d, prims)
+        out = os.path.join(d, 'c.mwc')
+        said = []
+        cc.convert(path, d, out, log=lambda *a: said.append(' '.join(str(x) for x in a)), given=given, roles=roles)
+        return cc.read_mwc(out), said, get(os.path.join(d, 'c.ini'), 'r')
+
+    def test_the_given_monitors_and_no_face(self):
+        with tempfile.TemporaryDirectory() as d:
+            put(os.path.join(d, 'Holo_MTI.props.txt'), "Parent = Material'/Game/X/Projection_Hologram_MTL.Projection_Hologram_MTL'\n")
+            prims = [('Hull_MTI',) + quad(-1, -1, 1, 1, -3), ('Panels_MTI',) + two_monitors(), ('Holo_MTI',) + quad(0, 0, 0.3, 0.3, -1),
+                     ('Widget3D_Map_MTL',) + quad(0, 0, 0.3, 0.3, -1)]
+            given = [monitor(-0.2, 0.16, 0.08), monitor(0.1, 0.15, 0.15, z=0.6)]
+            got, said, ini = self.convert(d, prims, given, {'radar': 1, 'lance': 0})
+            # the faces that would be monitors stay parts of their materials, all of them
+            self.assertEqual([g['name'] for g in got], ['Hull_MTI', 'Panels_MTI', 'Holo_MTI', 'Widget3D_Map_MTL', 'SCREEN:0', 'SCREEN:1'])
+            self.assertEqual((len(got[1]['verts']), len(got[1]['indices'])), (8, 12))
+            np.testing.assert_allclose(got[4]['verts'][:, :3], given[0][0])
+            np.testing.assert_allclose(got[4]['verts'][:, 3:6], given[0][1])
+            np.testing.assert_allclose(got[5]['verts'][:, 6:8], given[1][2])
+            np.testing.assert_array_equal(got[5]['indices'], [0, 1, 2, 0, 2, 3])
+            self.assertAlmostEqual(got[4]['strength'], 2.0, places=4)
+            self.assertEqual((got[4]['colour_size'], got[4]['emissive_size']), (4, 0))
+            self.assertEqual([s for s in said if s.startswith('  screen')],
+                             ['  screen 0: centre -0.20 0.00 0.50 m, 16 x 8 cm', '  screen 1: centre 0.10 0.00 0.60 m, 15 x 15 cm'])
+            # the .ini: the monitors' places, and each showing what the cockpit says it shows
+            self.assertEqual(ini, cc.ini_text([(-0.2, 0.5, 0.0128), (0.1, 0.6, 0.0225)], {'radar': 1, 'lance': 0}))
+            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], ini)
+            self.assertIn('screen_0_alt=' + cc.LANCE_ALT, ini)
+            self.assertIn(';   0: -0.20 m to the right, 0.50 m ahead, 128 cm2', ini)
+
+    def test_none_given_at_all(self):
+        with tempfile.TemporaryDirectory() as d:
+            got, said, ini = self.convert(d, [('Panels_MTI',) + two_monitors()], [], {})
+            self.assertEqual([g['name'] for g in got], ['Panels_MTI'])
+            self.assertIn('screens=0', ini)
+
+    def test_not_given_the_faces_as_ever(self):
+        with tempfile.TemporaryDirectory() as d:
+            got, said, ini = self.convert(d, [('Panels_MTI',) + two_monitors()], None)
+            self.assertEqual([g['name'] for g in got], ['SCREEN:0', 'SCREEN:1'])
+
+    def test_roles_in_the_ini(self):
+        places = [(-0.6, 0.5, 0.02), (-0.2, 0.5, 0.02), (0.0, 0.5, 0.02), (0.2, 0.5, 0.02), (0.6, 0.5, 0.02)]
+        guessed = cc.ini_text(places)
+        self.assertEqual(cc.ini_text(places, None), guessed)
+        self.assertIn('screen_2=' + cc.HUD_PARTS['radar'], guessed)
+        told = cc.ini_text(places, {'radar': 4, 'weapons': 0})
+        self.assertEqual(told.split('\n')[8], 'screens=1')
+        self.assertEqual(told.split('\n')[15:], ['; weapons', 'screen_0=' + cc.HUD_PARTS['weapons'], '; radar', 'screen_4=' + cc.HUD_PARTS['radar'], ''])
+        # no monitor shows a part: none named, the monitors dark - not guessed after all
+        dark = cc.ini_text(places, {})
+        self.assertEqual(dark.split('\n')[8], 'screens=0')
+        self.assertNotIn('\nscreen_', dark)
+
+    def test_names_for_a_mesh_exported_without_its_materials(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, 'Game', 'T'))
+            Image.new('RGB', (16, 16), (50, 60, 70)).save(os.path.join(d, 'Game', 'T', 'Hull_CLR.png'))
+            put(os.path.join(d, 'Hull_MTI.props.txt'), "ParameterInfo = { Name=BaseColor }\n ParameterValue = Texture2D'/Game/T/Hull_CLR.Hull_CLR'\n")
+            prims = [('dummy_material_0',) + two_monitors(), ('dummy_material_1',) + quad(-1, -1, 1, 1, -3)]
+            path = write_gltf(d, prims)
+            with open(path) as f:
+                self.assertEqual(cc.material_names(json.load(f)), ['dummy_material_0', 'dummy_material_1'])
+            out = os.path.join(d, 'c.mwc')
+            quiet = lambda *a: None
+            cc.convert(path, d, out, log=quiet, names=['Panels_MTI', 'Hull_MTI'])
+            got = cc.read_mwc(out)
+            self.assertEqual([g['name'] for g in got], ['SCREEN:0', 'SCREEN:1', 'Hull_MTI'])  # named: its monitors, its picture
+            self.assertEqual(got[2]['colour_size'], 16)
+            cc.convert(path, d, out, log=quiet)
+            self.assertEqual([g['name'] for g in cc.read_mwc(out)], ['dummy_material_0', 'dummy_material_1'])
+            cc.convert(path, d, out, log=quiet, given=[], names=['Panels_MTI', 'Hull_MTI'])
+            self.assertEqual([g['name'] for g in cc.read_mwc(out)], ['Panels_MTI', 'Hull_MTI'])
+
+    def test_build_groups_by_itself_looks_for_the_monitors(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = write_gltf(d, [('Panels_MTI',) + two_monitors()])
+            with open(path) as f:
+                g = json.load(f)
+            groups, _, _, places = cc.build_groups(g, get(os.path.join(d, 'mesh.bin')), {}, d, log=lambda *a: None)
+            self.assertEqual(([grp[0] for grp in groups], len(places)), (['SCREEN:0', 'SCREEN:1'], 2))
+
+    def test_material_names_follow_the_primitives(self):
+        g = {'materials': [{'name': 'A'}, {'name': 'B'}, {'name': 'C'}], 'meshes': [{'primitives': [{'material': 2}, {'material': 0}, {'material': 2}]}]}
+        self.assertEqual(cc.material_names(g), ['C', 'A', 'C'])
+
+    def test_add_screen(self):
+        groups, places, said = ['before'], [(9.0, 9.0, 9.0)], []
+        cc.add_screen(groups, places, monitor(0.3, 0.2, 0.1), lambda *a: said.append(a[0]))
+        self.assertEqual(said, ['  screen 1: centre 0.30 0.00 0.50 m, 20 x 10 cm'])
+        name, P, N, UV, I, clr, ems, strength = groups[1]
+        self.assertEqual((name, ems, strength, type(strength)), ('SCREEN:1', None, 2.0, float))
+        self.assertEqual(clr.getpixel((0, 0)), (0, 0, 0, 255))
+        self.assertEqual(len(places), 2)
+        np.testing.assert_allclose(places[1], (0.3, 0.5, 0.02), atol=1e-6)
+        self.assertEqual([type(v) for v in places[1][:2]], [float, float])
+
+
 if __name__ == '__main__':
     unittest.main()

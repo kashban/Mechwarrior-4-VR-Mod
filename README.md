@@ -147,6 +147,13 @@ cockpits belong to Piranha Games. You convert your own:
    start of a battle and shows it together with the cockpit's. Ctrl+Alt+F11 steps through the cockpits and
    remembers the choice for the mech you sit in (`mw4vr_mechs.ini`).
 
+With the MechWarrior 5 mod MechWarriorVR installed (and `-Mods <...\MW5Mercs\Mods>` given to the export), the
+game's cockpits are taken as that mod rebuilt them for the headset: blank framed plates where the painted
+instruments were, and on them the screens its blueprints place - target, map, weapons, the own mech's damage and
+the lance, each showing that part of MW4's HUD (`tools/vr_screens.py` reads the places). A cockpit converted
+before keeps its `.mwc` until you delete it; where its `.ini` names no monitor yet, the new one is written beside
+it as `<name>.ini.new`.
+
 A cockpit of a mod often has no pictures, only one paint a part: the converter takes that paint (and a paint mask's
 second and third), shades it with the mesh's vertex colours and takes the mod's hologram materials as monitors.
 Such parts are MechWarrior 5's painted metal, whose look its shader makes; the converter marks them (`PAINT:` before
@@ -226,7 +233,7 @@ Visual Studio 2022 Build Tools (x86), then `mod\build.bat`. The results are `mod
 
 `tests/run_tests.bat mutation` also plants small errors into the converter and into `core.h`, one at a time,
 and checks that a test fails for each (`tests/mutate.py`); the share found must not fall below the floor in
-`tests/mutation_floor.json` (both at 100 %). What needs the game, a headset or Direct3D - the hooks, OpenXR,
+`tests/mutation_floor.json` (all at 100 %). What needs the game, a headset or Direct3D - the hooks, OpenXR,
 drawing - is not covered by tests.
 
 ## Layout
