@@ -65,7 +65,7 @@ static unsigned g_layN;              // its flat draws so far
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
-static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront, *g_labPSPointer;
+static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront, *g_labPSPointer, *g_labPSStands;
 static ID3D11Buffer *g_labPtrBuf;
 static ID3D11Buffer *g_labVsBuf;
 static ID3D11SamplerState *g_labLin;
@@ -587,6 +587,9 @@ V vs_relief(uint id : SV_VertexID) {
 // (a stage's picture: its colours times how much it covers, and that beside them)
 float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
 
+)HLSL"
+    // (a string may be 16380 bytes long at most: the shaders are in parts)
+    R"HLSL(
 // A menu that comes as one finished picture (mw4hook's interface, labApi): its writing is in the picture, on
 // whatever is behind it. Where the screen's key map says so, the writing is taken out of the picture - it is
 // drawn once more before the relief, in a plane of its own (ps_front) -, and the relief (ps_back) shows there what
@@ -600,6 +603,9 @@ float4 ps_relief(V i) : SV_Target { return col.Sample(lin, i.uv); }
 //         or the values' green.
 //  white or light grey, and the layer covers all there: the room is known, not the writing - the layer is the
 //         room's picture, and writing is what differs from it (knownOf). The two above are for a room that is not.
+//  dark grey  a known room with no writing before it. Something may stand in the room, a mech that turns: what
+//         differs from the room's picture and is no writing is taken out of the relief as writing is, and drawn in
+//         a plane of its own before the room (ps_stands), behind the writing.
 // The pointer is in the picture too, and would lie on whatever it points at: it is known by its own picture and by
 // where the mouse is (labPointer), taken out as writing is, and drawn last, in the screen's plane (ps_pointer).
 Texture2D<float> keymap : register(t2);
@@ -607,6 +613,7 @@ Texture2D layer : register(t3);
 Texture2D pointer : register(t4);
 cbuffer P : register(b2) {
     float4 ptr; // the pointer's place in the picture: left, top, right, bottom (none: right not beyond left)
+    float4 stands; // x not 0: what stands in a known room - a mech - is shown in a plane of its own (ps_stands)
 };
 // (the key map's kinds are told apart by their values: taken between two of its places, the rim of a white part
 // would read as grey)
@@ -718,6 +725,9 @@ float4 backOfScales(float2 uv, float3 c) {
     }
     return float4(back, 1.0 - (1.0 - l.a) * (1.0 - k));
 }
+)HLSL"
+    // (a string may be 16380 bytes long at most: the shaders are in parts)
+    R"HLSL(
 // Writing before a room that is known (the layer is the room's picture there, and covers all): what differs from
 // the room and is light or of a strong colour - at the place or right beside it, for a letter's soft rim. (The room's
 // picture is not the frame's to the pixel: the least difference to it at the place and beside it counts.)
@@ -775,13 +785,47 @@ float2 knownOf(float2 uv, float3 c, bool scales) {
         thin = thinAt(uv + float2(m == 0 ? px.x : m == 1 ? -px.x : 0.0, m == 2 ? px.y : m == 3 ? -px.y : 0.0) * 2.0, scales);
     return thin ? k : float2(0, 0);
 }
+)HLSL"
+    // (a string may be 16380 bytes long at most: the shaders are in parts)
+    R"HLSL(
+// What stands in a known room, a mech: all that differs from the room's picture. (That picture is not the frame's
+// to the pixel - the least difference at the place and beside it counts. And a part of the mech may look as the
+// room behind it does: what differs much makes the places right around it the mech's too, which closes such gaps.)
+float standsAt(float2 uv) {
+    if (stands.x < 0.5) return 0.0;
+    float2 px = stepOf();
+    float3 c = col.SampleLevel(lin, uv, 0).rgb;
+    float4 room = layer.SampleLevel(lin, uv, 0);
+    if (room.a < 0.98) return 0.0;
+    float3 d = abs(c - room.rgb);
+    float off = max(d.r, max(d.g, d.b));
+    int n;
+    for (n = 0; n < 4; ++n) {
+        float2 o = float2(n == 0 ? px.x : n == 1 ? -px.x : 0.0, n == 2 ? px.y : n == 3 ? -px.y : 0.0);
+        d = abs(c - layer.SampleLevel(lin, uv + o * 0.8, 0).rgb);
+        off = min(off, max(d.r, max(d.g, d.b)));
+    }
+    float a = saturate((off - 0.06) * 12.0);
+    // (not where writing may stand: a letter would make the places around it the mech's)
+    for (n = 0; n < 8 && keyAt(uv) < 0.4; ++n) {
+        float2 at = uv + float2(cos(n * 0.7854), sin(n * 0.7854)) * 3.0 * px;
+        float4 r = layer.SampleLevel(lin, at, 0);
+        d = abs(col.SampleLevel(lin, at, 0).rgb - r.rgb);
+        if (r.a > 0.98) a = max(a, saturate((max(d.r, max(d.g, d.b)) - 0.12) * 8.0));
+    }
+    return a;
+}
 // what the relief shows at a place: the picture, less the writing where the key map has some
 float3 backAt(float2 uv, float3 c) {
     float m = keyAt(uv);
     if (m < 0.02) return c;
-    if (m > 0.6) {
+    if (m < 0.4 || m > 0.6) {
         float4 room = layer.SampleLevel(lin, uv, 0);
-        if (room.a > 0.98) return lerp(c, room.rgb, knownOf(uv, c, m > 0.9).y);
+        if (room.a > 0.98) {
+            float k = m > 0.6 ? knownOf(uv, c, m > 0.9).y : 0.0;
+            return lerp(c, room.rgb, k > 0.05 ? k : standsAt(uv));
+        }
+        if (m < 0.4) return c;
     }
     if (m > 0.9) return backOfScales(uv, c).rgb;
     if (m > 0.6) {
@@ -827,7 +871,7 @@ float4 ps_back(V i) : SV_Target {
 float4 ps_front(V i) : SV_Target {
     float4 c = col.Sample(lin, i.uv);
     float m = keyAt(i.uv);
-    if (m < 0.02) return float4(0, 0, 0, 0);
+    if (m < 0.4) return float4(0, 0, 0, 0);
     float rest = 1.0 - saturate(pointerAt(i.uv) * 3.0); // (the pointer is not writing)
     if (m > 0.6) {
         float4 room = layer.SampleLevel(lin, i.uv, 0);
@@ -850,6 +894,41 @@ float4 ps_front(V i) : SV_Target {
     // more than the writing's picture has it, and a letter's rim came out black against that)
     return float4(max(saturate(c.rgb - (1.0 - l.a) * backOfLayer(i.uv, l)), c.rgb * l.a), l.a) * rest;
 }
+// what stands in the room, in its own plane: not where writing is, nor the pointer - under the pointer it is what
+// stands around it, as the relief is
+float4 standsOf(float2 uv) {
+    float m = keyAt(uv);
+    float4 room = layer.SampleLevel(lin, uv, 0);
+    if (m < 0.02 || (m > 0.4 && m < 0.6) || room.a < 0.98) return float4(0, 0, 0, 0);
+    float3 c = col.SampleLevel(lin, uv, 0).rgb;
+    float a = standsAt(uv);
+    if (a <= 0.0) return float4(0, 0, 0, 0);
+    if (m > 0.6 && knownOf(uv, c, m > 0.9).y > 0.05) return float4(0, 0, 0, 0); // (writing, or its soft rim)
+    return float4(saturate(c - (1.0 - a) * room.rgb), a);
+}
+float4 ps_stands(V i) : SV_Target {
+    if (stands.x < 0.5) return float4(0, 0, 0, 0);
+    float2 px = stepOf();
+    float p = pointerAt(i.uv);
+    for (int r = 0; r < 8; ++r) p = max(p, pointerAt(i.uv + float2(cos(r * 0.7854), sin(r * 0.7854)) * 2.5 * px));
+    float4 here = standsOf(i.uv);
+    if (p <= 0.02) return here;
+    float4 sum = 0;
+    float weight = 0;
+    [loop] for (int n = 0; n < 12; ++n) {
+        float a = n * 0.5236;
+        float2 dir = float2(cos(a), sin(a)) * px;
+        float far = 3.0;
+        for (int k = 0; k < 10; ++k) {
+            float2 at = i.uv + dir * far;
+            if (max(pointerAt(at), pointerAt(at - dir * 3.0)) < 0.02) break;
+            far += 2.5;
+        }
+        float w = 1.0 / (far * far);
+        sum += standsOf(i.uv + dir * (far + 2.0)) * w, weight += w;
+    }
+    return lerp(here, sum / weight, saturate(p * 4.0));
+}
 float4 ps_pointer(V i) : SV_Target {
     float p = pointerAt(i.uv);
     return float4(col.Sample(lin, i.uv).rgb * p, p);
@@ -858,8 +937,8 @@ float4 ps_pointer(V i) : SV_Target {
 
 static bool labCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[7] = {}, *err[7] = {};
-    HRESULT hr[7];
+    ID3DBlob *code[8] = {}, *err[8] = {};
+    HRESULT hr[8];
     hr[0] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps", "ps_5_0", 1 << 15, 0, &code[1],
@@ -874,8 +953,10 @@ static bool labCreate() {
                       &code[5], &err[5]);
     hr[6] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_pointer", "ps_5_0", 1 << 15, 0,
                       &code[6], &err[6]);
+    hr[7] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_stands", "ps_5_0", 1 << 15, 0,
+                      &code[7], &err[7]);
     bool ok = true;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("lab: shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -897,7 +978,9 @@ static bool labCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
                  g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_labPSFront)) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_labPSPointer));
+                 g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_labPSPointer)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[7]->GetBufferPointer(), code[7]->GetBufferSize(), nullptr, (void **)&g_labPSStands));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -931,7 +1014,7 @@ static bool labCreate() {
            SUCCEEDED(g_dev->CreateDepthStencilState(&dd, &g_labNoDepth)) &&
            SUCCEEDED(g_dev->CreateRasterizerState(&rd, &g_labRaster)) &&
            SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_labPsBuf)) &&
-           SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_labPtrBuf));
+           SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &vd, nullptr, &g_labPtrBuf));
 }
 
 // an eye's finished picture, as large as the frame, to be written into as plain values whatever the frame's
@@ -1012,6 +1095,8 @@ static LabDepth g_dep[LAB_STAGES];
 static LabDepth g_key; // where writing is taken out of a whole picture (<name>_k.pgm; labApi); farZ: its plane
 static LabDepth g_keyLayer; // ... and the writing that is known, as a picture (<name>_w.bmp)
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
+// (a whole picture, labApi: a grey of its map, <name>_a.pgm, where what stands in a known room is shown; none: < 0)
+static float g_apiStands = -1.0f;
 static bool g_layMechSeen; // this frame: its mech has been drawn
 struct LabScreen {
     std::wstring name;
@@ -1333,6 +1418,7 @@ static void labDepth() {
     if (g_depScr == g_scr && g_dep[0].srv) return;
     g_depScr = g_scr;
     g_depMech = 0.5f;
+    g_apiStands = -1.0f;
     int found = 0;
     for (int st = 0; st < LAB_STAGES; ++st) {
         LabDepth &dp = g_dep[st];
@@ -1345,7 +1431,7 @@ static void labDepth() {
             const std::wstring &name = g_screens[g_scr].name;
             // (the whole picture's map, where mw4hook's interface hands the menu over as one picture: <name>_a.pgm)
             dp.have = g_apiMode && st == 1 &&
-                      labPnm(g_dir + L"mw4vr_menu\\" + name + L"_a.pgm", '5', w, h, px, &dp.farZ, nullptr);
+                      labPnm(g_dir + L"mw4vr_menu\\" + name + L"_a.pgm", '5', w, h, px, &dp.farZ, &g_apiStands);
             if (!dp.have)
                 dp.have = labPnm(g_dir + L"mw4vr_menu\\" + name + L"_" + std::to_wstring(st) + L".pgm", '5', w, h, px,
                                  &dp.farZ, &g_depMech);
@@ -1699,7 +1785,9 @@ static bool labCompose(ID3D11DeviceContext *c) {
     if (g_apiMode) { // (a whole picture: where its pointer is)
         labPointer(c);
         if (SUCCEEDED(c->Map(g_labPtrBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-            memcpy(mp.pData, g_ptrRect, sizeof g_ptrRect);
+            const float cb[8] = {g_ptrRect[0], g_ptrRect[1], g_ptrRect[2], g_ptrRect[3],
+                                 g_apiStands >= 0.0f ? 1.0f : 0.0f};
+            memcpy(mp.pData, cb, sizeof cb);
             c->Unmap(g_labPtrBuf, 0);
         }
         c->PSSetConstantBuffers(2, 1, &g_labPtrBuf);
@@ -1740,20 +1828,23 @@ static bool labCompose(ID3D11DeviceContext *c) {
                     c->PSSetShaderResources(2, 3, more);
                 }
                 c->Draw(LAB_GX * LAB_GY * 6, 0);
-                // (... and drawn over it, each all in one plane: the writing as far behind the screen as the key map
-                // says, then the pointer in the screen's plane)
-                for (int over = 0; whole && over < 2; ++over) {
-                    if (over ? !pointed : !g_key.have) continue;
+                // (... and drawn over it, each all in one plane: what stands in a known room where the map's header
+                // says, the writing as far behind the screen as the key map says, then the pointer in the screen's
+                // plane)
+                for (int over = -1; whole && over < 2; ++over) {
+                    if (over < 0 ? !g_key.have || g_apiStands < 0.0f : over ? !pointed : !g_key.have) continue;
                     if (FAILED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) continue;
                     const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
                                          2.0f * g_eyeY[e] / height, g_eyeD[e],     0,
-                                         1,                         over ? 0.0f : g_key.farZ * g_labLayers};
+                                         1,                         over < 0 ? (1.0f - g_apiStands) * farZ
+                                                                    : over   ? 0.0f
+                                                                             : g_key.farZ * g_labLayers};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                     c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
                     c->OMSetBlendState(g_labBlend, one, 0xffffffff);
                     c->OMSetDepthStencilState(g_labNoDepth, 0);
-                    c->PSSetShader(over ? g_labPSPointer : g_labPSFront, nullptr, 0);
+                    c->PSSetShader(over < 0 ? g_labPSStands : over ? g_labPSPointer : g_labPSFront, nullptr, 0);
                     c->Draw(LAB_GX * LAB_GY * 6, 0);
                 }
                 first = false;
