@@ -114,23 +114,15 @@ bool loadReal() {
 // ---------------------------------------------------------------------------------------------
 // vtable patching, originals kept per vtable
 
-enum { MAX_VT = 48, MAX_SLOT = 256 };
-struct VtEntry {
-    void **vt;
-    void *o[MAX_SLOT];
-};
+enum { MAX_VT = 48, MAX_SLOT = MC_VT_SLOTS };
+typedef McVt VtEntry; // (core.h: the table, and for each place the hook and what it took the place of)
 static VtEntry g_vts[MAX_VT];
 static volatile LONG g_nvts;
 static std::mutex g_vtMx;
 
 void *origOf(void *self, int idx) {
-    void **vt = *(void ***)self;
-    LONG n = g_nvts;
-    for (LONG i = 0; i < n; ++i)
-        if (g_vts[i].vt == vt) return g_vts[i].o[idx];
-    for (LONG i = 0; i < n; ++i) // vtable copied by the runtime with our pointer in it
-        if (g_vts[i].o[idx]) return g_vts[i].o[idx];
-    return g_nvts ? nullptr : vt[idx]; // (nothing hooked at all - mw4hook's own interface: the object's own method)
+    // (past our hook where one stands in the place; else the object's own method as it is - core.h)
+    return mcOrigOf(g_vts, g_nvts, *(void ***)self, idx);
 }
 
 void *g_lastReplaced;
@@ -151,6 +143,7 @@ bool patch(void *obj, int idx, void *hook) {
     // the runtime may rewrite entries of its per-object vtable (e.g. a thread-safe variant):
     // whatever stands there now is the function to call through
     e->o[idx] = vt[idx];
+    e->h[idx] = hook;
     g_lastReplaced = vt[idx];
     DWORD old;
     VirtualProtect(&vt[idx], sizeof(void *), PAGE_EXECUTE_READWRITE, &old);

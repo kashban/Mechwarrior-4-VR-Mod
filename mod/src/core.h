@@ -1008,6 +1008,31 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
     return 0;
 }
 
+// ---- the methods the mod has put a hook into, and what stood there before (base.cpp) ----
+// One table of an object's methods: for each place the hook the mod put there, and the method it took the place of.
+enum { MC_VT_SLOTS = 256 };
+struct McVt {
+    void **vt;
+    void *o[MC_VT_SLOTS]; // what stood in the place as the hook went in (null: the mod has no hook there)
+    void *h[MC_VT_SLOTS]; // the hook
+};
+// The object's own method at place idx of its table vt: what the mod's hook there took the place of - or, with no
+// hook of the mod's in the place now, what stands there. t: the n tables the mod has hooks in.
+// A table the mod knows nothing of may be a copy the runtime made of one, with the mod's hook in it: that hook's
+// own original then. Told by the hook standing in the place, and by nothing less: the tables of other kinds of
+// object have other methods at the same number. (With mw4hook's interface and the menus in depth the device has
+// hooks and the context has none; place 44 is CreateDeferredContext1 in the one and RSSetViewports in the other.
+// Asked for the context's RSSetViewports, the device's method was given: none of the mod's own passes had its
+// viewport - the cockpit's mask and the cross-hair's own image were not drawn.)
+static inline void *mcOrigOf(const McVt *t, long n, void *const *vt, int idx) {
+    void *const now = vt[idx];
+    for (long i = 0; i < n; ++i)
+        if (t[i].vt == vt) return t[i].o[idx] && t[i].h[idx] == now ? t[i].o[idx] : now;
+    for (long i = 0; i < n; ++i)
+        if (t[i].o[idx] && t[i].h[idx] == now) return t[i].o[idx];
+    return now;
+}
+
 // ---- the video of both eyes (rec.cpp) ----
 // Which picture of a video of fps pictures a second the time t belongs to (seconds since the video began); a time
 // before its beginning: none, -1
