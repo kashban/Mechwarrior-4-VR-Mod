@@ -429,9 +429,30 @@ void mw5Late(ID3D11DeviceContext *c) {
 // targets it put back were the wrong ones - a flicker in every frame where it happened.)
 // With mw4hook's interface ([vr] api=1) the hooks are there for the menus in depth alone (lab.cpp): a draw that is
 // no menu's is passed on, and nothing else of the mod's own way is done.
+// The runtime puts another implementation into a slot of the context in the middle of a frame there. One that has
+// no hook yet let a menu's Map or VSSetShader go by unseen: a part of the MechLab's mech was then drawn with the
+// matrix of another, and the mech grew and shrank as it turned. Looked for at each of a menu's draws: the slots
+// of the three that are hooked for the menus alone, against the implementations that are known.
+static void hpMenuSlots(ID3D11DeviceContext *c) {
+    if (!labMenu() || !g_real || (void *)c != (void *)g_imm) return;
+    static const int vtSlot[3] = {VT_Ctx_Map, VT_Ctx_Unmap, VT_Ctx_VSSetShader};
+    void **vt = *(void ***)c;
+    for (int k = 0; k < 3; ++k) {
+        void *fn = vt[vtSlot[k]];
+        bool known = false;
+        for (int v = 0; v < HP_VARS; ++v) known = known || g_hpAddr[SL_MAP + k][v] == fn;
+        static void *tried[3]; // (one that cannot be hooked - not d3d11.dll's own - is looked at once)
+        if (!known && fn != tried[k]) {
+            tried[k] = fn;
+            hotpatchScan(c);
+            return;
+        }
+    }
+}
 template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, UINT a, UINT b) {
     if (g_apiMode) {
         RpOwn own;
+        if (g_rpOwn == 1) hpMenuSlots(c);
         if (g_rpOwn > 1 || !labFlat(c, [&] { ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b); })) ((PFN_U2)g_tr[SL_DRAW][V])(c, a, b);
         return;
     }
@@ -467,6 +488,7 @@ template <int V> static void STDMETHODCALLTYPE HP_Draw(ID3D11DeviceContext *c, U
 template <int V> static void STDMETHODCALLTYPE HP_DrawIndexed(ID3D11DeviceContext *c, UINT a, UINT b, INT d) {
     if (g_apiMode) {
         RpOwn own;
+        if (g_rpOwn == 1) hpMenuSlots(c);
         if (g_rpOwn > 1 || !labDraw(c, (LabDrawFn)g_tr[SL_DRAWIDX][V], a, b, d)) ((PFN_U2I)g_tr[SL_DRAWIDX][V])(c, a, b, d);
         return;
     }

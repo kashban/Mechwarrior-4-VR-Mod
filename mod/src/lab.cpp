@@ -2246,7 +2246,17 @@ bool labApi(ID3D11DeviceContext *c, ID3D11Texture2D *pic, ID3D11Texture2D **eyes
 // renderer's output pass, in which that is done on the mod's own way (labCopy, labOutput). false: no stages in
 // this frame.
 bool labStaged(ID3D11DeviceContext *c, ID3D11Texture2D **eyes) {
-    if (!g_labOn || !c || g_labPic || g_layFrame != g_frame || !g_layN || !g_lab[0].lay || !g_lab[1].lay) return false;
+    // (The interface hands a menu's frame over more often than the game draws one. A frame without draws has no
+    // stages: it keeps the pictures of the last that had - taken from its finished picture instead, labApi, the
+    // MechLab's mech was a cut-out at another size in every such frame, and grew and shrank as it turned.)
+    static unsigned last = ~0u;
+    if (!g_labOn || !c || !g_lab[0].lay || !g_lab[1].lay) return false;
+    if (g_labPic || g_layFrame != g_frame || !g_layN) {
+        if (g_labPic || last == ~0u || g_frame - last > 60) return false;
+        eyes[0] = g_lab[0].lay, eyes[1] = g_lab[1].lay;
+        return true;
+    }
+    last = g_frame;
     labCompose(c);
     eyes[0] = g_lab[0].lay, eyes[1] = g_lab[1].lay;
     static bool told;
