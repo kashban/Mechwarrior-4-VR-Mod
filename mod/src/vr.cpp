@@ -1001,7 +1001,8 @@ static void fadeProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
 
 // A band right across the HUD's image (a hint of the game's: core.h, mcWideBand): three columns of the image are
 // read back, a frame late and without waiting, like the sheet's points. And a fourth, through the lance list: how
-// far down its open orders menu reaches (core.h, mcHangsTo).
+// far down its open orders menu reaches (core.h, mcHangsTo). And a fifth, through the weapon list from the picture's
+// top: how far down the list reaches (a mech has more weapons or fewer; mw5.h, mw5WeaponsDown).
 static float g_wideBand[2];
 static unsigned g_wideFrame = ~0u; // the frame the band was last found in
 static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
@@ -1009,7 +1010,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
     static UINT stageN, y0, n, H;
     static bool pending;
     static unsigned copyFrame;
-    static std::vector<uint8_t> a[4];
+    static std::vector<uint8_t> a[5];
     D3D11_TEXTURE2D_DESC d;
     hud->GetDesc(&d);
     int f = (int)d.Format;
@@ -1019,7 +1020,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
         if (SUCCEEDED(
                 ORIG(MechPFN_Map, ctx, VT_Ctx_Map)(ctx, stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) &&
             m.pData) {
-            for (int c = 0; c < 4; ++c) {
+            for (int c = 0; c < 5; ++c) {
                 a[c].resize(n);
                 for (UINT i = 0; i < n; ++i) a[c][i] = ((const uint8_t *)m.pData)[(size_t)i * m.RowPitch + c * 4 + 3];
             }
@@ -1046,6 +1047,9 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
                          other ? "stands something else - the far HUD shows those rows" : "nothing else stands now");
                 was = now, wasOther = other;
                 mw5LanceDown(down, other);
+                // the weapon list: the fifth column holds the picture's rows from its top (not from y0)
+                const int end = mcHangsTo(a[4].data(), (int)n, 0, (int)(H / 100));
+                mw5WeaponsDown(end > 0 ? ((float)end + 2) / H : 0);
             }
             int r0, r1;
             if (g_frame - copyFrame <= 3 && H && mcWideBand(a[0].data(), a[1].data(), a[2].data(), (int)n, &r0, &r1)) {
@@ -1065,7 +1069,7 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
         if (stage) stage->Release();
         stage = nullptr;
         D3D11_TEXTURE2D_DESC s = d;
-        s.Width = 4, s.Height = stageN = bottom - top, s.MipLevels = 1, s.ArraySize = 1;
+        s.Width = 5, s.Height = stageN = bottom - top, s.MipLevels = 1, s.ArraySize = 1;
         s.Usage = D3D11_USAGE_STAGING, s.BindFlags = 0, s.CPUAccessFlags = D3D11_CPU_ACCESS_READ, s.MiscFlags = 0;
         if (FAILED(g_dev->CreateTexture2D(&s, nullptr, &stage)) || !stage) return;
     }
@@ -1076,6 +1080,11 @@ static void wideProbe(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud) {
         UINT x = min((UINT)(us[c] * g_hudW), d.Width - 1);
         D3D11_BOX b = {x, top, 0, x + 1, bottom, 1};
         ctx->CopySubresourceRegion(stage, 0, c, 0, 0, hud, 0, &b);
+    }
+    {
+        UINT x = min((UINT)(mw5WeaponsColumn() * g_hudW), d.Width - 1);
+        D3D11_BOX b = {x, 0, 0, x + 1, bottom - top, 1};
+        ctx->CopySubresourceRegion(stage, 0, 4, 0, 0, hud, 0, &b);
     }
     y0 = top, n = bottom - top, H = d.Height;
     pending = true, copyFrame = g_frame;

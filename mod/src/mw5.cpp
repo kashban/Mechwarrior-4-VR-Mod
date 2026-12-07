@@ -53,6 +53,21 @@ float mw5LanceHoldTo() { return g_m5LanceHold; }
 static float mw5LanceBottom() { return max(g_m5LanceMenu, g_m5LanceDown); }
 static const float g_m5WeaponsLeft =
     0.700f; // where the weapon list's frame begins (its part for a monitor begins inside it)
+// The weapon list on a monitor: as long as the mech has weapons. The column of the HUD image that tells how far
+// down the list drawn reaches (through its bars), and that end as found there (vr.cpp, wideProbe; 0: none yet).
+// The monitor's part ends there - unless it was changed by hand (core.h, mcListBottom).
+static const float g_m5WeaponsColumn = 0.800f;
+static float g_m5WeaponsDown;
+float mw5WeaponsColumn() { return g_m5WeaponsColumn; }
+void mw5WeaponsDown(float v) {
+    static float cand;
+    static int count;
+    const float was = g_m5WeaponsDown;
+    g_m5WeaponsDown = mcListSettle(was, v, &cand, &count, 30);
+    if (g_m5WeaponsDown != was)
+        logf("mw5: the weapon list drawn reaches down to %.3f - a monitor that shows it as it comes shows that much",
+             g_m5WeaponsDown);
+}
 static const float g_m5GlassDef[M5_PARTS][3] = {{0, -17, 11}, {-26, -14, 8}, {26, -14, 8},
                                                 {-32, 20, 9}, {32, 20, 11},  {0, 22, 15}};
 static float g_m5Glass[M5_PARTS][4];  // degrees right, up, width; metres away
@@ -110,6 +125,11 @@ static float g_m5Alt[MW5_SCREENS][6];  // a second part (u0 v0 u1 v1) and its pr
 // It opens over the middle and reaches into the parts beside it: its corner stood on the lance list's monitor. A
 // monitor leaves it out, unless the window's middle lies in its part.
 static float g_m5Hole[4];
+// a monitor's part as shown now: the weapon list's is as long as the list drawn
+static void mw5RectNow(int s, float *r) {
+    memcpy(r, g_m5Rect[s], sizeof g_m5Rect[s]);
+    r[3] = mcListBottom(r, g_m5Part[4], g_m5WeaponsDown, g_m5LanceMenu);
+}
 static void mw5AltNow(int s, float *a) {
     float u, v;
     mw5LanceColumn(&u, &v);
@@ -901,7 +921,8 @@ static int mw5MonitorOf(int p) {
 void mw5MonitorLists(McHud &hd, float T) {
     for (int i = 0; i < g_m5N && mw5ScreensOn(); ++i) {
         if (!g_m5[i].screen) continue;
-        const float *r = g_m5Rect[g_m5[i].screen - 1];
+        float r[4];
+        mw5RectNow(g_m5[i].screen - 1, r);
         if (!(r[2] > r[0] && r[1] < T && r[3] > T + 0.01f)) continue;
         if (r[0] > 0.5f && r[0] < hd.R) hd.R = r[0];
         if (r[2] < 0.5f && r[2] > hd.L) hd.L = r[2];
@@ -1628,7 +1649,8 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
                 if (!scr && !put()) continue;
             }
             if (scr) { // the part of the HUD image, whole and undistorted in the monitor
-                const float *r = g_m5Rect[g.screen - 1];
+                float r[4];
+                mw5RectNow(g.screen - 1, r);
                 bool have = g_m5HudSrv && r[2] > r[0] && r[3] > r[1] && g_m5HudH;
                 // the rectangles count in pictures (u = 1: the game's right edge); the HUD image may be wider (hud.cpp)
                 float pw = g_hudW ? (float)g_hudW : (float)g_m5HudW, ku = g_m5HudW ? pw / g_m5HudW : 1;
@@ -2030,7 +2052,7 @@ void mw5HighlightDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *into) {
     float rc[4];
     int mon = p < 5 ? mw5MonitorOf(p) : -1;
     if (mon >= 0) {
-        memcpy(rc, g_m5Rect[mon], sizeof rc);
+        mw5RectNow(mon, rc);
     } else {
         if (!(mw5G(p)[2] > 0.5f)) return; // hidden
         memcpy(rc, g_m5Part[p], sizeof rc);
@@ -2287,6 +2309,9 @@ static void mw5GlassAdjust(int k) {
     if (mon >= 0) { // on a monitor: which piece of the HUD image it shows
         float *r = g_m5Rect[mon], was[4];
         memcpy(was, r, sizeof was);
+        float now[4]; // (a list as long as drawn: changed from what is shown; set by hand from now on)
+        mw5RectNow(mon, now);
+        memcpy(r, now, sizeof now);
         float w = r[2] - r[0], h = r[3] - r[1], cu = 0.5f * (r[0] + r[2]), cv = 0.5f * (r[1] + r[3]);
         if (k == 0) r[1] -= 0.01f, r[3] -= 0.01f; // the picture's window moves: up, down, right, left
         if (k == 1) r[1] += 0.01f, r[3] += 0.01f;

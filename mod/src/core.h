@@ -504,6 +504,35 @@ static inline float mcAltBottom(const float *a, float u, float v, float down) {
     return mcHolds(a, u, v) ? fmaxf(a[3], down) : a[3];
 }
 
+// A monitor's part r that shows the weapon list as it comes (def: the part as it is given to a monitor - nobody
+// changed it by hand): it ends where the list drawn ends (found; a mech has more weapons or fewer), no further
+// down than `most` and not above the part's own middle (by that a part is known). The monitor shows the whole of
+// it, as large as it fits. A part set by hand stays as set; so does every part while no list was found (found 0).
+static inline bool mcRectIs(const float *r, const float *def) {
+    for (int i = 0; i < 4; ++i)
+        if (!(fabsf(r[i] - def[i]) < 0.002f)) return false;
+    return true;
+}
+static inline float mcListBottom(const float *r, const float *def, float found, float most) {
+    if (!mcRectIs(r, def) || !(found > 0)) return r[3];
+    return fminf(fmaxf(found, 0.5f * (def[1] + def[3]) + 0.01f), most);
+}
+// The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
+// shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
+// picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
+static inline float mcListSettle(float shown, float found, float *cand, int *count, int frames) {
+    const float eps = 0.004f;
+    if (!(found > 0)) return shown;
+    if (found > shown + eps || !(shown > 0)) return *count = 0, found;
+    if (!(found < shown - eps)) return *count = 0, shown;
+    if (fabsf(found - *cand) < eps)
+        ++*count;
+    else
+        *cand = found, *count = 1;
+    if (*count < frames) return shown;
+    return *count = 0, found;
+}
+
 // degrees as -180 < d <= 180 (a whole turn is none; what is no number: 0)
 static inline float mcTurnNorm(float d) {
     if (!(d > -1e6f && d < 1e6f)) return 0;

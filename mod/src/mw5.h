@@ -32,6 +32,10 @@ void mw5LanceColumn(float *u, float *v);
 void mw5LanceDown(float v, bool other);
 float mw5LanceHoldTo();
 float mw5LanceHold();
+// The weapon list on a monitor: the column of the HUD image (u) that tells how far down the list drawn reaches, and
+// that end as found (v; 0: no list in the picture). A monitor that shows the list as it comes shows it down to there.
+float mw5WeaponsColumn();
+void mw5WeaponsDown(float v);
 // at Present, with the HUD image of this frame complete
 void mw5HudCopy(ID3D11DeviceContext *c, ID3D11Texture2D *hud);
 extern unsigned g_m5PassFrame[2];
