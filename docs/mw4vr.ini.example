@@ -88,6 +88,9 @@ hud_panel_scale=0.6
 ; Esc in a battle: the game's menu (the whole HUD picture) as one flat screen straight ahead, at this size
 ; against the game's view. 0 = off (the menu stays in the HUD's parts)
 menu_scale=1.5
+; 1 = the menus outside a battle in depth: a menu's backdrop as a relief, the MechLab's mech as a small model
+; before it. 0 = the menus as one flat picture
+menu_3d=1
 ; the flat frame of hud_parts=0 moved right / up, metres
 hud_panel_x_m=0
 hud_panel_y_m=0
