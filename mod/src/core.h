@@ -504,6 +504,35 @@ static inline float mcAltBottom(const float *a, float u, float v, float down) {
     return mcHolds(a, u, v) ? fmaxf(a[3], down) : a[3];
 }
 
+// A monitor's part r that shows the weapon list as it comes (def: the part as it is given to a monitor - nobody
+// changed it by hand): it ends where the list drawn ends (found; a mech has more weapons or fewer), no further
+// down than `most` and not above the part's own middle (by that a part is known). The monitor shows the whole of
+// it, as large as it fits. A part set by hand stays as set; so does every part while no list was found (found 0).
+static inline bool mcRectIs(const float *r, const float *def) {
+    for (int i = 0; i < 4; ++i)
+        if (!(fabsf(r[i] - def[i]) < 0.002f)) return false;
+    return true;
+}
+static inline float mcListBottom(const float *r, const float *def, float found, float most) {
+    if (!mcRectIs(r, def) || !(found > 0)) return r[3];
+    return fminf(fmaxf(found, 0.5f * (def[1] + def[3]) + 0.01f), most);
+}
+// The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
+// shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
+// picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
+static inline float mcListSettle(float shown, float found, float *cand, int *count, int frames) {
+    const float eps = 0.004f;
+    if (!(found > 0)) return shown;
+    if (found > shown + eps || !(shown > 0)) return *count = 0, found;
+    if (!(found < shown - eps)) return *count = 0, shown;
+    if (fabsf(found - *cand) < eps)
+        ++*count;
+    else
+        *cand = found, *count = 1;
+    if (*count < frames) return shown;
+    return *count = 0, found;
+}
+
 // degrees as -180 < d <= 180 (a whole turn is none; what is no number: 0)
 static inline float mcTurnNorm(float d) {
     if (!(d > -1e6f && d < 1e6f)) return 0;
@@ -525,6 +554,14 @@ static inline void mcTurnFit(float mon, float part, float deg, float *m) {
     const float k = fminf(kw, kh); // the part's height in monitor heights
     m[0] = mon * c / (part * k), m[1] = s / (part * k);
     m[2] = -mon * s / k, m[3] = c / k;
+}
+
+// A part fitted by mcTurnFit (m) that is to hang at the top of its own picture rather than in the middle: how far
+// the part's v (about its middle) is moved - the picture's upper edge lies on the monitor's edge it looks to, what
+// is left free lies below it. A picture turned by other than quarter turns stays in the middle (0).
+static inline float mcTurnTop(const float *m) {
+    if (fabsf(m[2]) > 1e-4f && fabsf(m[3]) > 1e-4f) return 0;
+    return fmaxf(0.5f * (fabsf(m[2]) + fabsf(m[3])) - 0.5f, 0.0f);
 }
 
 // The eye's place in a mesh drawn with m (3 rows of 4, mesh -> view: a rotation times the size s, then a shift)
@@ -1006,6 +1043,31 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
         h.state = MC_HOLD_SHOWN;
     }
     return 0;
+}
+
+// ---- the methods the mod has put a hook into, and what stood there before (base.cpp) ----
+// One table of an object's methods: for each place the hook the mod put there, and the method it took the place of.
+enum { MC_VT_SLOTS = 256 };
+struct McVt {
+    void **vt;
+    void *o[MC_VT_SLOTS]; // what stood in the place as the hook went in (null: the mod has no hook there)
+    void *h[MC_VT_SLOTS]; // the hook
+};
+// The object's own method at place idx of its table vt: what the mod's hook there took the place of - or, with no
+// hook of the mod's in the place now, what stands there. t: the n tables the mod has hooks in.
+// A table the mod knows nothing of may be a copy the runtime made of one, with the mod's hook in it: that hook's
+// own original then. Told by the hook standing in the place, and by nothing less: the tables of other kinds of
+// object have other methods at the same number. (With mw4hook's interface and the menus in depth the device has
+// hooks and the context has none; place 44 is CreateDeferredContext1 in the one and RSSetViewports in the other.
+// Asked for the context's RSSetViewports, the device's method was given: none of the mod's own passes had its
+// viewport - the cockpit's mask and the cross-hair's own image were not drawn.)
+static inline void *mcOrigOf(const McVt *t, long n, void *const *vt, int idx) {
+    void *const now = vt[idx];
+    for (long i = 0; i < n; ++i)
+        if (t[i].vt == vt) return t[i].o[idx] && t[i].h[idx] == now ? t[i].o[idx] : now;
+    for (long i = 0; i < n; ++i)
+        if (t[i].o[idx] && t[i].h[idx] == now) return t[i].o[idx];
+    return now;
 }
 
 // ---- the video of both eyes (rec.cpp) ----
