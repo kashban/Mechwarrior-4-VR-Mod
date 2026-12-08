@@ -1,0 +1,145 @@
+# Tests of tools/convert_all.py on a made-up export: the game's cockpits, and those of them the MechWarrior 5 mod
+# MechWarriorVR rebuilt (<export root>/vr: the mesh, and the blueprint that places its screens).
+#   python -m unittest discover -s tests
+import contextlib, io, os, sys, tempfile, unittest
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', 'tools'))
+import packages as pk
+import convert_all as ca
+import cockpit_convert as cc
+from test_convert import quad, two_monitors, write_gltf, put, get
+
+MESH = ('Game', 'Objects', 'Mechs', 'Atlas', 'Model', 'Cockpit')
+CONSOLE = {'RelativeRotation': (20.0, 90.0, 0.0), 'RelativeScale3D': (0.024, 0.024, 0.024), 'DrawSize': (600, 600)}
+
+
+def export(d, vr=True, blueprint=True, screens=None, own=True, named=None):
+    """an export root in d: the Atlas's cockpit of the game (two monitor faces), a Crab's the mod did not touch, and
+    under vr the Atlas as rebuilt (a hull only) with its blueprint. -> the root"""
+    root = os.path.join(d, 'export')
+    rows = []
+    for mech, folder in (('Atlas', MESH), ('Crab', ('Game', 'Objects', 'Mechs', 'Crab', 'Model', 'Cockpit'))):
+        at = os.path.join(root, *folder)
+        os.makedirs(at)
+        os.replace(write_gltf(at, [('Hull_MTI',) + quad(-1, -1, 1, 1, -3), ('Panels_MTI',) + two_monitors()]),
+                   os.path.join(at, mech + '_Cockpit_SKM.gltf'))
+        rows.append('%s\t%s' % (mech, os.path.join(at, mech + '_Cockpit_SKM')))
+    put(os.path.join(root, 'cockpits.txt'), '\n'.join(rows) + '\n')
+    if vr:
+        at = os.path.join(root, 'vr', *MESH)
+        os.makedirs(at)
+        os.replace(write_gltf(at, named or [('Hull_MTI',) + quad(-2, -1, 2, 1, -3), ('Panels_MTI',) + two_monitors()]),
+                   os.path.join(at, 'Atlas_Cockpit_SKM.gltf'))
+    if own:  # the mesh from the mod's own files: wider still, its materials without their names
+        at = os.path.join(root, 'vr', 'own', *MESH)
+        os.makedirs(at)
+        os.replace(write_gltf(at, [('dummy_material_0',) + quad(-3, -1, 3, 1, -3), ('dummy_material_1',) + two_monitors()]),
+                   os.path.join(at, 'Atlas_Cockpit_SKM.gltf'))
+    if blueprint:
+        if screens is None:
+            screens = [('VR_WeaponsScreenComponent', {**CONSOLE, 'RelativeLocation': (18.0, -47.0, -30.0)}, 'VR_ScreenManager'),
+                       ('VR_MapScreenComponent', {**CONSOLE, 'RelativeLocation': (0.0, -47.0, -30.0)}, 'VR_ScreenManager'),
+                       ('VR_ObjectivesScreenComponent', {**CONSOLE, 'RelativeLocation': (-40.0, -47.0, -30.0)}, 'VR_ScreenManager')]
+        pk.cockpit(os.path.join(root, 'vr', 'UmodelSaved', *MESH, 'Atlas_Cockpit.uasset'), screens)
+    return root
+
+
+def run(root, out, *more):
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        ca.main(['convert_all.py', root, out, *more])
+    return said.getvalue().split('\n')
+
+
+class Rebuilt(unittest.TestCase):
+    def test_the_rebuilt_cockpit_with_the_blueprints_screens(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            said = run(export(d), out)
+            self.assertEqual(said[:3], ['atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it', 'crab              2 monitors,    0 MB',
+                                        '2 converted, 0 failed'])
+            atlas = cc.read_mwc(os.path.join(out, 'atlas.mwc'))
+            self.assertEqual([g['name'] for g in atlas], ['Hull_MTI', 'Panels_MTI', 'SCREEN:0', 'SCREEN:1', 'SCREEN:2'])
+            np.testing.assert_allclose(atlas[0]['verts'][:, 0].min(), -3)  # the mesh from the mod's own files, named by the other
+            np.testing.assert_allclose([g['verts'][:, 0].mean() for g in atlas[2:]], [-0.40, 0.0, 0.18], atol=1e-6)
+            ini = get(os.path.join(out, 'atlas.ini'), 'r')
+            self.assertIn('; radar\nscreen_1=' + cc.HUD_PARTS['radar'], ini)
+            self.assertIn('; weapons\nscreen_2=' + cc.HUD_PARTS['weapons'], ini)
+            self.assertNotIn('\nscreen_0=', ini)
+            self.assertFalse(os.path.exists(os.path.join(out, 'atlas.ini.new')))
+            # the cockpit the mod left alone: the game's, its monitors found among its faces
+            self.assertEqual([g['name'] for g in cc.read_mwc(os.path.join(out, 'crab.mwc'))], ['Hull_MTI', 'SCREEN:0', 'SCREEN:1'])
+
+    def test_as_the_game_has_it_where_a_part_is_missing(self):
+        for kind in ({'vr': False}, {'blueprint': False}, {'screens': []}, {'own': False},
+                     {'named': [('Hull_MTI',) + quad(-2, -1, 2, 1, -3)]},  # another mod's cockpit, of other parts
+                     {'screens': [('VR_MapScreenComponent', CONSOLE, 'VR_CameraRoot')]}):
+            with tempfile.TemporaryDirectory() as d:
+                out = os.path.join(d, 'out')
+                said = run(export(d, **kind), out)
+                self.assertEqual(said[0], 'atlas             2 monitors,    0 MB', kind)
+                self.assertEqual([g['name'] for g in cc.read_mwc(os.path.join(out, 'atlas.mwc'))], ['Hull_MTI', 'SCREEN:0', 'SCREEN:1'])
+
+    def test_a_blueprint_that_is_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = export(d)
+            good = os.path.join(root, 'vr', 'UmodelSaved', *MESH, 'Atlas_Cockpit.uasset')
+            blueprints = ca.vr.index(os.path.join(root, 'vr', 'UmodelSaved'))
+            with open(good[:-len('uasset')] + 'uexp', 'wb') as f:
+                f.write(b'cut')
+            said = []
+            path = os.path.join(root, *MESH, 'Atlas_Cockpit_SKM')
+            self.assertIsNone(ca.rebuilt(root, path, blueprints, lambda *a: said.append(a[0])))
+            self.assertEqual(len(said), 1)
+            self.assertTrue(said[0].startswith('  what MechWarriorVR made of this cockpit is not readable ('), said)
+
+    def test_a_cockpit_outside_the_export_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = export(d)
+            blueprints = {'/../elsewhere/atlas_cockpit_skm': 'x'}
+            self.assertIsNone(ca.rebuilt(root, os.path.join(d, 'elsewhere', 'Atlas_Cockpit_SKM'), blueprints))
+
+    def test_an_ini_of_yours_is_kept_and_the_new_one_put_beside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
+            said = run(export(d), out)
+            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it (your .ini is kept: the monitors are in atlas.ini.new)')
+            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
+            new = get(os.path.join(out, 'atlas.ini.new'), 'r')
+            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], new)
+            self.assertIn(';   2: 0.18 m to the right, 0.47 m ahead, 207 cm2', new)
+
+    def test_an_ini_of_yours_that_names_the_old_monitors(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
+            said = run(export(d), out)
+            self.assertIn('atlas.ini.new', said[0])  # the old numbers are other monitors now
+            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
+            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], get(os.path.join(out, 'atlas.ini.new'), 'r'))
+
+    def test_the_games_own_cockpit_gets_no_second_ini(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            put(os.path.join(out, 'crab.ini'), 'mine')
+            run(export(d), out)
+            self.assertFalse(os.path.exists(os.path.join(out, 'crab.ini.new')))
+
+    def test_a_mods_own_cockpit_is_not_looked_up(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = export(d)
+            path = os.path.join(root, *MESH, 'Atlas_Cockpit_SKM')
+            put(os.path.join(root, 'cockpits.txt'), 'Atlas\t%s\t%s\n' % (path, root))
+            out = os.path.join(d, 'out')
+            self.assertEqual(run(root, out)[0], 'atlas             2 monitors,    0 MB')
+
+
+if __name__ == '__main__':
+    unittest.main()

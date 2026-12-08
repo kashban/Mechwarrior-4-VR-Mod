@@ -3,11 +3,56 @@
 # The list is <export root>/cockpits.txt (mech <tab> path of the glTF without its ending [<tab> the export root of
 # that cockpit, for a mod's]). A cockpit whose
 # .mwc is already there is left alone; delete the file to have it made again.
+# A cockpit the MechWarrior 5 mod MechWarriorVR rebuilt (the export has it under <export root>/vr, with the mod's
+# blueprints) is taken in that form: blank plates in place of painted instruments, and on them the screens the
+# mod's blueprint places - each showing its part of the HUD. Where such a cockpit's .ini is there already (from
+# the cockpit as the game has it: other monitors, or none), the new one is written beside it as <name>.ini.new:
+# yours to take over or not.
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cockpit_convert as cc
+import vr_screens as vr
+
+VR = 'vr'  # the folder of the rebuilt cockpits in the export root
+OWN = 'own'  # in it: the same cockpits exported from the mod's own files alone
+SAVED = 'UmodelSaved'  # in it: the mod's blueprints, as UE Viewer saves packages
+
+
+def materials(gltf):
+    """the name of each primitive's material in the glTF file"""
+    with open(gltf) as f:
+        return cc.material_names(json.load(f))
+
+
+def rebuilt(root, path, blueprints, log=print):
+    """the cockpit at path (a glTF of the game's, without its ending) as MechWarriorVR rebuilt it: (glTF, its export
+    root, monitors, roles - see vr_screens.monitors -, its materials' names), or None where the export has no such.
+    The mesh is the one exported from the mod's own files (vr/own: surely the mod's, but its materials unnamed);
+    the names are those of the same cockpit exported from the whole game folder (vr: named, but where another mod
+    replaces the cockpit too it may be that one's mesh) - taken in the primitives' order, which the two share
+    unless that other mod built the cockpit anew: then there are not as many, and the cockpit stays the game's"""
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:  # on another drive: not under the root
+        return None
+    blueprint = blueprints.get('/' + rel.replace(os.sep, '/').lower())
+    named = os.path.join(root, VR, rel + '.gltf')
+    gltf = os.path.join(root, VR, OWN, rel + '.gltf')
+    if not blueprint or rel.startswith('..') or not os.path.exists(named) or not os.path.exists(gltf):
+        return None
+    try:
+        names = materials(named)
+        if len(names) != len(materials(gltf)):
+            log('  another mod replaces this cockpit as well, with other parts: the cockpit as the game has it')
+            return None
+        found = vr.screens(blueprint, os.path.join(root, VR, SAVED), log)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        log('  what MechWarriorVR made of this cockpit is not readable (%s): the cockpit as the game has it' % e)
+        return None
+    return (gltf, os.path.join(root, VR), *vr.monitors(found), names) if found else None
 
 
 def main(argv):
@@ -20,6 +65,8 @@ def main(argv):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(root, 'cockpits.txt'), encoding='utf-8-sig') as f:
         rows = [line.rstrip('\n').split('\t') for line in f if '\t' in line]
+    saved = os.path.join(root, VR, SAVED)
+    blueprints = vr.index(saved) if os.path.isdir(saved) else {}
     done = failed = 0
     for mech, path, *own in rows:
         name = mech.lower()
@@ -32,16 +79,19 @@ def main(argv):
         if (only and name not in only) or os.path.exists(target):
             continue
         said: list[str] = []
+
+        def log(*a, said=said):
+            said.append(' '.join(str(x) for x in a))
+
+        ini = os.path.join(out, name + '.ini')
+        had = os.path.exists(ini)
         try:
             mod = bool(own and own[0])  # a mod's cockpit: its own export root, and shaded by its vertex colours
-            cc.convert(
-                path + '.gltf',
-                own[0] if mod else root,
-                target,
-                tmax,
-                log=lambda *a, said=said: said.append(' '.join(str(x) for x in a)),
-                shade=mod,
-            )
+            src, base, given, roles, names = path + '.gltf', own[0] if mod else root, None, None, None
+            new = None if mod else rebuilt(root, path, blueprints, log)
+            if new:
+                src, base, given, roles, names = new
+            cc.convert(src, base, target, tmax, log=log, shade=mod, given=given, roles=roles, names=names)
         except Exception as e:  # noqa: BLE001 - one cockpit that cannot be read does not stop the others
             failed += 1
             if os.path.exists(target):
@@ -49,8 +99,16 @@ def main(argv):
             print('%-16s FAILED: %s' % (name, e))
             continue
         done += 1
+        note = ''
+        if new:
+            note = ', as MechWarriorVR rebuilt it'
+            if had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
+                places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in new[2]]
+                with open(ini + '.new', 'w') as f:
+                    f.write(cc.ini_text(places, new[3]))
+                note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
         screens = len([s for s in said if s.startswith('  screen ')])
-        print('%-16s %2d monitors, %4d MB' % (name, screens, os.path.getsize(target) >> 20))
+        print('%-16s %2d monitors, %4d MB%s' % (name, screens, os.path.getsize(target) >> 20, note))
     print('%d converted, %d failed' % (done, failed))
     detail = os.path.join(out, cc.DETAIL_FILE)
     if not os.path.exists(

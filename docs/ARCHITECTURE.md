@@ -102,6 +102,7 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 
 | | |
 |---|---|
+| `tools/vr_screens.py` | Reads where the MechWarrior 5 mod MechWarriorVR places a cockpit's screens (target, map, weapons ...) out of that mod's blueprints - cooked Unreal Engine 4.26 packages from the player's own installation - and hands them to the converter as monitors. |
 | `tools/cockpit_convert.py`, `convert_all.py` | A cockpit exported from MechWarrior 5 (glTF, by UE Viewer) becomes a `.mwc`. Nothing of MechWarrior 5 is in the repository or the package - the player converts their own copy. |
 | `tools/setup` | The setup's window (PowerShell): installs the mod into the game's folder, exports and converts cockpits. |
 | `tools/start` | Starts the game without the administrator prompt. |
@@ -118,7 +119,7 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 - `tests/core_test.cpp` tests `core.h`; `tests/test_*.py` the converter, the shaders (compiled with `fxc`), the
   guard and the check of mw4hook's build.
 - `tests/mutate.py` plants errors into `core.h` and the converter and expects a test to fail for each
-  (`tests/mutation_floor.json`: both at 100 %, and the floors only rise).
+  (`tests/mutation_floor.json`: all at 100 %, and the floors only rise; `tools/vr_screens.py` is held the same way).
 - What needs the game, a headset or Direct3D is not reached by those. For that there is an end-to-end test
   (`tools/e2e/run.ps1`): it starts the game with `MW4VR_E2E` set to a plan, the mod (`e2e.cpp`) plays the plan's
   keys and writes a record of every frame, and `tools/e2e/judge.py` judges that record. It needs the game, the

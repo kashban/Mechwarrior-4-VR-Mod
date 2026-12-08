@@ -1,6 +1,7 @@
 # Exports every mech cockpit of your own MechWarrior 5: Mercenaries with UE Viewer (umodel) as glTF + PNG.
 #   powershell -File tools\export_cockpits.ps1 -Paks <...\MW5Mercs\Content\Paks> [-Out mw5export] [-Only Atlas,Catapult]
-#       [-Mods <...\MW5Mercs\Mods>]     also the cockpits the mods installed there bring (into <Out>\mods)
+#       [-Mods <...\MW5Mercs\Mods>]     also the cockpits the mods installed there bring (into <Out>\mods), and the
+#                                       game's cockpits as the mod MechWarriorVR rebuilt them (into <Out>\vr)
 # The export is Piranha Games' work (and the mods' authors'): for your own use, never to be passed on.
 param(
     [Parameter(Mandatory = $true)][string]$Paks,
@@ -117,6 +118,47 @@ if ($Mods) {
         "{0} cockpits of mods" -f @($modPkgs).Count
         Export-Package $root $modPkgs $modOut
         $rows += @($modPkgs | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Mech, (Join-Path $modOut (($_.Pkg -replace '^/', '') -replace '/', '\')), $modOut })
+    }
+}
+# The cockpits the mod MechWarriorVR rebuilt for the headset (blank plates where the painted instruments were, and
+# on them screens its blueprints place): into <Out>\vr, apart from the game's own, which stay as they are. The
+# meshes are exported from the whole game folder - there UE Viewer takes the mod's file for a package both have,
+# and finds the game's materials and pictures for it (see below for when it does not). The blueprints (and the mod's screen classes, for what a
+# blueprint leaves at its default) are saved as they are, for tools\vr_screens.py to read the screens' places.
+# convert_all.py takes a cockpit from there when both its mesh and its blueprint are.
+$vrPak = if ($Mods -and (Test-Path $Mods)) { Get-ChildItem $Mods -Recurse -Filter 'MechWarriorVR_Cockpits.pak' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+if ($vrPak) {
+    $root = Split-Path -Parent ([IO.Path]::GetFullPath($Mods).TrimEnd('\'))
+    if (-not ([IO.Path]::GetFullPath($Paks).ToLower().StartsWith($root.ToLower()))) { "the mods folder is not beside the game's Content folder: MechWarriorVR's cockpits left out" }
+    else {
+        $vrPaks = $vrPak.DirectoryName
+        $vrOut = Join-Path $Out 'vr'
+        New-Item -ItemType Directory -Force $vrOut | Out-Null
+        $tmp = Get-PackageList $vrPaks (Join-Path $Out 'packages.txt')
+        $inMod = @(Select-String -Path $tmp -Pattern '^(/Game/\S+)\.uasset\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+        $has = @{}
+        foreach ($p in $inMod) { $has[$p.ToLower()] = 1 }
+        $vrPkgs = @($pkgs | Where-Object { $has[$_.Pkg.ToLower()] })
+        "{0} cockpits rebuilt by MechWarriorVR" -f $vrPkgs.Count
+        Export-Package $root $vrPkgs $vrOut
+        # Once more from the mod's own files alone, into <Out>\vr\own: the whole game folder holds the other mods
+        # too, and where one of them replaces the same cockpit UE Viewer may have taken that one's mesh. These
+        # are surely MechWarriorVR's - but without the materials' names, which convert_all.py takes from above.
+        Export-Package $vrPaks $vrPkgs (Join-Path $vrOut 'own')
+        $save = @($inMod | Where-Object { $_ -match '_Cockpit$' -or $_ -match '^/Game/MechWarriorVR/Screens/' })
+        Push-Location $vrOut # (UE Viewer saves into .\UmodelSaved)
+        try {
+            $i = 0
+            while ($i -lt $save.Count) {
+                $part = $save[$i..([Math]::Min($i + 19, $save.Count - 1))]
+                $args_ = @("-path=$vrPaks", '-game=ue4.26', '-save') + ($part | ForEach-Object { "-pkg=$_" })
+                & $Umodel @args_ 2>&1 | Out-Null
+                $i += 20
+            }
+        }
+        finally { Pop-Location }
+        "{0} blueprints of MechWarriorVR saved" -f @(Get-ChildItem (Join-Path $vrOut 'UmodelSaved') -Recurse -Filter '*_Cockpit.uasset' -ErrorAction SilentlyContinue).Count
     }
 }
 $rows | Set-Content (Join-Path $Out 'cockpits.txt') -Encoding utf8
