@@ -2732,8 +2732,10 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                     g_vr.layerOk[e] = true;
                 }
             } else {
-                ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, bb, 0, &box);
-                if (rec) recImage(g_vr.sc[e], ctx, bb, false);
+                // ([vr] menu_3d: each eye has a picture of the menu of its own, lab.cpp)
+                ID3D11Texture2D *pic = g_menuMode ? labEye(e, bb) : bb;
+                ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, pic, 0, &box);
+                if (rec) recImage(g_vr.sc[e], ctx, pic, false);
             }
             if (!bothNow && track && renderedOk && e == renderedEye) {
                 g_vr.layerPose[e] = renderedPose;
@@ -2819,7 +2821,28 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
         menuQ.pose.orientation = rq;
         menuQ.pose.position = {rp.x + o.x, rp.y + o.y, rp.z + o.z};
         menuQ.size = {W, W * g_vr.h / (float)g_vr.w};
-        layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
+        // ([vr] menu_3d: each eye has its own picture of the menu, lab.cpp - the screen shows each eye its own. With
+        // one image for both, the relief was gone from the first battle on: from then on the head is tracked, and
+        // the menus go this way.)
+        // The two images are shown as they are where the head is not tracked (below): each on a screen of its own
+        // before its eye, ipd_m apart, [vr] screen_width wide and screen_distance away - the pictures are made for
+        // that screen (lab.cpp), and on one screen of another size, with both images in one place, the relief was
+        // there but weaker than before the first battle. The screens stand in the room, at the reference.
+        static XrCompositionLayerQuad menuR;
+        if (labEyes2() && g_vr.have[1]) {
+            const float Dm = g_vr.distance > 0.1f ? g_vr.distance : 2.5f, Wm = g_vr.width > 0.1f ? g_vr.width : W;
+            menuQ.size = {Wm, Wm * g_vr.h / (float)g_vr.w};
+            menuR = menuQ;
+            menuQ.eyeVisibility = XR_EYE_VISIBILITY_LEFT;
+            menuR.eyeVisibility = XR_EYE_VISIBILITY_RIGHT;
+            menuR.subImage.swapchain = g_vr.sc[1];
+            const XrVector3f ol = qrot(rq, {-0.5f * g_vr.ipd, 0, -Dm}), orr = qrot(rq, {0.5f * g_vr.ipd, 0, -Dm});
+            menuQ.pose.position = {rp.x + ol.x, rp.y + ol.y, rp.z + ol.z};
+            menuR.pose.position = {rp.x + orr.x, rp.y + orr.y, rp.z + orr.z};
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuR;
+        } else
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&menuQ;
     }
     if (track && battle && show && g_vr.layerOk[0] && g_vr.layerOk[1] && g_vr.have[0] && g_vr.have[1]) {
         for (int e = 0; e < 2; ++e) {
@@ -3449,7 +3472,7 @@ struct ApiScreen {
     std::vector<XrSwapchainImageD3D11KHR> img;
     UINT w = 0, h = 0;
 };
-static ApiScreen g_apiFlat, g_apiHudSc;
+static ApiScreen g_apiFlat, g_apiFlatR, g_apiHudSc;
 // the picture into the screen's next image; false: not shown this frame
 // hud: 1 - the HUD's picture: notes and the page of keys are written into it; 2 - and the cross-hair is taken
 // out of it first, into its own image (vrCrossImage)
@@ -3852,10 +3875,26 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
             }
         }
     } else if (!end.stereo && end.flat && g_apiWanted && vrApiPut(g_apiFlat, ctx, end.flat, "menus")) {
-        // menus, loading, films: the game's picture as a screen 3 m away
-        const float dist = 3.0f, width = 3.6f;
-        vrApiQuad(hq[0], g_apiFlat, dist, width, width * (float)g_apiFlat.h / (float)g_apiFlat.w, false);
-        layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
+        if (end.flatR && vrApiPut(g_apiFlatR, ctx, end.flatR, "menus, the right eye")) {
+            // [vr] menu_3d: a picture for each eye, each on the screen its relief was made for - screen_width wide,
+            // screen_distance away, ipd_m apart, as on the mod's own way
+            const float dist = g_vr.distance > 0.1f ? g_vr.distance : 2.5f;
+            const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
+            const float height = width * (float)g_apiFlat.h / (float)g_apiFlat.w;
+            for (int e = 0; e < 2; ++e) {
+                XrCompositionLayerQuad &q = hq[e];
+                vrApiQuad(q, e ? g_apiFlatR : g_apiFlat, dist, width, height, false);
+                q.eyeVisibility = e ? XR_EYE_VISIBILITY_RIGHT : XR_EYE_VISIBILITY_LEFT;
+                const XrVector3f side = qrot(q.pose.orientation, XrVector3f{(e ? 0.5f : -0.5f) * g_vr.ipd, 0, 0});
+                q.pose.position = {q.pose.position.x + side.x, q.pose.position.y + side.y, q.pose.position.z + side.z};
+                layers[nl++] = (const XrCompositionLayerBaseHeader *)&q;
+            }
+        } else {
+            // menus, loading, films: the game's picture as a screen 3 m away
+            const float dist = 3.0f, width = 3.6f;
+            vrApiQuad(hq[0], g_apiFlat, dist, width, width * (float)g_apiFlat.h / (float)g_apiFlat.w, false);
+            layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
+        }
         recScreen(g_apiFlat.sc);
     }
     if (rec) recFrame(ctx, layers, nl); // what the headset is about to show, into the video

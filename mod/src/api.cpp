@@ -12,7 +12,7 @@
 
 #include "mod.h"
 
-bool g_apiMode, g_apiPaused;
+bool g_apiMode, g_apiPaused, g_apiMenu;
 static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
@@ -247,6 +247,13 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         end.hold = g_apiHold ? mcHoldStep(hold, battle, info->worldComplete != 0, (double)GetTickCount64()) : 0;
         end.dark = stereo && end.hold >= 1;
         end.flat = stereo ? nullptr : info->colour;
+        ID3D11Texture2D *relief[2] = {}; // ([vr] menu_3d: the menu's picture as a relief, one for each eye)
+        // (taken from the menu's own draws where the hooks for them are placed - the mech with depth, each stage in
+        // its own -; else from the finished picture)
+        if (end.flat && info->screen == MW4_MENU && labStaged(info->context, relief))
+            end.flat = relief[0], end.flatR = relief[1];
+        else if (end.flat && info->screen == MW4_MENU && labApi(info->context, info->colour, relief))
+            end.flat = relief[0], end.flatR = relief[1];
         end.hud = stereo && g_apiHudNow ? g_apiHud : nullptr;
         end.p00 = g_apiP00, end.p11 = g_apiP11;
         end.paused = info->screen == MW4_PAUSED;
@@ -258,6 +265,10 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
     memcpy(g_apiCamWas, g_apiCam, sizeof g_apiCamWas);
     g_apiHudNow = false;
     perfFrame(e2eTime());
+    if (g_labOn && g_imm) { // (the runtime writes a context's slots anew: the hooks for the menus in depth, kept up)
+        hookContext(g_imm, false, true);
+        hotpatchScan(g_imm);
+    }
     ++g_frame;
     static LONGLONG t0;
     static unsigned n, both;
@@ -279,12 +290,20 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
 
 static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, void *) {
     if (!info) return;
+    g_apiMenu = info->screen == MW4_MENU && !info->stereo;
+    RpOwn own; // (what the mod draws itself in here is no draw of a menu's: the hooks for the menus in depth pass it on)
     if (g_dbg && g_frame % 600 == 450) { // [debug] level=1: now and then a frame's phases in their order
         static LONGLONG t0;
         const LONGLONG now = perfNow();
         if (phase == MW4_FRAME_BEGIN) t0 = now;
         logf("api: frame %u: phase %d, eye %d, %.2f ms after the frame began (thread %lu)", g_frame, (int)phase, eye,
              (double)(now - t0) * 1000 / (double)perfFreq(), GetCurrentThreadId());
+    }
+    // (The runtime writes a context's slots anew about the frame's end, after the frame was handed over: the hooks
+    // for the menus in depth are put back as the next frame begins, before its first draw.)
+    if (phase == MW4_FRAME_BEGIN && g_labOn && g_imm) {
+        hookContext(g_imm, false, true);
+        hotpatchScan(g_imm);
     }
     if (phase == MW4_FRAME_BEGIN) {
         {
@@ -436,9 +455,9 @@ bool apiProbe() {
     g_apiHold = GetPrivateProfileIntW(L"vr", L"load_hold", 1, ini.c_str()) != 0;
     g_apiWater = GetPrivateProfileIntW(L"vr", L"water_both_eyes", 1, ini.c_str()) != 0;
     state = 1;
-    logf("api: mw4hook's interface, version %u, build '%s' - the renderer draws both eyes itself; no hooks of "
-         "Direct3D",
-         a->version, a->build ? a->build : "");
+    logf("api: mw4hook's interface, version %u, build '%s' - the renderer draws both eyes itself; %s",
+         a->version, a->build ? a->build : "",
+         g_labOn ? "of Direct3D only what the menus in depth need is hooked ([vr] menu_3d)" : "no hooks of Direct3D");
     logf("api: the host %s a far distance of the client's", g_apiFar ? "takes" : "does not take");
     return true;
 }

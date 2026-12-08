@@ -293,6 +293,12 @@ static void STDMETHODCALLTYPE H_DispatchIndirect(ID3D11DeviceContext *c, ID3D11B
 HRESULT STDMETHODCALLTYPE H_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, D3D11_MAP t, UINT fl,
                                 D3D11_MAPPED_SUBRESOURCE *m) {
     HRESULT hr;
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone - what a menu writes into a constant buffer)
+        hr = ORIG(PFN_Map, c, VT_Ctx_Map)(c, r, sub, t, fl, m);
+        if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && labMenu() && (void *)c == (void *)g_imm && cbSize(r))
+            ctxOf(c)->mapped[r] = m->pData;
+        return hr;
+    }
     {
         PerfScope perf(PF_MAP);
         hr = ORIG(PFN_Map, c, VT_Ctx_Map)(c, r, sub, t, fl, m);
@@ -313,6 +319,18 @@ HRESULT STDMETHODCALLTYPE H_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT 
     return hr;
 }
 void STDMETHODCALLTYPE H_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub) {
+    if (g_apiMode) {
+        if ((void *)c == (void *)g_imm) {
+            CtxState *s = ctxOf(c);
+            auto it = s->mapped.find(r);
+            if (it != s->mapped.end()) {
+                labCbData(r, it->second, cbSize(r));
+                s->mapped.erase(it);
+            }
+        }
+        ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, r, sub);
+        return;
+    }
     if ((void *)c == (void *)g_imm) {
         rpUnmapping(r, sub);
         if (rpRingUnmap(r)) return;
@@ -327,6 +345,7 @@ void STDMETHODCALLTYPE H_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT s
         if (kind && t == D3D11_MAP_WRITE_DISCARD) eyeLayoutFrom(kind, (const uint8_t *)it->second, sz);
         if (sz == 48 && t == D3D11_MAP_WRITE_DISCARD) frameCbSeen(r, it->second);
         if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) rpCbData(r, it->second, sz);
+        if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) labCbData(r, it->second, sz);
         if (g_cap) snapshot(r, it->second, 0, 0);
         s->mapped.erase(it);
         s->mapType.erase(r);
@@ -368,14 +387,22 @@ const char *g_slName[SL_N] = {"Draw",
                               "ClearUnorderedAccessViewFloat",
                               "CopyResource",
                               "CopySubresourceRegion",
-                              "GenerateMips"};
+                              "GenerateMips",
+                              "Map",
+                              "Unmap",
+                              "VSSetShader"};
 
 // what an UpdateSubresource writes (the data itself is passed on as it is)
 void updateCommon(ID3D11Resource *r, const D3D11_BOX *box, const void *&src) {
     if (!src) return;
     UINT csz = cbSize(r);
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone)
+        if (csz && !box && labMenu()) labCbData(r, src, csz);
+        return;
+    }
     if (csz == 48 && !box) frameCbSeen(r, src);
     if (csz && !box) rpCbData(r, src, csz);
+    if (csz && !box) labCbData(r, src, csz);
     int kind = eyeKind(csz);
     if (kind && !box)
         eyeLayoutFrom(kind, (const uint8_t *)src, csz);

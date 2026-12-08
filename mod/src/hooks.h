@@ -48,6 +48,11 @@ enum {
     SL_COPYRES,
     SL_COPYREG,
     SL_GENMIPS,
+    // (with mw4hook's interface alone, for the menus in depth: the runtime writes these slots of the context anew in
+    // the middle of a frame there, so a hook in the slot is gone when a menu's draws come)
+    SL_MAP,
+    SL_UNMAP,
+    SL_VSSET,
     SL_N
 };
 enum { HP_VARS = 4 };

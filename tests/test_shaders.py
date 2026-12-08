@@ -23,10 +23,15 @@ def read(name):
 
 
 def hlsl_in(name):
-    """the text between R"HLSL( and )HLSL" of a source file"""
-    parts = re.findall(r'R"HLSL\((.*?)\)HLSL"', read(name), re.S)
-    assert len(parts) == 1, name
-    return parts[0]
+    """the text between R"HLSL( and )HLSL" of a source file. A long text is written in parts that follow one
+    another (a string of the compiler's is 16380 bytes at most), with nothing but comments between them: the
+    compiler makes one string of them, and so does this"""
+    text = read(name)
+    parts = list(re.finditer(r'R"HLSL\((.*?)\)HLSL"', text, re.S))
+    assert parts, name
+    for a, b in zip(parts, parts[1:]):  # one text, not two that stand in the same file
+        assert not re.sub(r'//.*', '', text[a.end():b.start()]).strip(), name
+    return ''.join(m.group(1) for m in parts)
 
 
 def compile_calls():
@@ -45,7 +50,8 @@ class Sources(unittest.TestCase):
 
     def test_every_compile_call_is_known(self):
         self.assertEqual(sorted(compile_calls()), [('g_crHlsl', 'ps_cross', 'ps_5_0'), ('g_crHlsl', 'ps_menu', 'ps_5_0'), ('g_crHlsl', 'ps_rest', 'ps_5_0'), ('g_crHlsl', 'vs', 'vs_5_0'),
-                                                 ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),
+                                                 ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_labHlsl', 'ps', 'ps_5_0'), ('g_labHlsl', 'ps_back', 'ps_5_0'), ('g_labHlsl', 'ps_front', 'ps_5_0'), ('g_labHlsl', 'ps_pointer', 'ps_5_0'),
+                                                 ('g_labHlsl', 'ps_relief', 'ps_5_0'), ('g_labHlsl', 'ps_stands', 'ps_5_0'), ('g_labHlsl', 'vs', 'vs_5_0'), ('g_labHlsl', 'vs_relief', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),
                                                  ('g_maskHlsl', 'ps', 'ps_5_0'), ('g_maskHlsl', 'ps_arm', 'ps_5_0'), ('g_maskHlsl', 'ps_move', 'ps_5_0'), ('g_maskHlsl', 'ps_mv', 'ps_5_0'),
                                                  ('g_maskHlsl', 'ps_obj', 'ps_5_0'),
                                                  ('g_maskHlsl', 'vs', 'vs_5_0'), ('g_maskHlsl', 'vs_arm', 'vs_5_0'), ('g_maskHlsl', 'vs_obj', 'vs_5_0'),
@@ -55,7 +61,7 @@ class Sources(unittest.TestCase):
 
 @unittest.skipUnless(FXC and os.path.exists(FXC), 'no fxc.exe (Windows SDK)')
 class Compile(unittest.TestCase):
-    TEXTS = {'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp'}
+    TEXTS = {'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_labHlsl': 'lab.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp'}
 
     def test_all(self):
         for var, entry, target in compile_calls():
