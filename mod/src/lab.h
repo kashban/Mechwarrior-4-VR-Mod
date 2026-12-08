@@ -4,7 +4,8 @@
 
 #include <functional>
 
-// [vr] menu_3d: 1 = the MechLab's mech is drawn for each eye and stands in the menu's screen with depth (a trial).
+// [vr] menu_3d: 1 (as it comes) = the MechLab's mech is drawn for each eye and stands in the menu's screen with
+// depth; 0 = the menus flat.
 // With mw4hook's interface ([vr] api=1) too: the interface hands a menu over as one finished picture, so the
 // menu's draws are taken by the mod's hooks there as on its own way - those hooks alone (main.cpp, hookContext).
 extern int g_labOn;

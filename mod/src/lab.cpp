@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------------------------
-// The MechLab's mech in depth (a trial): [vr] menu_3d=1, on the mod's own way ([vr] api=0). With mw4hook's
+// The MechLab's mech in depth: [vr] menu_3d=1 (as it comes; 0 = off), on the mod's own way ([vr] api=0). With mw4hook's
 // interface ([vr] api=1) a menu is a relief too, of its whole picture (labApi below); the mech stays flat there.
 //
 // A menu is one flat picture, the same for both eyes. The MechLab's turning mech is no picture, though: the
@@ -75,7 +75,7 @@ static ID3D11BlendState *g_labHalf;
 
 void labReadIni() {
     const std::wstring ini = g_dir + L"mw4vr.ini";
-    g_labOn = GetPrivateProfileIntW(L"vr", L"menu_3d", 0, ini.c_str());
+    g_labOn = GetPrivateProfileIntW(L"vr", L"menu_3d", 1, ini.c_str());
     wchar_t b[64];
     GetPrivateProfileStringW(L"vr", L"menu_3d_depth", L"1.0", b, 64, ini.c_str());
     g_labDepth = (float)_wtof(b);
