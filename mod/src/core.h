@@ -556,6 +556,14 @@ static inline void mcTurnFit(float mon, float part, float deg, float *m) {
     m[2] = -mon * s / k, m[3] = c / k;
 }
 
+// A part fitted by mcTurnFit (m) that is to hang at the top of its own picture rather than in the middle: how far
+// the part's v (about its middle) is moved - the picture's upper edge lies on the monitor's edge it looks to, what
+// is left free lies below it. A picture turned by other than quarter turns stays in the middle (0).
+static inline float mcTurnTop(const float *m) {
+    if (fabsf(m[2]) > 1e-4f && fabsf(m[3]) > 1e-4f) return 0;
+    return fmaxf(0.5f * (fabsf(m[2]) + fabsf(m[3])) - 0.5f, 0.0f);
+}
+
 // The eye's place in a mesh drawn with m (3 rows of 4, mesh -> view: a rotation times the size s, then a shift)
 static inline void mcEyeInMesh(const float *m, float s, float *eye) {
     for (int j = 0; j < 3; ++j) eye[j] = -(m[j] * m[3] + m[4 + j] * m[7] + m[8 + j] * m[11]) / (s * s);

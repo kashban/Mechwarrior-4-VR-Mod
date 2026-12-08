@@ -684,6 +684,15 @@ static void testTurnFit() {
           nearly(m[3], 0, e)); // the monitor's top is the part's right
     mcTurnFit(2, 0.5f, -90, m);
     CHECK(nearly(m[0], 0, e) && nearly(m[1], -1, e) && nearly(m[2], 1, e) && nearly(m[3], 0, e));
+    CHECK(nearly(mcTurnTop(m), 0, e)); // (the monitor's top is the part's left: nothing free above or below it)
+    mcTurnFit(2, 4, 0, m); // hung at the top: the bars above and below are one bar below
+    CHECK(nearly(mcTurnTop(m), 0.5f, e) && nearly(-0.5f * m[3] + mcTurnTop(m), -0.5f, e));
+    mcTurnFit(2, 0.5f, 0, m); // its height fills: nothing to move
+    CHECK(nearly(mcTurnTop(m), 0, e));
+    mcTurnFit(3, 0.5f, 90, m); // a quarter turn: the picture's top lies on the monitor's side, what is free beyond
+    CHECK(nearly(mcTurnTop(m), 0.25f, e) && nearly(0.5f * m[2] + mcTurnTop(m), -0.5f, e));
+    mcTurnFit(2, 1.5f, 30, m); // askew: stays in the middle
+    CHECK(mcTurnTop(m) == 0);
     mcTurnFit(2, 4, 180, m); // upside down
     CHECK(nearly(m[0], -1, e) && nearly(m[1], 0, e) && nearly(m[2], 0, e) && nearly(m[3], -2, e));
     mcTurnFit(3, 0.5f, 90, m); // a quarter turn, the monitor wider than the part is tall: the monitor's height limits

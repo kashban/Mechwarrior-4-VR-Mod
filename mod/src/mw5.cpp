@@ -163,6 +163,7 @@ cbuffer C : register(b13) {
     float4 rot2;          // as rot, for the second part
     float4 eye;           // xyz: the eye in the mesh; w > 0: painted metal, as strongly
     float4 pnt;           // x: how much of the paint is worn off; yz: the view's middle off the eye's axis (clip x, y for z = 1)
+                          // w: a monitor's part moved down by this much of its height (a list hangs at the top)
     float4 env[6];        // the world's light from the mesh's right, left, above, below, ahead, behind (rgb, as the
                           // picture has it); [0].w: how much of it is used (0: none), [1].w: the least light
     float4 key;           // xyz: towards the brightest place of the picture (mesh space); w: how much it stands out
@@ -204,14 +205,16 @@ float4 ps(VSOut i) : SV_Target {
     if (par.w > 0) { // a monitor: its part of the HUD image, whole, on black
         float4 r = scr;
         float4 f = rot;
+        float down = pnt.w;
         if (alt.z > alt.x) {
             float4 t = th.SampleLevel(sm, alt2.zw, 0);
             if (max(max(t.r, t.g), max(t.b, t.a)) > 0.02) {
                 r = alt;
                 f = rot2;
+                down = 0;
             }
         }
-        float2 q = float2(dot(i.uv - 0.5, f.xy), dot(i.uv - 0.5, f.zw));
+        float2 q = float2(dot(i.uv - 0.5, f.xy), dot(i.uv - 0.5, f.zw) + down);
         float3 h = 0;
         float2 uv = lerp(r.xy, r.zw, q + 0.5);
         bool hole = alt2.x > scr2.x && uv.x > scr2.x && uv.x < alt2.x && uv.y > scr2.y && uv.y < alt2.y;
@@ -1659,6 +1662,10 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
                 cb[28] = r[0] * ku, cb[29] = r[1], cb[30] = (have ? r[2] : r[0]) * ku, cb[31] = r[3];
                 cb[34] = g_m5ScreenGain, cb[35] = g_m5RedBoost;
                 mcTurnFit(g.aspect, ar, g_m5Turn[g.screen - 1], cb + 44);
+                // the weapon list hangs at the monitor's top: it grows downwards, its head stays where it is
+                const float *wp = g_m5Part[4];
+                const bool list = have && mcHolds(r, g_m5WeaponsColumn, 0.5f * (wp[1] + wp[3]));
+                cb[59] = list ? mcTurnTop(cb + 44) : 0;
                 float a[6];
                 mw5AltNow(g.screen - 1, a);
                 bool haveA = have && a[2] > a[0] && a[3] > a[1];
@@ -1675,7 +1682,7 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
             c->PSSetShaderResources(0, 4, sv);
             draw(c, g.nIdx, 0, 0);
             if (scr) {
-                cb[27] = 0;
+                cb[27] = 0, cb[59] = 0;
                 put();
             }
         }
