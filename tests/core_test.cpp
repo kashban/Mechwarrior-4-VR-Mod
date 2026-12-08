@@ -684,6 +684,15 @@ static void testTurnFit() {
           nearly(m[3], 0, e)); // the monitor's top is the part's right
     mcTurnFit(2, 0.5f, -90, m);
     CHECK(nearly(m[0], 0, e) && nearly(m[1], -1, e) && nearly(m[2], 1, e) && nearly(m[3], 0, e));
+    CHECK(nearly(mcTurnTop(m), 0, e)); // (the monitor's top is the part's left: nothing free above or below it)
+    mcTurnFit(2, 4, 0, m); // hung at the top: the bars above and below are one bar below
+    CHECK(nearly(mcTurnTop(m), 0.5f, e) && nearly(-0.5f * m[3] + mcTurnTop(m), -0.5f, e));
+    mcTurnFit(2, 0.5f, 0, m); // its height fills: nothing to move
+    CHECK(nearly(mcTurnTop(m), 0, e));
+    mcTurnFit(3, 0.5f, 90, m); // a quarter turn: the picture's top lies on the monitor's side, what is free beyond
+    CHECK(nearly(mcTurnTop(m), 0.25f, e) && nearly(0.5f * m[2] + mcTurnTop(m), -0.5f, e));
+    mcTurnFit(2, 1.5f, 30, m); // askew: stays in the middle
+    CHECK(mcTurnTop(m) == 0);
     mcTurnFit(2, 4, 180, m); // upside down
     CHECK(nearly(m[0], -1, e) && nearly(m[1], 0, e) && nearly(m[2], 0, e) && nearly(m[3], -2, e));
     mcTurnFit(3, 0.5f, 90, m); // a quarter turn, the monitor wider than the part is tall: the monitor's height limits
@@ -1748,6 +1757,42 @@ static void testAltBottom() {
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
 }
 
+static void testListBottom() {
+    // the weapon list on a monitor: the part as it comes ends where the list drawn ends
+    const float def[4] = {0.716f, 0, 1.0f, 0.124f}, hand[4] = {0.716f, 0, 1.0f, 0.224f};
+    const float moved[4] = {0.726f, 0, 1.01f, 0.124f}, near_[4] = {0.7165f, 0.001f, 0.9995f, 0.1235f};
+    CHECK(mcRectIs(def, def) && mcRectIs(near_, def));
+    CHECK(!mcRectIs(hand, def) && !mcRectIs(moved, def));
+    CHECK(mcListBottom(def, def, 0.208f, 0.435f) == 0.208f);   // nine weapons: longer
+    CHECK(mcListBottom(near_, def, 0.208f, 0.435f) == 0.208f); // (as written to a file and read again)
+    CHECK(mcListBottom(def, def, 0.100f, 0.435f) == 0.100f);   // three: shorter
+    CHECK(mcListBottom(def, def, 0, 0.435f) == 0.124f);        // no list found: as set
+    CHECK(mcListBottom(def, def, 0.9f, 0.435f) == 0.435f);     // no further than the most
+    CHECK(fabsf(mcListBottom(def, def, 0.03f, 0.435f) - 0.072f) < 1e-6f); // not above the part's middle
+    CHECK(mcListBottom(hand, def, 0.3f, 0.435f) == 0.224f);    // set by hand: stays
+    CHECK(mcListBottom(hand, def, 0.1f, 0.435f) == 0.224f);
+    CHECK(mcListBottom(moved, def, 0.3f, 0.435f) == 0.124f);
+    // its end as shown: longer at once, shorter after the same end was found some times running
+    float cand = 0;
+    int count = 0;
+    CHECK(mcListSettle(0, 0, &cand, &count, 3) == 0);           // nothing yet
+    CHECK(mcListSettle(0, 0.2f, &cand, &count, 3) == 0.2f);     // the first: at once
+    CHECK(mcListSettle(0.2f, 0.202f, &cand, &count, 3) == 0.2f); // (a row's breadth: the same)
+    CHECK(mcListSettle(0.2f, 0.198f, &cand, &count, 3) == 0.2f);
+    CHECK(mcListSettle(0.2f, 0.3f, &cand, &count, 3) == 0.3f);  // longer: at once
+    CHECK(mcListSettle(0.3f, 0, &cand, &count, 3) == 0.3f);     // no list in the picture: as it was
+    CHECK(mcListSettle(0.3f, 0.1f, &cand, &count, 3) == 0.3f);  // shorter: not yet
+    CHECK(mcListSettle(0.3f, 0.1f, &cand, &count, 3) == 0.3f);
+    CHECK(mcListSettle(0.3f, 0.1f, &cand, &count, 3) == 0.1f);  // the third time
+    CHECK(count == 0);
+    CHECK(mcListSettle(0.3f, 0.1f, &cand, &count, 3) == 0.3f);  // a row that blinks: counted anew
+    CHECK(mcListSettle(0.3f, 0.3f, &cand, &count, 3) == 0.3f && count == 0);
+    CHECK(mcListSettle(0.3f, 0.1f, &cand, &count, 3) == 0.3f);
+    CHECK(mcListSettle(0.3f, 0.2f, &cand, &count, 3) == 0.3f && count == 1); // another end: counted anew
+    CHECK(mcListSettle(0.3f, 0.2f, &cand, &count, 3) == 0.3f);
+    CHECK(mcListSettle(0.3f, 0.2f, &cand, &count, 3) == 0.2f);
+}
+
 static void testHangs() {
     // what hangs below a part: the rows that hold something from the part's edge on, short gaps passed over
     unsigned char c[1024] = {};
@@ -2414,7 +2459,7 @@ static void testTurn() {
 int main() {
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();
