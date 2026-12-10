@@ -72,7 +72,9 @@ Texture2D hist : register(t1); // what the frames before came to
 Texture2D mot : register(t2);  // xy: a pixel's place in this frame less its place in the last, parts of the picture
 Texture2D<float> dep : register(t3);
 cbuffer P : register(b0) {
-    float4 g_p; // x: this frame's least share; y: 1 = nearer is a larger depth; z: 1 = the depth is told
+    float4 g_p; // x: this frame's least share; y: 1 = nearer is a larger depth; z: 1 = the depth is told;
+                // w: how much the mixed picture is sharpened
+    float4 g_q; // x: the game's own cockpit is nearer than this depth (0: none in the picture)
 };
 // bright things brought into 0..1 and back: mixed as they are, one glint outweighs all its neighbours
 float3 squash(float3 c) {
@@ -111,6 +113,11 @@ float4 ps_time(float4 pos : SV_Position) : SV_Target {
     const float2 size = float2(w, h);
     const int2 ip = int2(pos.xy), last = int2(size) - 1;
     const float4 now = t.Load(int3(ip, 0));
+    // the game's own cockpit goes with the head, not with the world its way is told of: the frame alone
+    if (g_p.z > 0.5 && g_q.x > 0) {
+        const float zc = dep.Load(int3(ip, 0));
+        if (g_p.y > 0.5 ? zc > g_q.x : zc < g_q.x) return now;
+    }
     const float3 c = squash(now.rgb);
     // what the neighbours show now
     float3 lo = c, hi = c;
@@ -138,6 +145,24 @@ float4 ps_time(float4 pos : SV_Position) : SV_Target {
     // what goes fast across the picture takes more of the new frame: its old picture is a little off anyway
     const float share = lerp(g_p.x, max(g_p.x, 0.3), saturate(length(way * size) / 40));
     return float4(widen(lerp(o, c, share)), now.a);
+}
+// The mixed picture on its way back into the renderer's: each pixel pushed away from the mean of the four beside
+// it, as far as the five of them reach and no further - what the mixing softened is firm again, and no rim gets a
+// halo. (t is the mixed picture here. What is kept for the next frame stays as mixed: sharpened again frame after
+// frame it would grow ridges.)
+float4 ps_sharp(float4 pos : SV_Position) : SV_Target {
+    float w, h;
+    t.GetDimensions(w, h);
+    const int2 ip = int2(pos.xy), last = int2(w, h) - 1;
+    const float4 m = t.Load(int3(ip, 0));
+    const float3 c = squash(m.rgb);
+    static const int2 cross[4] = {int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1)};
+    float3 lo = c, hi = c, sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float3 n = squash(t.Load(int3(clamp(ip + cross[i], 0, last), 0)).rgb);
+        lo = min(lo, n), hi = max(hi, n), sum += n;
+    }
+    return float4(widen(clamp(c + g_p.w * (c - 0.25 * sum), lo, hi)), m.a);
 }
 )HLSL";
 
@@ -406,17 +431,21 @@ void aaApply(ID3D11DeviceContext *c, ID3D11Texture2D *tex) {
 // or a way that is wrong, cannot bring in a colour the picture does not have there. A small share of the new
 // frame is added (temporal_aa_share): the less, the calmer and the softer.
 //
-// It is done in linear light before the renderer's own work on the picture (its tone curve, the HUD), on the
-// picture with our cockpit in it. The cockpit has no way of its own in the renderer's motion: it is taken along
-// by the world's behind it, which is right for a head that turns and near enough for one that shifts.
+// It is done in linear light before the renderer's own work on the picture (its tone curve, the HUD) and before
+// our cockpit is drawn into it: the cockpit and its monitors have no way of their own in the renderer's motion,
+// and mixed along the world's behind them they smear as the mech walks. The game's own cockpit, where that is the
+// one drawn, is known by its depth and left as the frame has it. The edge filter is what smooths a cockpit.
+//
+// Mixing softens: every frame the old picture is read between its pixels. So the mixed picture is sharpened on its
+// way back into the renderer's (temporal_aa_sharpen, 0 = not at all).
 
 
 static int g_taOn = 1;
-static float g_taShare = 0.1f;
+static float g_taShare = 0.1f, g_taSharp = 0.5f;
 static int g_taGfx; // 0: not made yet, 1: ready, -1: failed
-static ID3D11PixelShader *g_taPS;
+static ID3D11PixelShader *g_taPS, *g_taSharpPS;
 static ID3D11Buffer *g_taCb;
-static float g_taCbIs[4] = {-1, -1, -1, -1};
+static float g_taCbIs[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
 struct TaEye {
     ID3D11Texture2D *tex[2] = {}; // the picture the frames came to: the last one's, and the one being made
     ID3D11ShaderResourceView *srv[2] = {};
@@ -437,13 +466,16 @@ static void taReadIni(const wchar_t *ini) {
     GetPrivateProfileStringW(L"vr", L"temporal_aa_share", L"0.1", b, 32, ini);
     float share = (float)_wtof(b);
     share = share < 0.02f ? 0.02f : share > 1 ? 1 : share;
+    GetPrivateProfileStringW(L"vr", L"temporal_aa_sharpen", L"0.5", b, 32, ini);
+    float sharp = (float)_wtof(b);
+    sharp = sharp < 0 ? 0 : sharp > 2 ? 2 : sharp;
     static int toldOn = -1;
-    static float toldShare = -1;
-    if (toldOn != on || toldShare != share)
-        logf("aa: temporal_aa=%d, a new frame's share %.2f (each eye's picture is %s)", on, share,
-             on ? "mixed with its frames before" : "the frame alone");
-    toldOn = on, toldShare = share;
-    g_taOn = on, g_taShare = share;
+    static float toldShare = -1, toldSharp = -1;
+    if (toldOn != on || toldShare != share || toldSharp != sharp)
+        logf("aa: temporal_aa=%d, a new frame's share %.2f, sharpened by %.2f (each eye's picture is %s)", on, share,
+             sharp, on ? "mixed with its frames before" : "the frame alone");
+    toldOn = on, toldShare = share, toldSharp = sharp;
+    g_taOn = on, g_taShare = share, g_taSharp = sharp;
 }
 
 static bool taGfxCreate() {
@@ -459,15 +491,27 @@ static bool taGfxCreate() {
              err ? (const char *)err->GetBufferPointer() : "");
     if (err) err->Release();
     if (FAILED(hr) || !code) return false;
-    const bool ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+    bool ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
         g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_taPS));
+    code->Release();
+    if (!ok) return false;
+    code = nullptr, err = nullptr;
+    const HRESULT hs = g_compile(g_aaHlsl, sizeof(g_aaHlsl) - 1, "aa", nullptr, nullptr, "ps_sharp", "ps_5_0", 1 << 15,
+                                 0, &code, &err);
+    if (FAILED(hs) || !code)
+        logf("aa: the sharpening shader failed to compile (0x%08lx): %s", hs,
+             err ? (const char *)err->GetBufferPointer() : "");
+    if (err) err->Release();
+    if (FAILED(hs) || !code) return false;
+    ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+        g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_taSharpPS));
     code->Release();
     return ok;
 }
 
 // the shader's numbers: a buffer made anew when they change (they do when a setting does)
-static bool taNumbers(float share, bool reversed, bool depth) {
-    const float v[4] = {share, reversed ? 1.0f : 0.0f, depth ? 1.0f : 0.0f, 0};
+static bool taNumbers(float share, bool reversed, bool depth, float sharp, float cockpit) {
+    const float v[8] = {share, reversed ? 1.0f : 0.0f, depth ? 1.0f : 0.0f, sharp, cockpit, 0, 0, 0};
     if (g_taCb && !memcmp(v, g_taCbIs, sizeof v)) return true;
     if (g_taCb) g_taCb->Release();
     g_taCb = nullptr;
@@ -529,7 +573,8 @@ static bool taPictures(TaEye &t, const D3D11_TEXTURE2D_DESC &d) {
     return true;
 }
 
-void aaTemporal(const MW4FrameInfo *info, int eye) {
+// cockpitDepth: the game's own cockpit is what is nearer than this depth (0: none of it in the picture)
+void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     if (!g_taOn || g_taGfx < 0 || eye < 0 || eye > 1 || !info || !g_dev) return;
     ID3D11DeviceContext *c = info->context;
     if (!c || !info->colour || !info->motion || info->screen != MW4_BATTLE) return;
@@ -547,7 +592,8 @@ void aaTemporal(const MW4FrameInfo *info, int eye) {
     ID3D11ShaderResourceView *motion = taViewOf(info->motion, t.motion, t.motionSrv);
     const bool whole = info->arraySlice == 0 && info->width == d.Width && info->height == d.Height;
     const bool ok = colour && motion && whole && taPictures(t, d) &&
-                    taNumbers(g_taShare, info->reversedDepth != 0, info->depthSrv != nullptr);
+                    taNumbers(g_taShare, info->reversedDepth != 0, info->depthSrv != nullptr, g_taSharp,
+                              cockpitDepth);
     if (g_taTold < 2 && (!ok || g_taTold == eye)) {
         g_taTold = ok ? g_taTold + 1 : 2;
         logf("aa: eye %d's picture before the renderer's own work on it: %ux%u of %ux%u, format %d, slice %u%s", eye,
@@ -575,7 +621,18 @@ void aaTemporal(const MW4FrameInfo *info, int eye) {
     ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
     c->PSSetShaderResources(0, 4, in);
     aaDraw(c, 3);
+    // back into the renderer's picture: sharpened, or as it is
+    const bool sharp = g_taSharp > 0 && info->colourRtv;
+    if (sharp) {
+        ID3D11ShaderResourceView *none[4] = {};
+        ID3D11RenderTargetView *rtv = info->colourRtv;
+        c->PSSetShaderResources(0, 4, none); // (a picture bound to be read cannot be drawn into)
+        ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv, nullptr);
+        c->PSSetShaderResources(0, 1, &t.srv[to]);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_taSharpPS, nullptr, 0);
+        aaDraw(c, 3);
+    }
     st.end(c);
-    c->CopySubresourceRegion(info->colour, 0, 0, 0, 0, t.tex[to], 0, nullptr);
+    if (!sharp) c->CopySubresourceRegion(info->colour, 0, 0, 0, 0, t.tex[to], 0, nullptr);
     t.at = to, t.frame = g_frame;
 }

@@ -20,11 +20,14 @@ edge_aa=1
 ; 1 = each eye's picture is mixed with what that eye's frames before came to (with MW4Engine's interface for VR
 ; only): every pixel looks where it was a frame ago - the renderer tells its way - and takes the old picture
 ; there, held to what its neighbours show now. Leaves, grass and what is thinner than a pixel flicker less; the
-; picture gets a little softer, most where things move. temporal_aa_share: the new frame's share, 0.02 .. 1 -
-; less is calmer and softer, more is sharper and flickers more; 1 = the frame alone. 0 = off. Both read again
-; while the game runs
+; mixing softens the picture, so it is sharpened afterwards. The cockpit is left out (the edge filter smooths
+; it). temporal_aa_share: the new frame's share, 0.02 .. 1 - less is calmer and softer, more is sharper and
+; flickers more; 1 = the frame alone. temporal_aa_sharpen: how much the mixed picture is sharpened, 0 .. 2 -
+; 0 = not at all, more is crisper and brings some flicker back. temporal_aa=0 = off. All read again while the
+; game runs
 temporal_aa=1
 temporal_aa_share=0.1
+temporal_aa_sharpen=0.5
 ; A video of both eyes (Ctrl+F5 begins and ends it; mw4vr_videos\, see the readme). Read when a video begins:
 ; pictures a second, by the clock on the wall (10 .. 120)
 rec_fps=60

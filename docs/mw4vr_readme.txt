@@ -206,7 +206,7 @@ The window stops responding at the start, with Meta Quest Link     mw4vr.log end
 The picture is one frame late or smeared      taa=0 in mw4hook.ini.
 Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them, temporal_aa=1 calms leaves,
                               grass and what is thinner than a pixel (both on as the mod comes). Too soft:
-                              a larger temporal_aa_share (0.2), or temporal_aa=0.
+                              a larger temporal_aa_sharpen (1) or temporal_aa_share (0.2), or temporal_aa=0.
 Edges double as the mech turns                The game makes fewer pictures than the headset shows, and
                               world_turn is 0 in mw4vr.ini (a file from v11.99 or v11.100 has that):
                               set world_turn=1 - the mod carries the picture on between the game's
@@ -469,7 +469,7 @@ Fenster reagiert beim Start nicht mehr, mit Meta Quest Link       mw4vr.log ende
 Bild hängt ein Bild nach oder schmiert        taa=0 in mw4hook.ini.
 Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie, temporal_aa=1 beruhigt Laub, Gras
                               und was dünner ist als ein Pixel (beides an, so kommt der Mod). Zu weich:
-                              temporal_aa_share größer (0.2) oder temporal_aa=0.
+                              temporal_aa_sharpen (1) oder temporal_aa_share (0.2) größer, oder temporal_aa=0.
 Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, als das Headset zeigt, und
                               world_turn steht in mw4vr.ini auf 0 (so in einer Datei aus v11.99
                               oder v11.100): world_turn=1 setzen - der Mod führt das Bild zwischen

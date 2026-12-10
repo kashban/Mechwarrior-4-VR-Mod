@@ -49,7 +49,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(hlsl_in('eye_tl_vs.h').strip(), read('eye_tl_vs.hlsl').strip())
 
     def test_every_compile_call_is_known(self):
-        self.assertEqual(sorted(compile_calls()), [('g_aaHlsl', 'ps', 'ps_5_0'), ('g_aaHlsl', 'ps_lin', 'ps_5_0'), ('g_aaHlsl', 'ps_time', 'ps_5_0'), ('g_aaHlsl', 'vs', 'vs_5_0'),
+        self.assertEqual(sorted(compile_calls()), [('g_aaHlsl', 'ps', 'ps_5_0'), ('g_aaHlsl', 'ps_lin', 'ps_5_0'), ('g_aaHlsl', 'ps_sharp', 'ps_5_0'), ('g_aaHlsl', 'ps_time', 'ps_5_0'), ('g_aaHlsl', 'vs', 'vs_5_0'),
                                                  ('g_crHlsl', 'ps_cross', 'ps_5_0'), ('g_crHlsl', 'ps_menu', 'ps_5_0'), ('g_crHlsl', 'ps_rest', 'ps_5_0'), ('g_crHlsl', 'vs', 'vs_5_0'),
                                                  ('g_eyeTlHlsl', 'main', 'vs_5_0'), ('g_labHlsl', 'ps', 'ps_5_0'), ('g_labHlsl', 'ps_back', 'ps_5_0'), ('g_labHlsl', 'ps_front', 'ps_5_0'), ('g_labHlsl', 'ps_pointer', 'ps_5_0'),
                                                  ('g_labHlsl', 'ps_relief', 'ps_5_0'), ('g_labHlsl', 'ps_stands', 'ps_5_0'), ('g_labHlsl', 'vs', 'vs_5_0'), ('g_labHlsl', 'vs_relief', 'vs_5_0'), ('g_m5Hlsl', 'ps', 'ps_5_0'), ('g_m5Hlsl', 'vs', 'vs_5_0'),

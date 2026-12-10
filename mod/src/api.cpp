@@ -390,6 +390,14 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
                 }
             }
         }
+        // the world's picture is whole: mixed with its frames before (aa.cpp) - before our cockpit, which has no
+        // way of its own in the renderer's motion. The game's own cockpit is told by its depth (as mask.cpp does).
+        if (eye == 0 || eye == 1) {
+            const float nearD = info->viewNearDistance > 0 ? info->viewNearDistance : 0.1f;
+            const bool own = (!known || info->cockpitView) && !mw5Active() && maskRange() > nearD;
+            const float edge = nearD / maskRange();
+            aaTemporal(info, eye, !own ? 0 : info->reversedDepth ? edge : 1 - edge);
+        }
         // (ours only where the game has its own: not in the view from outside)
         if ((eye == 0 || eye == 1) && (!known || info->cockpitView)) mw5DrawApi(info->context, eye, info);
         // [vr] world_turn: the eye's mask - what is the cockpit, how far the world is - from the depth as it is now
@@ -409,8 +417,6 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
                          g_vr.eyeW, g_vr.eyeH, info->motion,
                          info->size >= offsetof(MW4FrameInfo, jitterPixels) ? info->worldToClip : nullptr);
         }
-        // the eye's picture is whole, our cockpit in it: mixed with its frames before (aa.cpp)
-        if (eye == 0 || eye == 1) aaTemporal(info, eye);
     } else if (phase == MW4_EYE_DONE) {
         g_perfEye = eye == 0 ? 1 : -1;
         if (g_perfOn && (eye == 0 || eye == 1)) { // (the left eye's time holds what is made once for both)
