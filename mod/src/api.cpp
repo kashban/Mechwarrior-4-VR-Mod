@@ -409,6 +409,8 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
                          g_vr.eyeW, g_vr.eyeH, info->motion,
                          info->size >= offsetof(MW4FrameInfo, jitterPixels) ? info->worldToClip : nullptr);
         }
+        // the eye's picture is whole, our cockpit in it: mixed with its frames before (aa.cpp)
+        if (eye == 0 || eye == 1) aaTemporal(info, eye);
     } else if (phase == MW4_EYE_DONE) {
         g_perfEye = eye == 0 ? 1 : -1;
         if (g_perfOn && (eye == 0 || eye == 1)) { // (the left eye's time holds what is made once for both)

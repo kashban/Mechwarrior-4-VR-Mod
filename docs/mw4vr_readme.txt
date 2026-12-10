@@ -204,9 +204,9 @@ The window stops responding at the start, with Meta Quest Link     mw4vr.log end
                               SteamVR instead - the Steam Link app in the headset, and in SteamVR's
                               settings: OpenXR, set SteamVR as the OpenXR runtime - or Virtual Desktop.
 The picture is one frame late or smeared      taa=0 in mw4hook.ini.
-Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them (on as the mod comes). What is
-                              thinner than a pixel - far leaves, wires - still flickers: a higher render_height
-                              helps there, at its price in pictures a second.
+Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them, temporal_aa=1 calms leaves,
+                              grass and what is thinner than a pixel (both on as the mod comes). Too soft:
+                              a larger temporal_aa_share (0.2), or temporal_aa=0.
 Edges double as the mech turns                The game makes fewer pictures than the headset shows, and
                               world_turn is 0 in mw4vr.ini (a file from v11.99 or v11.100 has that):
                               set world_turn=1 - the mod carries the picture on between the game's
@@ -467,9 +467,9 @@ Fenster reagiert beim Start nicht mehr, mit Meta Quest Link       mw4vr.log ende
                               Einstellungen: OpenXR, SteamVR als OpenXR-Laufzeit festlegen - oder
                               Virtual Desktop.
 Bild hängt ein Bild nach oder schmiert        taa=0 in mw4hook.ini.
-Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie (so kommt der Mod). Was dünner ist
-                              als ein Pixel - fernes Laub, Kabel - flimmert weiter: dagegen hilft ein höheres
-                              render_height, zum Preis von Bildern pro Sekunde.
+Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie, temporal_aa=1 beruhigt Laub, Gras
+                              und was dünner ist als ein Pixel (beides an, so kommt der Mod). Zu weich:
+                              temporal_aa_share größer (0.2) oder temporal_aa=0.
 Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, als das Headset zeigt, und
                               world_turn steht in mw4vr.ini auf 0 (so in einer Datei aus v11.99
                               oder v11.100): world_turn=1 setzen - der Mod führt das Bild zwischen
