@@ -478,6 +478,56 @@ static void taReadIni(const wchar_t *ini) {
     g_taOn = on, g_taShare = share, g_taSharp = sharp;
 }
 
+// The filters' keys, once a frame: what a key changes is written to mw4vr.ini (so it stays), read back, and told
+// in the headset for two seconds.
+//   Ctrl+F2: the temporal filter on / off; with Shift: the edge filter
+//   Ctrl+F3 / F4: the mixed picture sharpened less / more; with Shift: a new frame's share less / more
+void aaKeys() {
+    static const float shares[] = {0.03f, 0.05f, 0.07f, 0.1f, 0.15f, 0.2f, 0.3f, 0.5f, 1.0f};
+    enum { SHARES = sizeof shares / sizeof shares[0] };
+    static bool was[3];
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000),
+               shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const int keys[3] = {VK_F2, VK_F3, VK_F4};
+    for (int k = 0; k < 3; ++k) {
+        const bool down = ctrl && (GetAsyncKeyState(keys[k]) & 0x8000);
+        const bool hit = down && !was[k];
+        was[k] = down;
+        if (!hit) continue;
+        const std::wstring ini = g_dir + L"mw4vr.ini";
+        const wchar_t *key;
+        wchar_t b[32];
+        if (k == 0) {
+            key = shift ? L"edge_aa" : L"temporal_aa";
+            swprintf(b, 32, L"%d", (shift ? g_aaOn : g_taOn) ? 0 : 1);
+        } else if (shift) {
+            int at = 0; // the step nearest to the share as it is
+            for (int i = 1; i < SHARES; ++i)
+                if (fabsf(shares[i] - g_taShare) < fabsf(shares[at] - g_taShare)) at = i;
+            at += k == 1 ? -1 : 1;
+            at = at < 0 ? 0 : at >= SHARES ? SHARES - 1 : at;
+            key = L"temporal_aa_share";
+            swprintf(b, 32, L"%.2f", shares[at]);
+        } else {
+            float s = floorf(g_taSharp * 10 + 0.5f) / 10 + (k == 1 ? -0.1f : 0.1f);
+            s = s < 0 ? 0 : s > 2 ? 2 : s;
+            key = L"temporal_aa_sharpen";
+            swprintf(b, 32, L"%.1f", s);
+        }
+        WritePrivateProfileStringW(L"vr", key, b, ini.c_str());
+        aaReadIni();
+        wchar_t note[128];
+        if (k == 0 && shift)
+            swprintf(note, 128, L"Edge smoothing %s", g_aaOn ? L"on" : L"off");
+        else if (!g_taOn)
+            swprintf(note, 128, L"Temporal smoothing off");
+        else
+            swprintf(note, 128, L"Temporal smoothing on: sharpen %.1f, share %.2f", g_taSharp, g_taShare);
+        noteShow(note, 2);
+        Beep(k == 0 ? 800 : k == 1 ? 600 : 1000, 40);
+    }
+}
+
 static bool taGfxCreate() {
     if (!g_compile || !g_dev) return false;
     if (!g_aaGfx) g_aaGfx = aaGfxCreate() ? 1 : -1; // (the vertex shader and the states are the edge filter's)

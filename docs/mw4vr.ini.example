@@ -24,7 +24,8 @@ edge_aa=1
 ; it). temporal_aa_share: the new frame's share, 0.02 .. 1 - less is calmer and softer, more is sharper and
 ; flickers more; 1 = the frame alone. temporal_aa_sharpen: how much the mixed picture is sharpened, 0 .. 2 -
 ; 0 = not at all, more is crisper and brings some flicker back. temporal_aa=0 = off. All read again while the
-; game runs
+; game runs, and set by keys in a battle: Ctrl+F2 on / off (with Shift: edge_aa), Ctrl+F3 / F4 sharpened less /
+; more (with Shift: the share less / more)
 temporal_aa=1
 temporal_aa_share=0.1
 temporal_aa_sharpen=0.5

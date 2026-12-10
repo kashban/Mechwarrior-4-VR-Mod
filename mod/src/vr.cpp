@@ -2490,6 +2490,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
 // The mod's keys for the seat, the sizes and the far HUD: once a frame, on the mod's own way and with mw4hook's
 // interface alike.
 static void vrKeys() {
+    aaKeys(); // (the filters' own: Ctrl+F2 .. F4, aa.cpp)
     { // Ctrl+Home: the game camera becomes the head's current pose
         static bool was;
         // (with Alt: a monitor's picture is turned, mw5.cpp)

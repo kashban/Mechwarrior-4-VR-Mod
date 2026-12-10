@@ -91,6 +91,11 @@ The HUD's parts: 1 radar, 2 target, 3 damage, 4 lance list, 5 weapons, 6 top str
   The part the keys change has a yellow frame for some seconds.
 
 Other
+  Ctrl+F2                      calm leaves and grass (temporal_aa) on / off; with Shift: smooth edges
+                               (edge_aa) on / off
+  Ctrl+F3 / F4                 the calmed picture less / more sharpened (temporal_aa_sharpen); with Shift:
+                               calmer and softer / sharper and more flicker (temporal_aa_share).
+                               Each press is saved to mw4vr.ini and its values are shown for two seconds
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
@@ -352,6 +357,12 @@ Teile des HUD: 1 Radar, 2 Ziel, 3 Schaden, 4 Lanzenliste, 5 Waffen, 6 Kopfleiste
   Der Teil, den die Tasten gerade ändern, hat einige Sekunden einen gelben Rahmen.
 
 Sonstiges
+  Strg+F2                      Laub und Gras beruhigen (temporal_aa) an / aus; mit Umschalt: Kanten
+                               glätten (edge_aa) an / aus
+  Strg+F3 / F4                 das beruhigte Bild weniger / mehr schärfen (temporal_aa_sharpen); mit
+                               Umschalt: ruhiger und weicher / schärfer und mehr Flimmern
+                               (temporal_aa_share). Jeder Druck wird in mw4vr.ini gespeichert, die Werte
+                               stehen zwei Sekunden im Bild
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
