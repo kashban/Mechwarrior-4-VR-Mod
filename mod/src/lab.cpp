@@ -1473,7 +1473,8 @@ static void labScreen(ID3D11DeviceContext *c) {
         if (o < off) off = o, best = (int)i;
     }
     const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
-    { // (the cells a list lies over: dark and grey now, and not so in the screen's known look)
+    { // (the cells a list lies over: dark and grey now, or dark with its marked line's blue, and not so in the
+      // screen's known look)
         uint8_t on[sizeof g_lvOn] = {};
         bool any = false;
         const std::vector<uint8_t> *was = scr >= 0 && !g_labPic ? &g_screens[scr].sig : nullptr;
@@ -1488,6 +1489,10 @@ static void labScreen(ID3D11DeviceContext *c) {
             // (a list's box is black, its text white: dark and without colour - where the screen has colour, or is
             // a good deal lighter. A frame's steel is dark and grey too, but it is so in the known look as well.)
             if (hi < 90 && hi - lo < 14 && (whi - wlo >= 18 || whi - hi > 30)) on[i] = 255, any = true;
+            // (the list's marked line is blue, and a cell it runs through is black with blue in it - no grey. The
+            // line may fill the only cells that would tell of the list: the list was not seen then, and the line
+            // over a frame's edge stood out for as long as the pointer was on it.)
+            if (b >= g + 12 && g >= r && b < 130 && wb < wg + 6) on[i] = 255, any = true;
         }
         { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
             unsigned n = 0;
