@@ -91,6 +91,11 @@ The HUD's parts: 1 radar, 2 target, 3 damage, 4 lance list, 5 weapons, 6 top str
   The part the keys change has a yellow frame for some seconds.
 
 Other
+  Ctrl+F2                      calm leaves and grass (temporal_aa) on / off; with Shift: smooth edges
+                               (edge_aa) on / off
+  Ctrl+F3 / F4                 the calmed picture less / more sharpened (temporal_aa_sharpen); with Shift:
+                               calmer and softer / sharper and more flicker (temporal_aa_share).
+                               Each press is saved to mw4vr.ini and its values are shown for two seconds
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
@@ -204,9 +209,9 @@ The window stops responding at the start, with Meta Quest Link     mw4vr.log end
                               SteamVR instead - the Steam Link app in the headset, and in SteamVR's
                               settings: OpenXR, set SteamVR as the OpenXR runtime - or Virtual Desktop.
 The picture is one frame late or smeared      taa=0 in mw4hook.ini.
-Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them (on as the mod comes). What is
-                              thinner than a pixel - far leaves, wires - still flickers: a higher render_height
-                              helps there, at its price in pictures a second.
+Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them, temporal_aa=1 calms leaves,
+                              grass and what is thinner than a pixel (both on as the mod comes). Too soft:
+                              a larger temporal_aa_sharpen (1) or temporal_aa_share (0.2), or temporal_aa=0.
 Edges double as the mech turns                The game makes fewer pictures than the headset shows, and
                               world_turn is 0 in mw4vr.ini (a file from v11.99 or v11.100 has that):
                               set world_turn=1 - the mod carries the picture on between the game's
@@ -352,6 +357,12 @@ Teile des HUD: 1 Radar, 2 Ziel, 3 Schaden, 4 Lanzenliste, 5 Waffen, 6 Kopfleiste
   Der Teil, den die Tasten gerade ändern, hat einige Sekunden einen gelben Rahmen.
 
 Sonstiges
+  Strg+F2                      Laub und Gras beruhigen (temporal_aa) an / aus; mit Umschalt: Kanten
+                               glätten (edge_aa) an / aus
+  Strg+F3 / F4                 das beruhigte Bild weniger / mehr schärfen (temporal_aa_sharpen); mit
+                               Umschalt: ruhiger und weicher / schärfer und mehr Flimmern
+                               (temporal_aa_share). Jeder Druck wird in mw4vr.ini gespeichert, die Werte
+                               stehen zwei Sekunden im Bild
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
@@ -467,9 +478,9 @@ Fenster reagiert beim Start nicht mehr, mit Meta Quest Link       mw4vr.log ende
                               Einstellungen: OpenXR, SteamVR als OpenXR-Laufzeit festlegen - oder
                               Virtual Desktop.
 Bild hängt ein Bild nach oder schmiert        taa=0 in mw4hook.ini.
-Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie (so kommt der Mod). Was dünner ist
-                              als ein Pixel - fernes Laub, Kabel - flimmert weiter: dagegen hilft ein höheres
-                              render_height, zum Preis von Bildern pro Sekunde.
+Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie, temporal_aa=1 beruhigt Laub, Gras
+                              und was dünner ist als ein Pixel (beides an, so kommt der Mod). Zu weich:
+                              temporal_aa_sharpen (1) oder temporal_aa_share (0.2) größer, oder temporal_aa=0.
 Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, als das Headset zeigt, und
                               world_turn steht in mw4vr.ini auf 0 (so in einer Datei aus v11.99
                               oder v11.100): world_turn=1 setzen - der Mod führt das Bild zwischen
