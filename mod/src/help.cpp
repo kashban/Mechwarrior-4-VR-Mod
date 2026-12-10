@@ -51,6 +51,8 @@ static const HelpLine g_helpText[] = {
     {L"      on a monitor", L"arrows move what it shows, PgUp / PgDn nearer / more, Ins / Del longer / shorter"},
     {L"      on a monitor", L"Home / End turn the picture left / right (a monitor that hangs askew)"},
     {nullptr, L"Other"},
+    {L"Ctrl+F2", L"calm leaves and grass on / off (with Shift: smooth edges)"},
+    {L"Ctrl+F3 / F4", L"the calmed picture less / more sharpened (with Shift: softer / crisper)"},
     {L"Ctrl+F12", L"a picture of both eyes into mw4vr_shots"},
     {L"Ctrl+F5", L"a video of both eyes with sound into mw4vr_videos: begin / end"},
     {L"Ctrl+F1", L"this page"},

@@ -1,5 +1,8 @@
 // ---------------------------------------------------------------------------------------------
-// Smoothed edges in the eyes' pictures ([vr] edge_aa, on as the mod comes).
+// A calmer picture: smoothed edges in the eyes' pictures ([vr] edge_aa), and each eye's picture mixed with its
+// frames before ([vr] temporal_aa, further down). Both on as the mod comes.
+//
+// The edges:
 //
 // The renderer's own anti-aliasing is temporal (taa in mw4hook.ini) and must stay off with the mod: it moves every
 // frame by a part of a pixel and puts the last frames together again, and what reaches an eye is the moved frame
@@ -62,6 +65,105 @@ float4 aa(float4 pos, bool lin) {
 }
 float4 ps(float4 pos : SV_Position) : SV_Target { return aa(pos, false); }
 float4 ps_lin(float4 pos : SV_Position) : SV_Target { return aa(pos, true); }
+)HLSL"
+    // the frames before mixed in (see below, aaTemporal): t is this frame's picture here, in linear light
+    R"HLSL(
+Texture2D hist : register(t1); // what the frames before came to
+Texture2D mot : register(t2);  // xy: a pixel's place in this frame less its place in the last, parts of the picture
+Texture2D<float> dep : register(t3);
+cbuffer P : register(b0) {
+    float4 g_p; // x: this frame's least share; y: 1 = nearer is a larger depth; z: 1 = the depth is told;
+                // w: how much the mixed picture is sharpened
+    float4 g_q; // x: the game's own cockpit is nearer than this depth (0: none in the picture)
+};
+// bright things brought into 0..1 and back: mixed as they are, one glint outweighs all its neighbours
+float3 squash(float3 c) {
+    c = max(c, 0);
+    return c / (1 + max(c.r, max(c.g, c.b)));
+}
+float3 widen(float3 c) { return c / max(1 - max(c.r, max(c.g, c.b)), 1e-4); }
+// the old picture at a place between its pixels, by the Catmull-Rom curve (sharper than a straight mean: mixed
+// frame after frame, that mean blurs the picture). Its 16 pixels are read as 9 means of neighbours.
+float3 old(float2 uv, float2 size) {
+    const float2 at = uv * size;
+    const float2 base = floor(at - 0.5) + 0.5;
+    const float2 f = at - base;
+    const float2 w0 = f * (-0.5 + f * (1 - 0.5 * f));
+    const float2 w1 = 1 + f * f * (-2.5 + 1.5 * f);
+    const float2 w2 = f * (0.5 + f * (2 - 1.5 * f));
+    const float2 w3 = f * f * (-0.5 + 0.5 * f);
+    const float2 w12 = w1 + w2;
+    const float2 p0 = (base - 1) / size, p3 = (base + 2) / size, p12 = (base + w2 / w12) / size;
+    float3 r = 0;
+    r += hist.SampleLevel(s, float2(p0.x, p0.y), 0).rgb * w0.x * w0.y;
+    r += hist.SampleLevel(s, float2(p12.x, p0.y), 0).rgb * w12.x * w0.y;
+    r += hist.SampleLevel(s, float2(p3.x, p0.y), 0).rgb * w3.x * w0.y;
+    r += hist.SampleLevel(s, float2(p0.x, p12.y), 0).rgb * w0.x * w12.y;
+    r += hist.SampleLevel(s, float2(p12.x, p12.y), 0).rgb * w12.x * w12.y;
+    r += hist.SampleLevel(s, float2(p3.x, p12.y), 0).rgb * w3.x * w12.y;
+    r += hist.SampleLevel(s, float2(p0.x, p3.y), 0).rgb * w0.x * w3.y;
+    r += hist.SampleLevel(s, float2(p12.x, p3.y), 0).rgb * w12.x * w3.y;
+    r += hist.SampleLevel(s, float2(p3.x, p3.y), 0).rgb * w3.x * w3.y;
+    return r;
+}
+float4 ps_time(float4 pos : SV_Position) : SV_Target {
+    float w, h, mw, mh;
+    t.GetDimensions(w, h);
+    mot.GetDimensions(mw, mh);
+    const float2 size = float2(w, h);
+    const int2 ip = int2(pos.xy), last = int2(size) - 1;
+    const float4 now = t.Load(int3(ip, 0));
+    // the game's own cockpit goes with the head, not with the world its way is told of: the frame alone
+    if (g_p.z > 0.5 && g_q.x > 0) {
+        const float zc = dep.Load(int3(ip, 0));
+        if (g_p.y > 0.5 ? zc > g_q.x : zc < g_q.x) return now;
+    }
+    const float3 c = squash(now.rgb);
+    // what the neighbours show now
+    float3 lo = c, hi = c;
+    static const int2 ring[8] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1)};
+    for (int i = 0; i < 8; ++i) {
+        const float3 n = squash(t.Load(int3(clamp(ip + ring[i], 0, last), 0)).rgb);
+        lo = min(lo, n), hi = max(hi, n);
+    }
+    // whose way: of the nearest of the pixel and the four beside it - a rim goes with its thing, not with the
+    // ground behind it
+    int2 whose = ip;
+    if (g_p.z > 0.5) {
+        static const int2 cross[4] = {int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1)};
+        float z = dep.Load(int3(ip, 0));
+        for (int j = 0; j < 4; ++j) {
+            const int2 q = clamp(ip + cross[j], 0, last);
+            const float zq = dep.Load(int3(q, 0));
+            if (g_p.y > 0.5 ? zq > z : zq < z) z = zq, whose = q;
+        }
+    }
+    const float2 way = mot.Load(int3(int2((float2(whose) + 0.5) / size * float2(mw, mh)), 0)).xy;
+    const float2 was = pos.xy / size - way;
+    if (any(was < 0) || any(was > 1)) return now; // it came in from beyond the picture's edge
+    const float3 o = clamp(squash(old(was, size)), lo, hi);
+    // what goes fast across the picture takes more of the new frame: its old picture is a little off anyway
+    const float share = lerp(g_p.x, max(g_p.x, 0.3), saturate(length(way * size) / 40));
+    return float4(widen(lerp(o, c, share)), now.a);
+}
+// The mixed picture on its way back into the renderer's: each pixel pushed away from the mean of the four beside
+// it, as far as the five of them reach and no further - what the mixing softened is firm again, and no rim gets a
+// halo. (t is the mixed picture here. What is kept for the next frame stays as mixed: sharpened again frame after
+// frame it would grow ridges.)
+float4 ps_sharp(float4 pos : SV_Position) : SV_Target {
+    float w, h;
+    t.GetDimensions(w, h);
+    const int2 ip = int2(pos.xy), last = int2(w, h) - 1;
+    const float4 m = t.Load(int3(ip, 0));
+    const float3 c = squash(m.rgb);
+    static const int2 cross[4] = {int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1)};
+    float3 lo = c, hi = c, sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float3 n = squash(t.Load(int3(clamp(ip + cross[i], 0, last), 0)).rgb);
+        lo = min(lo, n), hi = max(hi, n), sum += n;
+    }
+    return float4(widen(clamp(c + g_p.w * (c - 0.25 * sum), lo, hi)), m.a);
+}
 )HLSL";
 
 static int g_aaOn = 1;
@@ -77,6 +179,7 @@ static ID3D11ShaderResourceView *g_aaCopySrv;
 static D3D11_TEXTURE2D_DESC g_aaCopyD;
 static bool g_aaTold;
 
+static void taReadIni(const wchar_t *ini);
 void aaReadIni() {
     const std::wstring p = g_dir + L"mw4vr.ini";
     const int on = GetPrivateProfileIntW(L"vr", L"edge_aa", 1, p.c_str()) != 0;
@@ -84,6 +187,7 @@ void aaReadIni() {
     g_aaOn = on;
     if (told != on) logf("aa: edge_aa=%d (the eyes' pictures' edges are %s)", on, on ? "smoothed" : "left as rendered");
     told = on;
+    taReadIni(p.c_str());
 }
 
 // The format a picture is read and written in by the filter, and whether its values are linear light there.
@@ -192,6 +296,89 @@ static void aaDraw(ID3D11DeviceContext *c, UINT n) {
     ((AaPFN_Draw)fn)(c, n, 0); // not one the mod hooked
 }
 
+// What a pass of ours changes on the context, and its way back: the renderer goes on drawing after us.
+struct AaState {
+    enum { SRVS = 4, SAMPS = 2 };
+    ID3D11RenderTargetView *rt[8] = {};
+    ID3D11DepthStencilView *dsv = nullptr;
+    ID3D11BlendState *blend = nullptr;
+    ID3D11DepthStencilState *ds = nullptr;
+    ID3D11RasterizerState *rs = nullptr;
+    ID3D11InputLayout *il = nullptr;
+    ID3D11VertexShader *vs = nullptr;
+    ID3D11PixelShader *ps = nullptr;
+    ID3D11GeometryShader *gs = nullptr;
+    ID3D11HullShader *hs = nullptr;
+    ID3D11DomainShader *dom = nullptr;
+    ID3D11ShaderResourceView *srv[SRVS] = {};
+    ID3D11SamplerState *samp[SAMPS] = {};
+    ID3D11Buffer *cb = nullptr;
+    D3D11_PRIMITIVE_TOPOLOGY topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    UINT vpN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, mask = 0, ref = 0;
+    float factor[4];
+
+    // what is set is kept, and the full-screen pass's own state set (vsOf, psOf: its shaders)
+    void begin(ID3D11DeviceContext *c, ID3D11VertexShader *vsOf, ID3D11PixelShader *psOf) {
+        c->OMGetRenderTargets(8, rt, &dsv);
+        c->OMGetBlendState(&blend, factor, &mask);
+        c->OMGetDepthStencilState(&ds, &ref);
+        c->RSGetState(&rs);
+        c->RSGetViewports(&vpN, vp);
+        c->IAGetInputLayout(&il);
+        c->IAGetPrimitiveTopology(&topo);
+        c->VSGetShader(&vs, nullptr, nullptr);
+        c->PSGetShader(&ps, nullptr, nullptr);
+        c->GSGetShader(&gs, nullptr, nullptr);
+        c->HSGetShader(&hs, nullptr, nullptr);
+        c->DSGetShader(&dom, nullptr, nullptr);
+        c->PSGetShaderResources(0, SRVS, srv);
+        c->PSGetSamplers(0, SAMPS, samp);
+        c->PSGetConstantBuffers(0, 1, &cb);
+        const float one[4] = {1, 1, 1, 1};
+        ID3D11ShaderResourceView *none[SRVS] = {};
+        c->IASetInputLayout(nullptr);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, vsOf, nullptr, 0);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, psOf, nullptr, 0);
+        c->GSSetShader(nullptr, nullptr, 0);
+        c->HSSetShader(nullptr, nullptr, 0);
+        c->DSSetShader(nullptr, nullptr, 0);
+        c->OMSetBlendState(g_aaBlend, one, 0xffffffff);
+        c->OMSetDepthStencilState(g_aaDepth, 0);
+        c->RSSetState(g_aaRaster);
+        c->PSSetShaderResources(0, SRVS, none); // (a picture bound to be read cannot be drawn into)
+    }
+    void end(ID3D11DeviceContext *c) {
+        ID3D11ShaderResourceView *none[SRVS] = {};
+        c->PSSetShaderResources(0, SRVS, none);
+        ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, rt, dsv);
+        if (vpN) ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, vpN, vp);
+        c->PSSetShaderResources(0, SRVS, srv);
+        c->PSSetSamplers(0, SAMPS, samp);
+        c->PSSetConstantBuffers(0, 1, &cb);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, vs, nullptr, 0);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, ps, nullptr, 0);
+        c->GSSetShader(gs, nullptr, 0);
+        c->HSSetShader(hs, nullptr, 0);
+        c->DSSetShader(dom, nullptr, 0);
+        c->OMSetBlendState(blend, factor, mask);
+        c->OMSetDepthStencilState(ds, ref);
+        c->RSSetState(rs);
+        c->IASetInputLayout(il);
+        c->IASetPrimitiveTopology(topo);
+        for (ID3D11RenderTargetView *v : rt)
+            if (v) v->Release();
+        for (ID3D11ShaderResourceView *v : srv)
+            if (v) v->Release();
+        for (ID3D11SamplerState *v : samp)
+            if (v) v->Release();
+        IUnknown *rel[] = {dsv, blend, ds, rs, il, vs, ps, gs, hs, dom, cb};
+        for (IUnknown *u : rel)
+            if (u) u->Release();
+    }
+};
+
 void aaApply(ID3D11DeviceContext *c, ID3D11Texture2D *tex) {
     if (!g_aaOn || !c || !tex || !g_dev || g_aaGfx < 0) return;
     if (!g_aaGfx) {
@@ -221,78 +408,281 @@ void aaApply(ID3D11DeviceContext *c, ID3D11Texture2D *tex) {
     }
     c->CopySubresourceRegion(g_aaCopy, 0, 0, 0, 0, tex, 0, nullptr);
 
-    // what is set now comes back afterwards
-    ID3D11RenderTargetView *oRT[8] = {};
-    ID3D11DepthStencilView *oDSV = nullptr;
-    ID3D11BlendState *oBlend = nullptr;
-    ID3D11DepthStencilState *oDS = nullptr;
-    ID3D11RasterizerState *oRS = nullptr;
-    ID3D11InputLayout *oIL = nullptr;
-    ID3D11VertexShader *oVS = nullptr;
-    ID3D11PixelShader *oPS = nullptr;
-    ID3D11GeometryShader *oGS = nullptr;
-    ID3D11HullShader *oHS = nullptr;
-    ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV = nullptr;
-    ID3D11SamplerState *oSamp = nullptr;
-    D3D11_PRIMITIVE_TOPOLOGY oTopo;
-    D3D11_VIEWPORT oVP[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-    UINT oVPN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, oMask = 0, oRef = 0;
-    float oFactor[4];
-    c->OMGetRenderTargets(8, oRT, &oDSV);
-    c->OMGetBlendState(&oBlend, oFactor, &oMask);
-    c->OMGetDepthStencilState(&oDS, &oRef);
-    c->RSGetState(&oRS);
-    c->RSGetViewports(&oVPN, oVP);
-    c->IAGetInputLayout(&oIL);
-    c->IAGetPrimitiveTopology(&oTopo);
-    c->VSGetShader(&oVS, nullptr, nullptr);
-    c->PSGetShader(&oPS, nullptr, nullptr);
-    c->GSGetShader(&oGS, nullptr, nullptr);
-    c->HSGetShader(&oHS, nullptr, nullptr);
-    c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 1, &oSRV);
-    c->PSGetSamplers(0, 1, &oSamp);
-
-    const float one[4] = {1, 1, 1, 1};
+    AaState st;
+    st.begin(c, g_aaVS, g_aaPS[linear ? 1 : 0]);
     const D3D11_VIEWPORT vp = {0, 0, (float)d.Width, (float)d.Height, 0, 1};
-    ID3D11ShaderResourceView *none = nullptr;
-    c->IASetInputLayout(nullptr);
-    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_aaVS, nullptr, 0);
-    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_aaPS[linear ? 1 : 0], nullptr, 0);
-    c->GSSetShader(nullptr, nullptr, 0);
-    c->HSSetShader(nullptr, nullptr, 0);
-    c->DSSetShader(nullptr, nullptr, 0);
-    c->OMSetBlendState(g_aaBlend, one, 0xffffffff);
-    c->OMSetDepthStencilState(g_aaDepth, 0);
-    c->RSSetState(g_aaRaster);
     c->PSSetSamplers(0, 1, &g_aaSampler);
-    c->PSSetShaderResources(0, 1, &none); // (a picture bound to be read cannot be drawn into)
     ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv, nullptr);
     ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
     c->PSSetShaderResources(0, 1, &g_aaCopySrv);
     aaDraw(c, 3);
-    c->PSSetShaderResources(0, 1, &none);
+    st.end(c);
+    rtv->Release();
+}
 
-    // back
-    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, oRT, oDSV);
-    if (oVPN) ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, oVPN, oVP);
-    c->PSSetShaderResources(0, 1, &oSRV);
-    c->PSSetSamplers(0, 1, &oSamp);
-    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, oVS, nullptr, 0);
-    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, oPS, nullptr, 0);
-    c->GSSetShader(oGS, nullptr, 0);
-    c->HSSetShader(oHS, nullptr, 0);
-    c->DSSetShader(oDom, nullptr, 0);
-    c->OMSetBlendState(oBlend, oFactor, oMask);
-    c->OMSetDepthStencilState(oDS, oRef);
-    c->RSSetState(oRS);
-    c->IASetInputLayout(oIL);
-    c->IASetPrimitiveTopology(oTopo);
-    for (ID3D11RenderTargetView *v : oRT)
-        if (v) v->Release();
-    IUnknown *rel[] = {oDSV, oBlend, oDS, oRS, oIL, oVS, oPS, oGS, oHS, oDom, oSRV, oSamp, rtv};
-    for (IUnknown *u : rel)
-        if (u) u->Release();
+// ---------------------------------------------------------------------------------------------
+// The frames before, mixed into each eye's picture ([vr] temporal_aa; mw4hook's interface only).
+//
+// What the edge filter above cannot mend - leaves and grass cut out of their cards, things thinner than a pixel -
+// flickers because each frame asks every pixel once, and the answer changes with the smallest movement. Here an
+// eye's picture is mixed with what the same eye's frames before came to: each pixel looks where it was a frame
+// ago (the renderer tells every pixel's way, `motion` at WORLD_DONE; near a rim the way of what is nearest), takes
+// the old picture there, and holds it to what its own neighbours show now - a place that was hidden a frame ago,
+// or a way that is wrong, cannot bring in a colour the picture does not have there. A small share of the new
+// frame is added (temporal_aa_share): the less, the calmer and the softer.
+//
+// It is done in linear light before the renderer's own work on the picture (its tone curve, the HUD) and before
+// our cockpit is drawn into it: the cockpit and its monitors have no way of their own in the renderer's motion,
+// and mixed along the world's behind them they smear as the mech walks. The game's own cockpit, where that is the
+// one drawn, is known by its depth and left as the frame has it. The edge filter is what smooths a cockpit.
+//
+// Mixing softens: every frame the old picture is read between its pixels. So the mixed picture is sharpened on its
+// way back into the renderer's (temporal_aa_sharpen, 0 = not at all).
+
+
+static int g_taOn = 1;
+static float g_taShare = 0.1f, g_taSharp = 0.5f;
+static int g_taGfx; // 0: not made yet, 1: ready, -1: failed
+static ID3D11PixelShader *g_taPS, *g_taSharpPS;
+static ID3D11Buffer *g_taCb;
+static float g_taCbIs[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+struct TaEye {
+    ID3D11Texture2D *tex[2] = {}; // the picture the frames came to: the last one's, and the one being made
+    ID3D11ShaderResourceView *srv[2] = {};
+    ID3D11RenderTargetView *rtv[2] = {};
+    int at = 0;            // which of the two holds the last frame's
+    unsigned frame = ~0u;  // the frame it was made in
+    UINT w = 0, h = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    ID3D11Texture2D *colour = nullptr, *motion = nullptr; // the renderer's textures the views below are of
+    ID3D11ShaderResourceView *colourSrv = nullptr, *motionSrv = nullptr;
+};
+static TaEye g_ta[2];
+static int g_taTold;
+
+static void taReadIni(const wchar_t *ini) {
+    const int on = GetPrivateProfileIntW(L"vr", L"temporal_aa", 1, ini) != 0;
+    wchar_t b[32];
+    GetPrivateProfileStringW(L"vr", L"temporal_aa_share", L"0.1", b, 32, ini);
+    float share = (float)_wtof(b);
+    share = share < 0.02f ? 0.02f : share > 1 ? 1 : share;
+    GetPrivateProfileStringW(L"vr", L"temporal_aa_sharpen", L"0.5", b, 32, ini);
+    float sharp = (float)_wtof(b);
+    sharp = sharp < 0 ? 0 : sharp > 2 ? 2 : sharp;
+    static int toldOn = -1;
+    static float toldShare = -1, toldSharp = -1;
+    if (toldOn != on || toldShare != share || toldSharp != sharp)
+        logf("aa: temporal_aa=%d, a new frame's share %.2f, sharpened by %.2f (each eye's picture is %s)", on, share,
+             sharp, on ? "mixed with its frames before" : "the frame alone");
+    toldOn = on, toldShare = share, toldSharp = sharp;
+    g_taOn = on, g_taShare = share, g_taSharp = sharp;
+}
+
+// The filters' keys, once a frame: what a key changes is written to mw4vr.ini (so it stays), read back, and told
+// in the headset for two seconds.
+//   Ctrl+F2: the temporal filter on / off; with Shift: the edge filter
+//   Ctrl+F3 / F4: the mixed picture sharpened less / more; with Shift: a new frame's share less / more
+void aaKeys() {
+    static const float shares[] = {0.03f, 0.05f, 0.07f, 0.1f, 0.15f, 0.2f, 0.3f, 0.5f, 1.0f};
+    enum { SHARES = sizeof shares / sizeof shares[0] };
+    static bool was[3];
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000),
+               shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const int keys[3] = {VK_F2, VK_F3, VK_F4};
+    for (int k = 0; k < 3; ++k) {
+        const bool down = ctrl && (GetAsyncKeyState(keys[k]) & 0x8000);
+        const bool hit = down && !was[k];
+        was[k] = down;
+        if (!hit) continue;
+        const std::wstring ini = g_dir + L"mw4vr.ini";
+        const wchar_t *key;
+        wchar_t b[32];
+        if (k == 0) {
+            key = shift ? L"edge_aa" : L"temporal_aa";
+            swprintf(b, 32, L"%d", (shift ? g_aaOn : g_taOn) ? 0 : 1);
+        } else if (shift) {
+            int at = 0; // the step nearest to the share as it is
+            for (int i = 1; i < SHARES; ++i)
+                if (fabsf(shares[i] - g_taShare) < fabsf(shares[at] - g_taShare)) at = i;
+            at += k == 1 ? -1 : 1;
+            at = at < 0 ? 0 : at >= SHARES ? SHARES - 1 : at;
+            key = L"temporal_aa_share";
+            swprintf(b, 32, L"%.2f", shares[at]);
+        } else {
+            float s = floorf(g_taSharp * 10 + 0.5f) / 10 + (k == 1 ? -0.1f : 0.1f);
+            s = s < 0 ? 0 : s > 2 ? 2 : s;
+            key = L"temporal_aa_sharpen";
+            swprintf(b, 32, L"%.1f", s);
+        }
+        WritePrivateProfileStringW(L"vr", key, b, ini.c_str());
+        aaReadIni();
+        wchar_t note[128];
+        if (k == 0 && shift)
+            swprintf(note, 128, L"Edge smoothing %s", g_aaOn ? L"on" : L"off");
+        else if (!g_taOn)
+            swprintf(note, 128, L"Temporal smoothing off");
+        else
+            swprintf(note, 128, L"Temporal smoothing on: sharpen %.1f, share %.2f", g_taSharp, g_taShare);
+        noteShow(note, 2);
+        Beep(k == 0 ? 800 : k == 1 ? 600 : 1000, 40);
+    }
+}
+
+static bool taGfxCreate() {
+    if (!g_compile || !g_dev) return false;
+    if (!g_aaGfx) g_aaGfx = aaGfxCreate() ? 1 : -1; // (the vertex shader and the states are the edge filter's)
+    if (g_aaGfx < 0) return false;
+    ID3DBlob *code = nullptr, *err = nullptr;
+    // (the call written out: tests/test_shaders.py finds it and compiles the same text with fxc)
+    const HRESULT hr =
+        g_compile(g_aaHlsl, sizeof(g_aaHlsl) - 1, "aa", nullptr, nullptr, "ps_time", "ps_5_0", 1 << 15, 0, &code, &err);
+    if (FAILED(hr) || !code)
+        logf("aa: the temporal shader failed to compile (0x%08lx): %s", hr,
+             err ? (const char *)err->GetBufferPointer() : "");
+    if (err) err->Release();
+    if (FAILED(hr) || !code) return false;
+    bool ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+        g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_taPS));
+    code->Release();
+    if (!ok) return false;
+    code = nullptr, err = nullptr;
+    const HRESULT hs = g_compile(g_aaHlsl, sizeof(g_aaHlsl) - 1, "aa", nullptr, nullptr, "ps_sharp", "ps_5_0", 1 << 15,
+                                 0, &code, &err);
+    if (FAILED(hs) || !code)
+        logf("aa: the sharpening shader failed to compile (0x%08lx): %s", hs,
+             err ? (const char *)err->GetBufferPointer() : "");
+    if (err) err->Release();
+    if (FAILED(hs) || !code) return false;
+    ok = SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+        g_dev, code->GetBufferPointer(), code->GetBufferSize(), nullptr, (void **)&g_taSharpPS));
+    code->Release();
+    return ok;
+}
+
+// the shader's numbers: a buffer made anew when they change (they do when a setting does)
+static bool taNumbers(float share, bool reversed, bool depth, float sharp, float cockpit) {
+    const float v[8] = {share, reversed ? 1.0f : 0.0f, depth ? 1.0f : 0.0f, sharp, cockpit, 0, 0, 0};
+    if (g_taCb && !memcmp(v, g_taCbIs, sizeof v)) return true;
+    if (g_taCb) g_taCb->Release();
+    g_taCb = nullptr;
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = sizeof v, bd.Usage = D3D11_USAGE_IMMUTABLE, bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    const D3D11_SUBRESOURCE_DATA init = {v, 0, 0};
+    if (FAILED(g_dev->CreateBuffer(&bd, &init, &g_taCb)) || !g_taCb) return false;
+    memcpy(g_taCbIs, v, sizeof v);
+    return true;
+}
+
+// a 16 bit float picture without a type of its own is read and drawn as floats
+static DXGI_FORMAT taViewFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R16G16B16A16_TYPELESS ? DXGI_FORMAT_R16G16B16A16_FLOAT : f;
+}
+
+// a view of one of the renderer's textures, kept as long as the renderer hands the same texture
+static ID3D11ShaderResourceView *taViewOf(ID3D11Texture2D *tex, ID3D11Texture2D *&of, ID3D11ShaderResourceView *&srv) {
+    if (of == tex) return srv;
+    if (srv) srv->Release();
+    if (of) of->Release();
+    of = tex, srv = nullptr;
+    tex->AddRef();
+    D3D11_TEXTURE2D_DESC d;
+    tex->GetDesc(&d);
+    if (d.SampleDesc.Count != 1 || d.ArraySize != 1 || !(d.BindFlags & D3D11_BIND_SHADER_RESOURCE)) return nullptr;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+    sd.Format = taViewFormat(d.Format), sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = 1;
+    if (FAILED(g_dev->CreateShaderResourceView(tex, &sd, &srv))) srv = nullptr;
+    return srv;
+}
+
+// an eye's two pictures of its own, as the renderer's colour
+static bool taPictures(TaEye &t, const D3D11_TEXTURE2D_DESC &d) {
+    if (t.tex[0] && t.w == d.Width && t.h == d.Height && t.format == d.Format) return t.rtv[1] != nullptr;
+    for (int i = 0; i < 2; ++i) {
+        if (t.rtv[i]) t.rtv[i]->Release();
+        if (t.srv[i]) t.srv[i]->Release();
+        if (t.tex[i]) t.tex[i]->Release();
+        t.rtv[i] = nullptr, t.srv[i] = nullptr, t.tex[i] = nullptr;
+    }
+    t.w = d.Width, t.h = d.Height, t.format = d.Format, t.frame = ~0u;
+    D3D11_TEXTURE2D_DESC n = d;
+    n.MipLevels = 1, n.ArraySize = 1;
+    n.Usage = D3D11_USAGE_DEFAULT;
+    n.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    n.CPUAccessFlags = 0, n.MiscFlags = 0;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+    sd.Format = taViewFormat(d.Format), sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = 1;
+    D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+    rd.Format = sd.Format, rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    for (int i = 0; i < 2; ++i)
+        if (FAILED(g_dev->CreateTexture2D(&n, nullptr, &t.tex[i])) || !t.tex[i] ||
+            FAILED(g_dev->CreateShaderResourceView(t.tex[i], &sd, &t.srv[i])) ||
+            FAILED(g_dev->CreateRenderTargetView(t.tex[i], &rd, &t.rtv[i])))
+            return false;
+    return true;
+}
+
+// cockpitDepth: the game's own cockpit is what is nearer than this depth (0: none of it in the picture)
+void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
+    if (!g_taOn || g_taGfx < 0 || eye < 0 || eye > 1 || !info || !g_dev) return;
+    ID3D11DeviceContext *c = info->context;
+    if (!c || !info->colour || !info->motion || info->screen != MW4_BATTLE) return;
+    if (!g_taGfx) {
+        g_taGfx = taGfxCreate() ? 1 : -1;
+        if (g_taGfx < 0) {
+            logf("aa: the temporal filter could not be set up - each eye's picture is its frame alone");
+            return;
+        }
+    }
+    TaEye &t = g_ta[eye];
+    D3D11_TEXTURE2D_DESC d;
+    info->colour->GetDesc(&d);
+    ID3D11ShaderResourceView *colour = taViewOf(info->colour, t.colour, t.colourSrv);
+    ID3D11ShaderResourceView *motion = taViewOf(info->motion, t.motion, t.motionSrv);
+    const bool whole = info->arraySlice == 0 && info->width == d.Width && info->height == d.Height;
+    const bool ok = colour && motion && whole && taPictures(t, d) &&
+                    taNumbers(g_taShare, info->reversedDepth != 0, info->depthSrv != nullptr, g_taSharp,
+                              cockpitDepth);
+    if (g_taTold < 2 && (!ok || g_taTold == eye)) {
+        g_taTold = ok ? g_taTold + 1 : 2;
+        logf("aa: eye %d's picture before the renderer's own work on it: %ux%u of %ux%u, format %d, slice %u%s", eye,
+             info->width, info->height, d.Width, d.Height, (int)d.Format, info->arraySlice,
+             ok ? " - mixed with its frames before" : " - cannot be mixed with its frames before, left as it is");
+    }
+    if (!ok) {
+        if (g_taTold >= 2 && !(colour && motion && whole)) g_taGfx = -1; // (not asked again every frame)
+        return;
+    }
+    // no frame before to mix with (the first of a battle, or one was left out): this one is the beginning
+    if (t.frame + 1 != g_frame) {
+        c->CopySubresourceRegion(t.tex[t.at], 0, 0, 0, 0, info->colour, 0, nullptr);
+        t.frame = g_frame;
+        return;
+    }
+    const int to = 1 - t.at;
+    AaState st;
+    st.begin(c, g_aaVS, g_taPS);
+    const D3D11_VIEWPORT vp = {0, 0, (float)d.Width, (float)d.Height, 0, 1};
+    ID3D11ShaderResourceView *in[4] = {colour, t.srv[t.at], motion, info->depthSrv};
+    c->PSSetSamplers(0, 1, &g_aaSampler);
+    c->PSSetConstantBuffers(0, 1, &g_taCb);
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &t.rtv[to], nullptr);
+    ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+    c->PSSetShaderResources(0, 4, in);
+    aaDraw(c, 3);
+    // back into the renderer's picture: sharpened, or as it is
+    const bool sharp = g_taSharp > 0 && info->colourRtv;
+    if (sharp) {
+        ID3D11ShaderResourceView *none[4] = {};
+        ID3D11RenderTargetView *rtv = info->colourRtv;
+        c->PSSetShaderResources(0, 4, none); // (a picture bound to be read cannot be drawn into)
+        ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv, nullptr);
+        c->PSSetShaderResources(0, 1, &t.srv[to]);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_taSharpPS, nullptr, 0);
+        aaDraw(c, 3);
+    }
+    st.end(c);
+    if (!sharp) c->CopySubresourceRegion(info->colour, 0, 0, 0, 0, t.tex[to], 0, nullptr);
+    t.at = to, t.frame = g_frame;
 }
