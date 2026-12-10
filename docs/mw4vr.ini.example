@@ -12,6 +12,11 @@ tracking=1
 ; window's size. More pixels = sharper and slower; where the game falls far below the headset's rate (72 or 90
 ; a second), fewer pixels are what helps most. Read at the start
 render_height=auto
+; 1 = the edges in the eyes' pictures are smoothed: one pass over each finished picture that blurs along an edge
+; where the brightness changes sharply (the renderer's own anti-aliasing, taa in mw4hook.ini, cannot be used with
+; the mod). Staircase edges crawl less as the head moves; small writing on the cockpit's monitors gets a little
+; softer. 0 = the pictures as rendered. Read again while the game runs
+edge_aa=1
 ; A video of both eyes (Ctrl+F5 begins and ends it; mw4vr_videos\, see the readme). Read when a video begins:
 ; pictures a second, by the clock on the wall (10 .. 120)
 rec_fps=60

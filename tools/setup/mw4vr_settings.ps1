@@ -15,6 +15,7 @@ if (-not $Ini) { $Ini = Join-Path $PSScriptRoot 'mw4vr.ini' }
 # check, choice or text | what it does, in a sentence or two (the file's comment is behind the row's "i")
 $script:Layout = @(@'
 Picture|render_height|Render height|S|text|Picture height in pixels. auto = what the headset asks for. Lower = faster and less sharp. Needs a restart.
+Picture|edge_aa|Smooth edges|S|check|Staircase edges in the picture are smoothed: they crawl less as the head moves. Small writing gets a little softer.
 Picture|fov_scale|Field of view|S|text|Rendered field of view against the headset's. Smaller = sharper, narrower view.
 Seat and size|seat_forward_m|Seat forward|S|text|Moves the seat forward (+) or back (-), in metres. In a battle: Ctrl+Up / Down.
 Seat and size|seat_up_m|Seat up|S|text|Moves the seat up (+) or down (-), in metres. In a battle: Ctrl+Right / Left.

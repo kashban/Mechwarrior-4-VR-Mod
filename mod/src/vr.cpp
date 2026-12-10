@@ -364,6 +364,7 @@ static bool vrLoadRuntime() {
 
 static void vrReadIni() {
     std::wstring p = g_dir + L"mw4vr.ini";
+    aaReadIni();
     wchar_t b[64];
     GetPrivateProfileStringW(L"vr", L"screen_distance", L"2.5", b, 64, p.c_str());
     g_vr.distance = (float)_wtof(b);
@@ -2722,6 +2723,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             vrWaitImage(g_vr.sc[e], &wi);
             if (bothNow) {
                 D3D11_BOX eb = {0, 0, 0, min(g_eyeTexW, g_vr.w), min(g_eyeTexH, g_vr.h), 1};
+                aaApply(ctx, g_eyeTex[e]); // the edges smoothed (aa.cpp)
                 ID3D11Texture2D *black = g_holdA >= 1 ? vrHoldBlack(ctx, g_eyeTex[e]) : nullptr;
                 ctx->CopySubresourceRegion(g_vr.img[e][idx].texture, 0, 0, 0, 0, black ? black : g_eyeTex[e], 0, &eb);
                 turnMaskCopy(ctx, e, idx);
@@ -3788,6 +3790,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // and the HUD that goes with the head show the whole picture anyway)
     if (end.paused && !g_apiScreenWhole && (g_vr.menuScale <= 0 || !g_vr.tracking || !g_vr.hudLayer)) hud = end.hud;
     g_apiHoldA = drawn ? end.hold : 0;
+    // the eyes' pictures are finished: their edges smoothed (aa.cpp), before a diagnosis picture or the video takes them
+    for (int e = 0; drawn && !end.dark && e < 2; ++e) aaApply(ctx, g_apiTex[e]);
     if (drawn || end.flat)
         shotFrame(ctx, drawn ? g_apiTex[0] : end.flat, drawn ? g_apiTex[1] : nullptr, drawn ? hud : nullptr,
                   drawn ? "both eyes, the renderer's own" : "one flat picture");

@@ -209,7 +209,7 @@ bool eyeGrab(int e, bool twin) {
             n.MipLevels = 1;
             n.ArraySize = 1;
             n.Usage = D3D11_USAGE_DEFAULT;
-            n.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            n.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; // (drawn into by aa.cpp)
             n.CPUAccessFlags = 0;
             n.MiscFlags = 0;
             g_dev->CreateTexture2D(&n, nullptr, &g_eyeTex[i]);

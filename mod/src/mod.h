@@ -20,6 +20,7 @@
 #include "hooks.h"
 #include "vr.h"
 #include "rec.h"
+#include "aa.h"
 #include "api.h"
 #include "arms.h"
 #include "mw5.h"
