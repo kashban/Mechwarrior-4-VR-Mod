@@ -160,7 +160,19 @@ static void labEyes() {
     g_eyeFrame = g_frame;
     const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f;
     float h[3] = {};
-    if (g_labHead && g_vr.tracking && !g_apiMode) { // (mw4hook's interface: no poses are asked for in a menu)
+    if (g_labHead && g_vr.tracking && g_apiMode) {
+        // (mw4hook's interface: a menu's frame has no eyes' poses - the head's place is asked for by itself,
+        // vr.cpp. Without it what is far in a picture went along with the head: a room seemed to turn and its
+        // corners to give way as the head moved to the side.)
+        if (g_vr.menuHeadFrame != ~0u && g_frame - g_vr.menuHeadFrame < 30)
+            for (int i = 0; i < 3; ++i)
+                if (g_vr.menuHead[i] == g_vr.menuHead[i]) h[i] = max(-0.6f, min(0.6f, g_vr.menuHead[i]));
+        static bool told;
+        if (!told && g_vr.menuHeadFrame != ~0u)
+            told = true, logf("lab: frame %u: the head's place counts in a menu too: %.2f m to the right, %.2f m up, "
+                              "%.2f m back from the seat's reference",
+                              g_frame, g_vr.menuHead[0], g_vr.menuHead[1], g_vr.menuHead[2]);
+    } else if (g_labHead && g_vr.tracking) {
         const XrVector3f &a = g_vr.next[0].position, &b = g_vr.next[1].position;
         const float mid[3] = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
         for (int i = 0; i < 3; ++i)

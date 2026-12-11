@@ -70,6 +70,10 @@ struct VrState {
     XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}}; // the head pose the game camera stands for
     XrPosef next[2], used[2];                // located for the next frame; the pose each eye's image was rendered with
     bool nextOk[2] = {}, usedOk[2] = {};
+    // A menu with mw4hook's interface: where the head is, seen from the seat's reference - to the right, up and
+    // back, metres -, and the frame that was told in (none yet: all bits set). For the menus in depth, lab.cpp.
+    float menuHead[3] = {};
+    unsigned menuHeadFrame = ~0u;
     XrFovf usedFov[2];
     XrPosef layerPose[2]; // the pose each eye's latest image belongs to
     XrFovf rawFov[2];     // the headset's own field of view for each eye, as located last (api.cpp)
