@@ -8,6 +8,14 @@ typedef HRESULT(STDMETHODCALLTYPE *PFN_CreateBuffer)(ID3D11Device *, const D3D11
                                                      const D3D11_SUBRESOURCE_DATA *, ID3D11Buffer **);
 HRESULT STDMETHODCALLTYPE H_CreateBuffer(ID3D11Device *d, const D3D11_BUFFER_DESC *desc,
                                          const D3D11_SUBRESOURCE_DATA *init, ID3D11Buffer **out);
+// mw4hook's interface: what the renderer's device makes while a map is loaded - geometry with its content, pictures
+// to draw with - counted, and when the last was made (GetTickCount). api.cpp holds a mission's first pictures back
+// by it (core.h, mcLoadQuiet): the interface tells nothing of it.
+extern volatile LONG g_loadBufs, g_loadTexs, g_loadTick;
+typedef HRESULT(STDMETHODCALLTYPE *PFN_CreateTexture2D)(ID3D11Device *, const D3D11_TEXTURE2D_DESC *,
+                                                        const D3D11_SUBRESOURCE_DATA *, ID3D11Texture2D **);
+HRESULT STDMETHODCALLTYPE H_CreateTexture2D(ID3D11Device *d, const D3D11_TEXTURE2D_DESC *desc,
+                                            const D3D11_SUBRESOURCE_DATA *init, ID3D11Texture2D **out);
 typedef HRESULT(STDMETHODCALLTYPE *PFN_CreateShader)(ID3D11Device *, const void *, SIZE_T, ID3D11ClassLinkage *,
                                                      void **);
 typedef void(STDMETHODCALLTYPE *PFN_SetShader)(ID3D11DeviceContext *, void *, ID3D11ClassInstance *const *, UINT);
