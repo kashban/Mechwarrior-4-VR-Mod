@@ -2148,6 +2148,23 @@ static void testHold() {
     CHECK(mcHoldStep(h, true, true, 5000) == 1 && h.state == MC_HOLD_FADING && h.t0 == 5000);
     // the next battle is held anew
     CHECK(mcHoldStep(h, false, false, 6000) == 0 && mcHoldStep(h, true, false, 7000) == 1 && h.t0 == 7000 && h.n == 1);
+    // mw4hook's interface: the longest time dark is told with each frame - longer while the renderer still loads
+    h = {};
+    CHECK(mcHoldStep(h, true, false, 100, 20000) == 1 && mcHoldStep(h, true, false, 4100, 20000) == 1 &&
+          h.state == MC_HOLD_DARK);
+    CHECK(mcHoldStep(h, true, false, 20099, 20000) == 1 && h.state == MC_HOLD_DARK);
+    CHECK(mcHoldStep(h, true, false, 20100, 20000) == 1 && h.state == MC_HOLD_FADING && h.t0 == 20100);
+    h = {};
+    CHECK(mcHoldStep(h, true, false, 100, 20000) == 1 && mcHoldStep(h, true, false, 9000, 20000) == 1);
+    CHECK(mcHoldStep(h, true, false, 9010, 4000) == 1 && h.state == MC_HOLD_FADING); // (the loading over, no word)
+    CHECK(mcHoldMax(true) == 4000 && mcHoldMax(false) == 20000 && MC_HOLD_LOADING == 20000);
+    // is the renderer done loading? Nothing made at all; the last thing made 300 ms ago and more; the clock wraps
+    CHECK(mcLoadQuiet(5, 0, false) && mcLoadQuiet(1000, 990, false));
+    CHECK(!mcLoadQuiet(1000, 1000, true) && !mcLoadQuiet(1299, 1000, true) && mcLoadQuiet(1300, 1000, true));
+    CHECK(mcLoadQuiet(9000, 1000, true) && MC_HOLD_QUIET == 300);
+    CHECK(!mcLoadQuiet(100, 0xFFFFFFF0u, true) && mcLoadQuiet(284, 0xFFFFFFF0u, true) &&
+          !mcLoadQuiet(283, 0xFFFFFFF0u, true));
+    CHECK(!mcLoadQuiet(1000, 1001, true) && !mcLoadQuiet(1000, 1400, true)); // (made after the frame's clock was read)
 }
 // the object's own method past a hook of the mod's (base.cpp)
 static void testOrigOf() {
