@@ -627,7 +627,9 @@ static bool taPictures(TaEye &t, const D3D11_TEXTURE2D_DESC &d) {
 void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     if (!g_taOn || g_taGfx < 0 || eye < 0 || eye > 1 || !info || !g_dev) return;
     ID3D11DeviceContext *c = info->context;
-    if (!c || !info->colour || !info->motion || info->screen != MW4_BATTLE) return;
+    // a cutscene (a mission's first and last pictures) is the world as well, drawn for both eyes with its ways
+    const bool cutscene = info->screen == MW4_CUTSCENE;
+    if (!c || !info->colour || !info->motion || (info->screen != MW4_BATTLE && !cutscene)) return;
     if (!g_taGfx) {
         g_taGfx = taGfxCreate() ? 1 : -1;
         if (g_taGfx < 0) {
@@ -651,8 +653,14 @@ void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
              ok ? " - mixed with its frames before" : " - cannot be mixed with its frames before, left as it is");
     }
     if (!ok) {
-        if (g_taTold >= 2 && !(colour && motion && whole)) g_taGfx = -1; // (not asked again every frame)
+        // (not asked again every frame; a cutscene's pictures say nothing of a battle's)
+        if (g_taTold >= 2 && !cutscene && !(colour && motion && whole)) g_taGfx = -1;
         return;
+    }
+    static bool toldCutscene;
+    if (cutscene && !toldCutscene) {
+        toldCutscene = true;
+        logf("aa: a cutscene's pictures are mixed with their frames before as well");
     }
     // no frame before to mix with (the first of a battle, or one was left out): this one is the beginning
     if (t.frame + 1 != g_frame) {
