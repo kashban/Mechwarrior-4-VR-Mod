@@ -154,7 +154,6 @@ static bool labTargets(UINT w, UINT h, DXGI_FORMAT fmt) {
 // still in the room, so a head that moves sees what is behind the screen from another side - without that, what
 // is far in a picture seems to go along with the head. ([vr] menu_3d_head=0: the eyes as if they never moved.)
 static float g_eyeX[2], g_eyeY[2], g_eyeD[2];
-static bool labRoom(float r[5]);
 static unsigned g_eyeFrame = ~0u;
 static void labEyes() {
     if (g_eyeFrame == g_frame) return;
@@ -340,10 +339,7 @@ bool labDraw(ID3D11DeviceContext *c, LabDrawFn fn, UINT a, UINT b, INT d) {
     // higher and further right (a shear, as an eye's step to the side is, and no turn), by so much that what is
     // endlessly far lies where the hangar's lines meet: [vr] menu_3d_vanish_x and menu_3d_horizon, in halves
     // of the picture from its middle.
-    // (Where the hangar's picture is known for a room - labRoom -, the room itself is shown as the eye sees it, and
-    // from before the screen's middle that is the game's camera for the mech: nothing to set right then.)
-    float room[5];
-    if ((g_labHorizon != 0.0f || g_labVanishX != 0.0f) && !labRoom(room)) {
+    if (g_labHorizon != 0.0f || g_labVanishX != 0.0f) {
         const float sx = g_labVanishX, sv = g_labHorizon;
         t[0] += sx * t[12], t[1] += sx * t[13], t[2] += sx * t[14], t[3] += sx * (t[15] - w0);
         t[4] += sv * t[12], t[5] += sv * t[13], t[6] += sv * t[14], t[7] += sv * (t[15] - w0);
@@ -582,11 +578,6 @@ cbuffer R : register(b1) {
     float dist; // how far the eye is from the screen
     float reliefFar;
     float2 plane; // x above 0: all of it in one plane, y metres behind the screen; x below 0: made level by cells
-    // A room in the picture (the MechLab's hangar): a picture in perspective, of an eye that looked along the line
-    // through roomTo. x: the room begins so many metres behind the screen (0: no room); y: how far that eye was
-    // from there, by the picture's own perspective; z: how far the viewer's seat is from there.
-    float4 room;
-    float2 roomTo; // where the room's lines into the depth meet, in halves of the screen from its middle
 };
 V vs_relief(uint id : SV_VertexID) {
     static const float2 corner[6] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)};
@@ -601,19 +592,7 @@ V vs_relief(uint id : SV_VertexID) {
     }
     float behind = plane.x > 0.5 ? plane.y : (1.0 - d) * reliefFar;
     // (what is behind the screen goes with the eye: the left eye sees it further left; a whole screen is 2 wide)
-    float2 p = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0);
-    float2 at = p + eye * behind / (dist + behind);
-    // (That shift alone takes the picture for one of an eye before the screen's middle, as far away as the viewer
-    // is. A room's picture is of another eye: its walls came to stand askew in the relief, and wider to the back,
-    // and a head that moved to the side saw corners that were not square. In a room each point is put where it is
-    // in the room the picture shows - further from the line the eye looked along the deeper it is, and as deep as
-    // that perspective says for the viewer's seat - and seen from where the eye is now.)
-    if (plane.x < 0.5 && room.x > 0.0 && behind > room.x) {
-        float deeper = behind - room.x;
-        float wide = 1.0 + deeper / room.y;
-        float deep = room.x + deeper * room.z / room.y;
-        at = (roomTo + (p - roomTo) * wide) * (dist + room.x) / (dist + deep) + eye * deep / (dist + deep);
-    }
+    float2 at = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0) + eye * behind / (dist + behind);
     o.p = float4(at, 1.0 - 0.9 * d, 1);
     return o;
 }
@@ -1067,7 +1046,7 @@ static bool labCreate() {
     sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sm.MaxLOD = D3D11_FLOAT32_MAX;
     D3D11_BUFFER_DESC vd = {};
-    vd.ByteWidth = 64, vd.Usage = D3D11_USAGE_DYNAMIC, vd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    vd.ByteWidth = 32, vd.Usage = D3D11_USAGE_DYNAMIC, vd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     vd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(g_dev->CreateDepthStencilState(&don, &g_labDepthOn)) &&
            SUCCEEDED(g_dev->CreateSamplerState(&sm, &g_labLin)) &&
@@ -1159,9 +1138,6 @@ static LabDepth g_dep[LAB_STAGES];
 static LabDepth g_key; // where writing is taken out of a whole picture (<name>_k.pgm; labApi); farZ: its plane
 static LabDepth g_keyLayer; // ... and the writing that is known, as a picture (<name>_w.bmp)
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
-// A room in stage 1's picture ("room=<front>,<eye>" in its map's comment): it begins so many metres behind the
-// screen, and its picture is of an eye so many metres before that (see vs_relief). None: 0.
-static float g_depRoom[2];
 // (a whole picture, labApi: a grey of its map, <name>_a.pgm, where what stands in a known room is shown; none: < 0)
 static float g_apiStands = -1.0f;
 static float g_apiFoot[2] = {0.5f, 0.8f}; // where it stands on the room's floor, of the picture's width and height
@@ -1272,26 +1248,6 @@ static float labShiftY(int eye, float z) {
     const float width = g_vr.width > 0.1f ? g_vr.width : 4.0f;
     return g_eyeY[eye] * z / max(g_eyeD[eye] - z, 0.2f) / width * (float)g_layW;
 }
-// The room of stage 1's picture, as vs_relief takes it: where it begins, the picture's eye and the viewer's seat
-// before that (metres), and where its lines meet (halves of the screen). False: the picture has no room.
-static bool labRoom(float r[5]) {
-    if (g_depRoom[0] <= 0.0f || g_depRoom[1] <= 0.01f || g_labPic) return false;
-    const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f;
-    r[0] = g_depRoom[0] * g_labLayers, r[1] = g_depRoom[1] * g_labLayers, r[2] = dist + r[0];
-    r[3] = g_labVanishX, r[4] = g_labHorizon;
-    return true;
-}
-// What stands in that room z metres behind the screen (the mech): how far right and down of its place in the
-// picture an eye sees it, in pixels of the picture (as vs_relief moves the room's points; the little that it is
-// larger or smaller to a head that leans in is left out).
-static void labRoomShift(int eye, float z, float *x, float *y) {
-    float r[5];
-    *x = labShift(eye, -z), *y = labShiftY(eye, -z);
-    if (!labRoom(r) || z <= r[0]) return;
-    const float deep = r[0] + (z - r[0]) * r[2] / r[1], d = g_eyeD[eye], gone = 1.0f - (d + r[0]) / (d + deep);
-    *x = labShift(eye, -deep) - r[3] * gone * 0.5f * (float)g_layW;
-    *y = labShiftY(eye, -deep) + r[4] * gone * 0.5f * (float)g_layH;
-}
 
 // a picture of ours as a file: 32 bits a pixel, the top row first
 static bool labSave(ID3D11DeviceContext *c, ID3D11Texture2D *t, const std::wstring &path) {
@@ -1326,9 +1282,9 @@ static bool labSave(ID3D11DeviceContext *c, ID3D11Texture2D *t, const std::wstri
 }
 
 // A grey or coloured picture of a file (PGM "P5" or PPM "P6", 8 bits). A comment may say
-// "#mw4vr far=<metres> mech=<0..1> foot=<x>,<y> room=<metres>,<metres>".
+// "#mw4vr far=<metres> mech=<0..1> foot=<x>,<y>".
 static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::vector<uint8_t> &px, float *farZ,
-                   float *mech, float *foot = nullptr, float *room = nullptr) {
+                   float *mech, float *foot = nullptr) {
     FILE *f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
     char line[256];
@@ -1344,11 +1300,6 @@ static bool labPnm(const std::wstring &path, char kind, UINT &w, UINT &h, std::v
                 if (foot) {
                     foot[0] = (float)atof(t + 5);
                     if (const char *u = strchr(t, ',')) foot[1] = (float)atof(u + 1);
-                }
-            if (const char *t = strstr(line, "room="))
-                if (room) {
-                    room[0] = (float)atof(t + 5);
-                    if (const char *u = strchr(t, ',')) room[1] = (float)atof(u + 1);
                 }
             continue;
         }
@@ -1589,7 +1540,6 @@ static void labDepth() {
     if (g_depScr == g_scr && g_depPic == g_labPic && g_dep[0].srv) return;
     g_depScr = g_scr, g_depPic = g_labPic;
     g_depMech = 0.5f;
-    g_depRoom[0] = g_depRoom[1] = 0.0f;
     g_apiStands = -1.0f;
     g_apiFoot[0] = 0.5f, g_apiFoot[1] = 0.8f;
     int found = 0;
@@ -1608,11 +1558,7 @@ static void labDepth() {
                              g_apiFoot);
             if (!dp.have)
                 dp.have = labPnm(g_dir + L"mw4vr_menu\\" + name + L"_" + std::to_wstring(st) + L".pgm", '5', w, h, px,
-                                 &dp.farZ, &g_depMech, nullptr, st == 1 ? g_depRoom : nullptr);
-            if (dp.have && st == 1 && g_depRoom[0] > 0.0f)
-                logf("lab: screen %ls: a room in its picture, from %.2f m behind the screen, seen from %.2f m before "
-                     "that - its lines meet at %.3f %.3f",
-                     name.c_str(), g_depRoom[0], g_depRoom[1], g_labVanishX, g_labHorizon);
+                                 &dp.farZ, &g_depMech);
             if (dp.have)
                 logf("lab: screen %ls, stage %d: a depth map of %u x %u, black %.2f m behind the screen", name.c_str(), st,
                      w, h, dp.farZ), ++found;
@@ -2023,11 +1969,9 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 if (SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
                     // (the backdrop under an opened list, made level: see labLevel)
                     const bool level = st == 1 && !g_labPic && g_lvHave && g_lvAny && g_lvSrv;
-                    float cb[16] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
-                                    2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
-                                    level ? -1.0f : 0.0f,      0};
-                    float r[5];
-                    if (st == 1 && labRoom(r)) cb[8] = r[0], cb[9] = r[1], cb[10] = r[2], cb[12] = r[3], cb[13] = r[4];
+                    const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
+                                         2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
+                                         level ? -1.0f : 0.0f,      0};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                 }
@@ -2075,7 +2019,8 @@ static bool labCompose(ID3D11DeviceContext *c) {
             if (st == 1 && mech) { // the mech, before the hangar
                 const float farZ = g_dep[1].have ? g_dep[1].farZ * g_labLayers : 0.0f;
                 D3D11_VIEWPORT vp = full;
-                labRoomShift(e, (1.0f - g_depMech) * farZ, &vp.TopLeftX, &vp.TopLeftY);
+                vp.TopLeftX = labShift(e, -(1.0f - g_depMech) * farZ);
+                vp.TopLeftY = labShiftY(e, -(1.0f - g_depMech) * farZ);
                 ID3D11ShaderResourceView *sv[2] = {g_lab[e].colSrv, g_lab[e].zSrv};
                 c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
                 c->OMSetBlendState(g_labBlend, one, 0xffffffff);
