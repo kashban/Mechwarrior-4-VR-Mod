@@ -837,6 +837,22 @@ static void vrLocate(XrTime when) {
     g_vrFovOk = true;
 }
 
+// the head's place alone, between the eyes, from the seat's reference (where a menu's screen stands before)
+static void vrMenuHead(XrTime when) {
+    XrView v[2];
+    if (!vrViewsAt(when, v)) return;
+    const XrVector3f &a = v[0].pose.position, &b = v[1].pose.position;
+    const float apart = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z);
+    if (!(apart > 1e-4f)) return; // (both eyes in one point: the runtime tells no place)
+    XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}};
+    if (g_vr.haveRef) ref = g_vr.ref;
+    const XrVector3f d = qrot(qconj(ref.orientation), XrVector3f{(a.x + b.x) * 0.5f - ref.position.x,
+                                                                 (a.y + b.y) * 0.5f - ref.position.y,
+                                                                 (a.z + b.z) * 0.5f - ref.position.z});
+    g_vr.menuHead[0] = d.x, g_vr.menuHead[1] = d.y, g_vr.menuHead[2] = d.z;
+    g_vr.menuHeadFrame = g_frame;
+}
+
 // the cockpit's values as changed by a hot key: into this cockpit's profile when it is known
 // (it is "set by hand" from then on), else into [vr]
 static void vrStoreValues(const MechValues &v) {
@@ -3388,6 +3404,9 @@ int vrApiBegin(MW4Eye *eyes, bool camera) {
     // The eyes' poses - and with the first of them the seat's reference - only for a frame with a camera: in the
     // menus before, the runtime told poses without a place yet (a test run sat a metre beside its cockpit).
     if (g_apiWanted && camera) vrLocate(shown);
+    // A menu's frame: where the head is, and no more, for the menus in depth - what lies behind their screen is
+    // seen from there. (Not vrLocate: it would take the seat's reference from a pose told in a menu.)
+    if (g_apiWanted && !camera && g_labOn) vrMenuHead(shown);
     // [vr] tracking=0: the fixed screen. The eyes stay where the seat's reference is, eye_offset_m to each side
     // (game metres); the head moves nothing.
     if (!g_vr.tracking && g_apiWanted && camera && g_vr.haveRef && g_vrPoseOk[0] && g_vrPoseOk[1])

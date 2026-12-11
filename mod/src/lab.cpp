@@ -160,7 +160,19 @@ static void labEyes() {
     g_eyeFrame = g_frame;
     const float dist = g_vr.distance > 0.2f ? g_vr.distance : 2.5f;
     float h[3] = {};
-    if (g_labHead && g_vr.tracking && !g_apiMode) { // (mw4hook's interface: no poses are asked for in a menu)
+    if (g_labHead && g_vr.tracking && g_apiMode) {
+        // (mw4hook's interface: a menu's frame has no eyes' poses - the head's place is asked for by itself,
+        // vr.cpp. Without it what is far in a picture went along with the head: a room seemed to turn and its
+        // corners to give way as the head moved to the side.)
+        if (g_vr.menuHeadFrame != ~0u && g_frame - g_vr.menuHeadFrame < 30)
+            for (int i = 0; i < 3; ++i)
+                if (g_vr.menuHead[i] == g_vr.menuHead[i]) h[i] = max(-0.6f, min(0.6f, g_vr.menuHead[i]));
+        static bool told;
+        if (!told && g_vr.menuHeadFrame != ~0u)
+            told = true, logf("lab: frame %u: the head's place counts in a menu too: %.2f m to the right, %.2f m up, "
+                              "%.2f m back from the seat's reference",
+                              g_frame, g_vr.menuHead[0], g_vr.menuHead[1], g_vr.menuHead[2]);
+    } else if (g_labHead && g_vr.tracking) {
         const XrVector3f &a = g_vr.next[0].position, &b = g_vr.next[1].position;
         const float mid[3] = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f};
         for (int i = 0; i < 3; ++i)
@@ -1107,7 +1119,9 @@ static bool labOut(const D3D11_TEXTURE2D_DESC &bd) {
 // A depth map is a file of the screen's own, mw4vr_menu\<name>_<stage>.pgm in the game's folder (a stage without
 // a file stays flat). A screen is known by its look: <name>_sig.ppm beside the maps is its backdrop's picture
 // made small, and a frame whose backdrop looks the same is that screen - whatever the game's textures hold,
-// for the game fills them anew each time a screen is come back to. [vr] menu_3d_dump=1 writes each screen that
+// for the game fills them anew each time a screen is come back to. (<name>_sigm.pgm, where there is one: the cells
+// of that look that count - a part of the backdrop that changes with what the screen shows is left out.)
+// [vr] menu_3d_dump=1 writes each screen that
 // is not known yet there - its look and its stages as pictures (<name>_s<stage>.bmp), for the depth maps to be
 // made from. The renderer's
 // output pass (gamma, into the frame) is made for each eye's picture, and those are what the headset's eyes
@@ -1146,6 +1160,9 @@ struct LabScreen {
     // (the look of its whole picture, where the menu comes as one - labApi; empty: its backdrop is all of it)
     std::vector<uint8_t> whole;
     std::vector<uint8_t> use; // of the whole picture's: a cell counts (not 0); empty: all do
+    // of the backdrop's: a cell counts (not 0); empty: all do. Where it does not, the backdrop holds a picture that
+    // is another one from time to time, and what stands in "sig" there is one of them.
+    std::vector<uint8_t> part;
 };
 // This frame's menu is one finished picture (labApi, mw4hook's interface without the mod's hooks for a menu's
 // draws), not stages drawn one after another.
@@ -1359,17 +1376,21 @@ static void labScreens() {
     // mw4hook's interface hands a menu over as one finished picture (labApi): a screen whose backdrop is not all of
     // it - a film behind it, panels over it - has a look of that whole picture beside the backdrop's, <name>_siga.ppm.
     for (LabScreen &s : g_screens) {
-        std::vector<uint8_t> whole;
+        std::vector<uint8_t> whole, use;
         UINT w = 0, ht = 0;
-        if (g_apiMode && labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
-            w == LAB_SIG_W && ht == LAB_SIG_H) {
-            s.whole = whole;
-            // (a film shows in that picture, another of its pictures every frame: <name>_sigm.pgm says which cells
-            // count - black: this one does not)
-            if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, s.use, nullptr, nullptr) ||
-                w != LAB_SIG_W || ht != LAB_SIG_H)
-                s.use.clear();
-        }
+        const bool pic = labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
+                         w == LAB_SIG_W && ht == LAB_SIG_H;
+        // <name>_sigm.pgm says which cells of a look count - black: this one does not. It belongs to the whole
+        // picture's look where the screen has one (a film shows in that picture, another of its pictures every
+        // frame), and to the backdrop's look else: a screen whose backdrop holds a picture that changes - a planet
+        // seen from its orbit, an arena's poster and the adverts beside it - is one screen with any of them.
+        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, use, nullptr, nullptr) ||
+            w != LAB_SIG_W || ht != LAB_SIG_H)
+            use.clear();
+        if (!pic)
+            s.part = use;
+        else if (g_apiMode)
+            s.whole = whole, s.use = use;
     }
     logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm)", (unsigned)g_screens.size());
 }
@@ -1460,15 +1481,19 @@ static void labScreen(ID3D11DeviceContext *c) {
     for (size_t i = 0; i < g_screens.size(); ++i) {
         const LabScreen &k = g_screens[i];
         const bool pic = g_labPic && !k.whole.empty();
-        const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : std::vector<uint8_t>());
+        const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : k.part);
         if (o < off) off = o, best = (int)i;
     }
     const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
-    { // (the cells a list lies over: dark and grey now, and not so in the screen's known look)
+    { // (the cells a list lies over: dark and grey now, or dark with its marked line's blue, and not so in the
+      // screen's known look)
         uint8_t on[sizeof g_lvOn] = {};
         bool any = false;
         const std::vector<uint8_t> *was = scr >= 0 && !g_labPic ? &g_screens[scr].sig : nullptr;
+        // (not where the screen's picture changes: a dark picture there is no list)
+        const std::vector<uint8_t> *part = was && g_screens[scr].part.size() == sig.size() / 3 ? &g_screens[scr].part : nullptr;
         for (size_t i = 0; was && was->size() == sig.size() && i < sig.size() / 3 && i < sizeof on; ++i) {
+            if (part && !(*part)[i]) continue;
             const int r = sig[i * 3], g = sig[i * 3 + 1], b = sig[i * 3 + 2];
             const int hi = max(r, max(g, b)), lo = min(r, min(g, b));
             const int wr = (*was)[i * 3], wg = (*was)[i * 3 + 1], wb = (*was)[i * 3 + 2];
@@ -1476,6 +1501,10 @@ static void labScreen(ID3D11DeviceContext *c) {
             // (a list's box is black, its text white: dark and without colour - where the screen has colour, or is
             // a good deal lighter. A frame's steel is dark and grey too, but it is so in the known look as well.)
             if (hi < 90 && hi - lo < 14 && (whi - wlo >= 18 || whi - hi > 30)) on[i] = 255, any = true;
+            // (the list's marked line is blue, and a cell it runs through is black with blue in it - no grey. The
+            // line may fill the only cells that would tell of the list: the list was not seen then, and the line
+            // over a frame's edge stood out for as long as the pointer was on it.)
+            if (b >= g + 12 && g >= r && b < 130 && wb < wg + 6) on[i] = 255, any = true;
         }
         { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
             unsigned n = 0;
