@@ -153,9 +153,30 @@ HRESULT STDMETHODCALLTYPE H_CreateBuffer(ID3D11Device *d, const D3D11_BUFFER_DES
                                          const D3D11_SUBRESOURCE_DATA *init, ID3D11Buffer **out) {
     HRESULT hr = ORIG(PFN_CreateBuffer, d, VT_Dev_CreateBuffer)(d, desc, init, out);
     if (d == g_foreignDev || d == g_recDev || d == g_turnDev) return hr;
+    // (mw4hook's interface: geometry that comes with its content is a loaded model's - not the mod's own, and not
+    // a buffer filled anew each frame)
+    if (g_apiMode && SUCCEEDED(hr) && desc && init && !g_rpOwn && d == g_dev &&
+        (desc->BindFlags & (D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))) {
+        InterlockedIncrement(&g_loadBufs);
+        InterlockedExchange(&g_loadTick, (LONG)GetTickCount());
+    }
     if (SUCCEEDED(hr) && out && *out && desc && (desc->BindFlags & D3D11_BIND_CONSTANT_BUFFER)) {
         std::lock_guard<std::mutex> lk(g_shMx);
         g_cbSize[*out] = desc->ByteWidth;
+    }
+    return hr;
+}
+
+// mw4hook's interface only: a picture to draw with (no target of a pass, nothing to read back) is a loaded one
+volatile LONG g_loadBufs, g_loadTexs, g_loadTick;
+HRESULT STDMETHODCALLTYPE H_CreateTexture2D(ID3D11Device *d, const D3D11_TEXTURE2D_DESC *desc,
+                                            const D3D11_SUBRESOURCE_DATA *init, ID3D11Texture2D **out) {
+    HRESULT hr = ORIG(PFN_CreateTexture2D, d, VT_Dev_CreateTexture2D)(d, desc, init, out);
+    if (SUCCEEDED(hr) && desc && !g_rpOwn && d == g_dev && desc->Usage != D3D11_USAGE_STAGING &&
+        (desc->BindFlags & D3D11_BIND_SHADER_RESOURCE) &&
+        !(desc->BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS))) {
+        InterlockedIncrement(&g_loadTexs);
+        InterlockedExchange(&g_loadTick, (LONG)GetTickCount());
     }
     return hr;
 }

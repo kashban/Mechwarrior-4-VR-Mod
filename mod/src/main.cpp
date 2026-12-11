@@ -334,8 +334,18 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
     return n;
 }
 
+// mw4hook's interface: what the renderer's device makes while a map is loaded, for the mission's first pictures
+// held back ([vr] load_hold; api.cpp). These two methods of the device and no other; nothing of a frame's draws.
+static void hookLoads(ID3D11Device *dev) {
+    if (!g_apiHold) return;
+    const bool a = patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
+    const bool b = patch(dev, VT_Dev_CreateTexture2D, (void *)H_CreateTexture2D);
+    if (a || b) logf("device %p: what it makes is counted (a mission's first pictures wait for the loading)", dev);
+}
+
 static void hookDevice(ID3D11Device *dev) {
     const bool lab = g_apiMode; // (mw4hook's interface: the hooks the menus in depth need, see hookContext)
+    if (lab) hookLoads(dev);
     patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
     patch(dev, VT_Dev_CreateVertexShader, (void *)H_CreateVertexShader);
     if (!lab) {
@@ -677,6 +687,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter *a, D3D_DRIVER_TYP
         if (api) {
             if (!g_vrInitRunning) apiRegister();
             if (!g_vrInitRunning && g_labOn) hookDevice(*dev); // ([vr] menu_3d: a menu's draws, by hooks)
+            if (!g_vrInitRunning && !g_labOn) hookLoads(*dev);
         } else if (g_vrInitRunning) {
             ID3D11DeviceContext *ic = nullptr;
             (*dev)->GetImmediateContext(&ic);
@@ -704,6 +715,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(IDXGIAdapter *a, D3
     if (apiProbe()) {
         if (SUCCEEDED(hr) && !g_vrInitRunning) apiRegister();
         if (SUCCEEDED(hr) && !g_vrInitRunning && g_labOn && dev && *dev) hookDevice(*dev);
+        if (SUCCEEDED(hr) && !g_vrInitRunning && !g_labOn && dev && *dev) hookLoads(*dev);
         return hr;
     }
     if (SUCCEEDED(hr) && dev && *dev) hookDevice(*dev);

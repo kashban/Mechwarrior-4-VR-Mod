@@ -9,6 +9,7 @@
 #define IDX(T, m) (int)(offsetof(T##Vtbl, m) / sizeof(void *))
 
 const int VT_Dev_CreateBuffer = IDX(ID3D11Device, CreateBuffer);
+const int VT_Dev_CreateTexture2D = IDX(ID3D11Device, CreateTexture2D);
 const int VT_Dev_CreateVertexShader = IDX(ID3D11Device, CreateVertexShader);
 const int VT_Dev_CreateInputLayout = IDX(ID3D11Device, CreateInputLayout);
 const int VT_Dev_CreatePixelShader = IDX(ID3D11Device, CreatePixelShader);

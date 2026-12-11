@@ -1020,7 +1020,7 @@ struct McHold {
 };
 // one frame: is it a battle's, was the complete world drawn in it, the clock (ms). How dark the picture is to be:
 // 1 wholly, 0 not at all
-static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now) {
+static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now, double maxMs = MC_HOLD_MAX) {
     if (!battle) {
         h = {};
         return 0;
@@ -1034,7 +1034,7 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
             h.t0 = now;
             return h.state == MC_HOLD_SHOWN ? 0.0f : 1.0f;
         }
-        if (now - h.t0 >= MC_HOLD_MAX) h.state = MC_HOLD_FADING, h.t0 = now;
+        if (now - h.t0 >= maxMs) h.state = MC_HOLD_FADING, h.t0 = now;
         return 1;
     }
     if (h.state == MC_HOLD_FADING) {
@@ -1044,6 +1044,22 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
     }
     return 0;
 }
+// mw4hook's interface (api.cpp): "complete" as the renderer tells it is its terrain and what it plants there. The
+// rest it adds to a map - models in place of the game's, water, what stands about - is made while the first
+// pictures are drawn already, and the interface does not tell when that is over. The mod's own hooks on the
+// renderer's device tell (hooks.cpp): every piece of geometry and every picture made there. No more is being
+// loaded once nothing was made for MC_HOLD_QUIET ms. now, last: a clock of 32 bits (ms) that wraps; any: something
+// was made at all. (Another thread may have made something since the frame read its clock: last is the later one
+// then, and that is not "long ago".)
+enum { MC_HOLD_QUIET = 300 };
+static inline bool mcLoadQuiet(unsigned now, unsigned last, bool any) {
+    return !any || (int)(now - last) >= (int)MC_HOLD_QUIET;
+}
+// How long the picture stays dark at most: while the renderer is still loading, MC_HOLD_LOADING ms (a picture
+// that stays dark for ever is worse than one that is not whole); with nothing loading any more and the world still
+// not said to be complete - a map without that terrain - MC_HOLD_MAX as on the mod's own way.
+static const double MC_HOLD_LOADING = 20000;
+static inline double mcHoldMax(bool quiet) { return quiet ? MC_HOLD_MAX : MC_HOLD_LOADING; }
 
 // ---- the methods the mod has put a hook into, and what stood there before (base.cpp) ----
 // One table of an object's methods: for each place the hook the mod put there, and the method it took the place of.

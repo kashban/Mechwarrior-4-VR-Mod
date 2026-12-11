@@ -30,7 +30,7 @@ static int g_apiCamN;
 static float g_apiCam[4][4];
 static int g_apiCamWasN; // the frame before's: where the HUD's picture comes before the windows are told
 static float g_apiCamWas[4][4];
-static int g_apiHold = 1;  // [vr] load_hold
+int g_apiHold = 1;         // [vr] load_hold
 static int g_apiWater = 1; // [vr] water_both_eyes
 
 // The HUD's picture has the size of the game's window - half an eye's picture and less. The renderer scales it
@@ -164,6 +164,65 @@ static void apiHudKeep(const MW4FrameInfo *info) {
     if (info->screen != MW4_PAUSED) mw5HudCopy(info->context, g_apiHud); // (the monitors keep the battle's HUD)
 }
 
+// A mission's first pictures are held back until all of it is there, and then come up (core.h, mcHoldStep) - with
+// the flight around the mech a mission may begin with as without it: that film is drawn in the same world, and it
+// was shown while the world was still being made. All of it:
+//   - the renderer's terrain and what it plants there: the interface tells (worldComplete);
+//   - what else the renderer adds to the map - models of its own in place of the game's, water, what stands
+//     about: the interface does not tell. The mod's hooks on the device do (hooks.cpp): nothing made for a while;
+//   - the cockpit of ours for this mech: read from its file in one of the first frames.
+// Not for ever: see mcHoldMax. [vr] load_hold=0: nothing is held back. How dark this frame's picture is, 0..1.
+static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
+    static McHold hold;
+    static ULONGLONG t0, tWorld, tCockpit, tShown;
+    static LONG bufs0, texs0, bufsShown, texsShown;
+    static bool everWorld, everCockpit;
+    if (!g_apiHold) return 0;
+    const bool world =
+        stereo && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED || info->screen == MW4_CUTSCENE);
+    const ULONGLONG now = GetTickCount64();
+    const LONG bufs = g_loadBufs, texs = g_loadTexs;
+    const bool quiet = mcLoadQuiet((unsigned)now, (unsigned)g_loadTick, bufs != 0 || texs != 0);
+    const bool cockpit = !g_mw5On || !g_mw5Name[0] || g_mw5State != 0;
+    const int was = hold.state;
+    if (world && was == MC_HOLD_IDLE) {
+        t0 = now, tWorld = tCockpit = 0, everWorld = everCockpit = false, bufs0 = bufs, texs0 = texs;
+        logf("hold: frame %u: a mission begins (screen %d, map '%s') - its picture is held back until all is loaded",
+             g_frame, (int)info->screen, info->map ? info->map : "");
+    }
+    if (world && was <= MC_HOLD_DARK) {
+        if (info->worldComplete && !everWorld) everWorld = true, tWorld = now;
+        if (cockpit && !everCockpit) everCockpit = true, tCockpit = now;
+    }
+    const float a =
+        mcHoldStep(hold, world, info->worldComplete != 0 && cockpit && quiet, (double)now, mcHoldMax(quiet));
+    if (was == MC_HOLD_DARK && hold.state != MC_HOLD_DARK) {
+        const bool all = hold.ok >= MC_HOLD_SETTLE;
+        logf("hold: frame %u: the picture was held back for %d frames, %.1f s - %s", g_frame, hold.n,
+             (double)(now - t0) / 1000,
+             hold.state == MC_HOLD_SHOWN ? "all was there from the first one, it is shown at once"
+             : all                       ? "all is loaded, the picture comes up"
+             : quiet                     ? "the world did not say it is complete, the picture comes up"
+                                         : "the renderer is still loading after that long, the picture comes up");
+        logf("hold:   the world said it is complete %s (after %.1f s), the cockpit of ours %s (after %.1f s); the "
+             "renderer made %ld pieces of geometry and %ld pictures meanwhile, the last %.1f s ago",
+             everWorld ? "yes" : "NOT", everWorld ? (double)(tWorld - t0) / 1000 : 0.0,
+             !g_mw5On      ? "is off"
+             : everCockpit ? "was read"
+                           : "was NOT read",
+             everCockpit ? (double)(tCockpit - t0) / 1000 : 0.0, bufs - bufs0, texs - texs0,
+             bufs != 0 || texs != 0 ? (double)(uint32_t)((uint32_t)now - (uint32_t)g_loadTick) / 1000 : 0.0);
+        tShown = now, bufsShown = bufs, texsShown = texs;
+    }
+    // (did the picture come up too early? What the renderer still made in the ten seconds after)
+    if (tShown && (now - tShown >= 10000 || !world)) {
+        logf("hold: in the %.0f s after the picture came up the renderer made %ld pieces of geometry and %ld pictures",
+             (double)(now - tShown) / 1000, bufs - bufsShown, texs - texsShown);
+        tShown = 0;
+    }
+    return a;
+}
+
 // a frame is over: its pictures go to the headset, then the test run's record (e2e.cpp, perf.cpp) and a line for
 // the log now and then
 static void apiFrameEnd(const MW4FrameInfo *info) {
@@ -241,10 +300,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         PerfScope perf(PF_OURS);
         ApiEnd end = {};
         end.stereo = stereo;
-        // A battle's first pictures (the old terrain, no trees yet) are held back and then come up, as on the mod's
-        // own way (core.h, mcHoldStep): not for ever where the world never says it is complete. [vr] load_hold=0: not.
-        static McHold hold;
-        end.hold = g_apiHold ? mcHoldStep(hold, battle, info->worldComplete != 0, (double)GetTickCount64()) : 0;
+        end.hold = apiHoldStep(info, stereo);
         end.dark = stereo && end.hold >= 1;
         end.flat = stereo ? nullptr : info->colour;
         ID3D11Texture2D *relief[2] = {}; // ([vr] menu_3d: the menu's picture as a relief, one for each eye)
