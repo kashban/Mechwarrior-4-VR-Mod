@@ -174,6 +174,13 @@ as `MW4VR-arms-<version>.zip` beside the package: put the zip beside the unpacke
 (no lines in `mw4vr.ini` - write them under `[vr]`; their values are at the end of `mw4vr.ini.example`);
 `arms_all=1` draws every part, to see what there is.
 
+**The menus in depth** (`[vr] menu_3d`, on by default; `menu_3d=0`: flat). Outside a battle the game's menus are drawn
+as a relief: frames, buttons and the hangar behind them at their own distances. That needs a depth map for each
+screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. A release has the maps as
+`MW4VR-menus-<version>.zip` beside the package: put the zip beside the unpacked package (or unpack it there as
+`menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
+made from MekPak 3.1c in English.
+
 The converter turns the larger faces of the material `Panels*` into monitors and writes a `<name>.ini` beside
 each `.mwc`: which part of the HUD each monitor shows (`screen_<n>`; `screen_<n>_turn`: its picture turned by so
 many degrees), the eye's place, the size. Change it as
