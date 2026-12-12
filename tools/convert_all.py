@@ -129,13 +129,13 @@ def main(argv):
         ini = os.path.join(out, name + '.ini')
         had = os.path.exists(ini)
         # made again: what is there stands aside until the new one is written, and comes back if it is not
-        aside = [f for f in (target, ini) if again and os.path.exists(f)]
+        aside = [file for file in (target, ini) if again and os.path.exists(file)]
         before = None
         if ini in aside:
             with open(ini) as f:
                 before = f.read()
-        for f in aside:
-            os.replace(f, f + '.aside')
+        for file in aside:
+            os.replace(file, file + '.aside')
         try:
             mod = bool(own and own[0])  # a mod's cockpit: its own export root, and shaded by its vertex colours
             src, base, given, roles, names = path + '.gltf', own[0] if mod else root, None, None, None
@@ -145,15 +145,15 @@ def main(argv):
             cc.convert(src, base, target, tmax, log=log, shade=mod, given=given, roles=roles, names=names)
         except Exception as e:  # noqa: BLE001 - one cockpit that cannot be read does not stop the others
             failed += 1
-            for f in (target, ini) if aside else (target,):
-                if os.path.exists(f):
-                    os.remove(f)
-            for f in aside:
-                os.replace(f + '.aside', f)
+            for file in (target, ini) if aside else (target,):
+                if os.path.exists(file):
+                    os.remove(file)
+            for file in aside:
+                os.replace(file + '.aside', file)
             print('%-16s FAILED: %s' % (name, e))
             continue
-        for f in aside:
-            os.remove(f + '.aside')
+        for file in aside:
+            os.remove(file + '.aside')
         done += 1
         note = ''
         if new:
