@@ -3813,8 +3813,9 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // the eyes' pictures are finished: their edges smoothed (aa.cpp), before a diagnosis picture or the video takes them
     for (int e = 0; drawn && !end.dark && e < 2; ++e) aaApply(ctx, g_apiTex[e]);
     if (drawn || end.flat)
-        shotFrame(ctx, drawn ? g_apiTex[0] : end.flat, drawn ? g_apiTex[1] : nullptr, drawn ? hud : nullptr,
-                  drawn ? "both eyes, the renderer's own" : "one flat picture");
+        // (a menu in depth has a picture for each eye too, lab.cpp: both are taken)
+        shotFrame(ctx, drawn ? g_apiTex[0] : end.flat, drawn ? g_apiTex[1] : end.flatR, drawn ? hud : nullptr,
+                  drawn ? "both eyes, the renderer's own" : end.flatR ? "both eyes, a menu in depth" : "one flat picture");
     // This frame's picture goes into the video (rec.cpp): the eyes' images are copied while they are still held -
     // once released they are the runtime's.
     const bool rec = g_apiBegun && recBegin();
