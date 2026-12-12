@@ -5,13 +5,14 @@
 # .mwc is already there is left alone; delete the file to have it made again.
 # A cockpit the MechWarrior 5 mod MechWarriorVR rebuilt (the export has it under <export root>/vr, with the mod's
 # blueprints) is taken in that form: blank plates in place of painted instruments, and on them the screens the
-# mod's blueprint places - each showing its part of the HUD. Where such a cockpit's .ini is there already (from
-# the cockpit as the game has it: other monitors, or none), the new one is written beside it as <name>.ini.new:
-# yours to take over or not.
+# mod's blueprint places - each showing its part of the HUD.
+# A cockpit's .ini that is there already (yours, or the one the setup put there from the package) stays as it is
+# while it names the monitors the cockpit has. Where it names others or none - written for the cockpit as the game
+# has it, or before the converter knew the monitors - it is written anew with the cockpit's monitors and their
+# parts of the HUD, its other values (the eye, the size, the places on the glass) are taken over, and the one that
+# was there is kept as <name>.ini.old. (Kept as it was, such an .ini left the monitors without their parts.)
 # --again: the cockpits that are there already are made again as well (after MechWarriorVR or another mod was
-# installed in MechWarrior 5). A cockpit's .ini stays yours while its monitors are the same as before; where they
-# are others now, the .ini is written anew with the new monitors, your other values (the eye, the size, the places
-# on the glass) are taken over into it, and the one you had is kept as <name>.ini.old.
+# installed in MechWarrior 5).
 import json
 import os
 import sys
@@ -80,8 +81,8 @@ def carried(old, new):
     return '\n'.join(lines) + '\n'
 
 
-def again_ini(ini, before):
-    """after a cockpit was made again: before is the text of the .ini it had, ini the file written new. -> True
+def settle_ini(ini, before):
+    """after a cockpit was made: before is the text of the .ini it had, ini the file written new. -> True
     where the monitors are others than before (the new file stays, with the old one's other values; the old one
     is kept as .old), False where they are the same (the old file is back)"""
     with open(ini) as f:
@@ -127,9 +128,9 @@ def main(argv):
             said.append(' '.join(str(x) for x in a))
 
         ini = os.path.join(out, name + '.ini')
-        had = os.path.exists(ini)
-        # made again: what is there stands aside until the new one is written, and comes back if it is not
-        aside = [file for file in (target, ini) if again and os.path.exists(file)]
+        # what is there (an .ini; made again: the cockpit too) stands aside until the new one is written, and
+        # comes back if it is not
+        aside = [file for file in (target, ini) if os.path.exists(file)]
         before = None
         if ini in aside:
             with open(ini) as f:
@@ -158,14 +159,8 @@ def main(argv):
         note = ''
         if new:
             note = ', as MechWarriorVR rebuilt it'
-        if before is not None:
-            if again_ini(ini, before):
-                note += ' (other monitors than before: your .ini is %s.ini.old, its other values taken over)' % name
-        elif new and had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
-            places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in new[2]]
-            with open(ini + '.new', 'w') as f:
-                f.write(cc.ini_text(places, new[3]))
-            note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
+        if before is not None and settle_ini(ini, before):
+            note += ' (other monitors than its .ini named: that one is %s.ini.old, its other values taken over)' % name
         screens = len([s for s in said if s.startswith('  screen ')])
         print('%-16s %2d monitors, %4d MB%s' % (name, screens, os.path.getsize(target) >> 20, note))
     print('%d converted, %d failed' % (done, failed))
