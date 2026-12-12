@@ -5,7 +5,7 @@ Five workflows on GitHub Actions (`.github/workflows`). What a workflow checks, 
 | Workflow | When | What it does |
 |---|---|---|
 | **CI** (`ci.yml`) | every push to `main`, every pull request | builds the DLLs, runs all tests, holds the coverage gate, puts the package together, runs the guards, the SAST scan and the security checks (`docs/security-check.md`) |
-| **Mutation tests** (`mutation.yml`) | every night after a day with commits; by hand (not on pull requests: run `python tests/mutate.py` before one that touches `core.h`, the converter, `vr_screens.py` or their tests) | plants errors into `core.h` and the converter and fails when a test does not notice one |
+| **Mutation tests** (`mutation.yml`) | every night after a day with commits; by hand (not on pull requests: run `python tests/mutate.py` before one that touches `core.h`, the converter, `vr_screens.py` or their tests) | plants errors into `core.h` and the converter and fails when a test does not notice one; a night without a commit ends as the run before it ended, so a failed run stays failed until the tests are mended |
 | **AI review** (`ai-review.yml`) | pull requests from the repository itself, once switched on | a local model reads the diff and writes its findings as a comment; advisory, never fails |
 | **Release** (`release.yml`) | a tag `v<version>` | checks the tag against the version the mod logs, builds, tests, packages with the trees, makes the pre-release |
 | **Publish** (`publish.yml`) | by hand, for a version tested in the headset | makes the pre-release the latest release and sends the package to Nexus Mods |
@@ -20,6 +20,7 @@ Five workflows on GitHub Actions (`.github/workflows`). What a workflow checks, 
 | The shaders compile (`fxc`; in the pipeline the tests may not be skipped) | CI, Release | the same |
 | Line coverage of the converter and the guard, 95 % | CI | `python -m coverage run -m unittest discover -s tests`, then `python -m coverage report --include=tools/cockpit_convert.py,tools/ci/guard.py --fail-under=95` |
 | Mutation score 100 % (`tests/mutation_floor.json`; the floors only rise) | Mutation tests | `python tests/mutate.py` |
+| The last mutation run on `main` passed, and nothing it works on was changed since (`tools/ci/mutation_gate.ps1`) | Release | `gh run list --workflow mutation.yml --branch main --limit 3` |
 | Nothing of MechWarrior 5 or its mods, no large file, no private data - in the files and in all of history | CI | `python tools/ci/guard.py --history` |
 | The package holds nothing of MechWarrior 5 | CI, Release | `tools\package.ps1` |
 | No secrets in the code or its history (gitleaks) | CI | `gitleaks git --redact .` |
@@ -75,7 +76,10 @@ changed in a fork's pull request could name the runner.
 
 1. Set the version in `mod/src/main.cpp` (`MW4VR v<version>`), commit; the commit's message becomes the release notes.
 2. `git tag v<version>` on that commit and push the tag. **Release** does the rest; a version that does not build or
-   fails a test gets no release.
+   fails a test gets no release. Neither does one whose mutation tests failed in their last run on `main`, or
+   whose `core.h`, converter, `vr_screens.py` or their tests were changed since that run: start the run
+   (`gh workflow run mutation.yml`), let it pass, then run the release again (`gh run rerun <the release's run>`) -
+   the tag stays where it is.
 3. Test the pre-release in the headset.
 4. Start **Publish** with the version (Actions, Publish, Run workflow; or `gh workflow run publish.yml -f version=v<version>`).
 
