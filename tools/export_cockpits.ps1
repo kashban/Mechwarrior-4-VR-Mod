@@ -161,5 +161,6 @@ if ($vrPak) {
         "{0} blueprints of MechWarriorVR saved" -f @(Get-ChildItem (Join-Path $vrOut 'UmodelSaved') -Recurse -Filter '*_Cockpit.uasset' -ErrorAction SilentlyContinue).Count
     }
 }
+elseif ($Mods -and (Test-Path $Mods)) { "MechWarriorVR is not in the mods folder (no MechWarriorVR_Cockpits.pak under $Mods): the cockpits as the game has them" }
 $rows | Set-Content (Join-Path $Out 'cockpits.txt') -Encoding utf8
 "list written: $(Join-Path $Out 'cockpits.txt')"

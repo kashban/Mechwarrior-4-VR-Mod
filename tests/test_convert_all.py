@@ -132,6 +132,59 @@ class Rebuilt(unittest.TestCase):
             run(export(d), out)
             self.assertFalse(os.path.exists(os.path.join(out, 'crab.ini.new')))
 
+    def test_again_a_cockpit_the_mod_rebuilt_since_gets_its_monitors(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            run(export(d, vr=False, own=False, blueprint=False), out)  # at first: as the game has them
+            ini = os.path.join(out, 'atlas.ini')
+            first = get(ini, 'r').replace('eye_up_m=0.000', 'eye_up_m=0.040') + 'glass_radar=1 2 3 4\n'
+            put(ini, first)
+            self.assertIn('\nscreens=0\n', first)
+            root = export(os.path.join(d, 'second'))  # then MechWarriorVR is installed
+            self.assertEqual(run(root, out)[0], '0 converted, 0 failed')  # (without --again: left alone)
+            said = run(root, out, '--again')
+            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it '
+                                      '(other monitors than before: your .ini is atlas.ini.old, its other values taken over)')
+            self.assertEqual(said[1:3], ['crab              2 monitors,    0 MB', '2 converted, 0 failed'])
+            self.assertEqual(len(cc.read_mwc(os.path.join(out, 'atlas.mwc'))), 5)
+            new = get(ini, 'r')
+            self.assertIn('; radar\nscreen_1=' + cc.HUD_PARTS['radar'], new)
+            self.assertIn('\nscreens=1\n', new)  # the new monitors decide this
+            self.assertIn('\neye_up_m=0.040\n', new)  # yours, in its place
+            self.assertEqual(new.count('eye_up_m='), 1)
+            self.assertTrue(new.endswith('\nglass_radar=1 2 3 4\n'))  # yours, which the new one did not have
+            self.assertEqual(get(ini + '.old', 'r'), first)
+            self.assertEqual([f for f in os.listdir(out) if f.endswith(('.aside', '.new'))], [])
+
+    def test_again_an_ini_of_the_same_monitors_stays_yours(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            root = export(d)
+            run(root, out)
+            for name in ('atlas', 'crab'):
+                ini = os.path.join(out, name + '.ini')
+                put(ini, get(ini, 'r').replace('scale=1.000', 'scale=0.900') + 'screen_0=0 0 1 1\n')
+            mine = get(os.path.join(out, 'atlas.ini'), 'r')
+            said = run(root, out, '--again')
+            self.assertEqual(said[:3], ['atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it',
+                                        'crab              2 monitors,    0 MB', '2 converted, 0 failed'])
+            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), mine)
+            self.assertIn('scale=0.900', get(os.path.join(out, 'crab.ini'), 'r'))
+            self.assertEqual([f for f in os.listdir(out) if f.endswith(('.aside', '.new', '.old'))], [])
+
+    def test_again_a_cockpit_that_fails_keeps_what_was_there(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            root = export(d, vr=False, own=False, blueprint=False)
+            run(root, out)
+            before = {f: get(os.path.join(out, f), 'rb') for f in ('atlas.mwc', 'atlas.ini')}
+            os.remove(os.path.join(root, *MESH, 'Atlas_Cockpit_SKM.gltf'))
+            said = run(root, out, '--again')
+            self.assertTrue(said[0].startswith('atlas            FAILED: '), said)
+            self.assertEqual(said[2], '1 converted, 1 failed')
+            self.assertEqual({f: get(os.path.join(out, f), 'rb') for f in before}, before)
+            self.assertEqual([f for f in os.listdir(out) if f.endswith('.aside')], [])
+
     def test_a_mods_own_cockpit_is_not_looked_up(self):
         with tempfile.TemporaryDirectory() as d:
             root = export(d)
