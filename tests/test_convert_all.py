@@ -102,35 +102,67 @@ class Rebuilt(unittest.TestCase):
             blueprints = {'/../elsewhere/atlas_cockpit_skm': 'x'}
             self.assertIsNone(ca.rebuilt(root, os.path.join(d, 'elsewhere', 'Atlas_Cockpit_SKM'), blueprints))
 
-    def test_an_ini_of_yours_is_kept_and_the_new_one_put_beside_it(self):
+    def test_an_ini_without_the_monitors_gets_them(self):
+        # (the setup puts the package's .ini there before the cockpits are converted: many name no monitor)
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, 'out')
             os.makedirs(out)
-            put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
+            was = '[cockpit]\nscale=0.950\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n'
+            put(os.path.join(out, 'atlas.ini'), was)
             said = run(export(d), out)
-            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it (your .ini is kept: the monitors are in atlas.ini.new)')
-            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=0\n; screen_<n> = ...\nglass_radar=1 2 3 4\n')
-            new = get(os.path.join(out, 'atlas.ini.new'), 'r')
-            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], new)
+            self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it '
+                                      '(other monitors than its .ini named: that one is atlas.ini.old, its other values taken over)')
+            new = get(os.path.join(out, 'atlas.ini'), 'r')
+            self.assertIn('; radar\nscreen_1=' + cc.HUD_PARTS['radar'], new)
             self.assertIn(';   2: 0.18 m to the right, 0.47 m ahead, 207 cm2', new)
+            self.assertIn('\nscreens=1\n', new)
+            self.assertIn('\nscale=0.950\n', new)
+            self.assertTrue(new.endswith('\nglass_radar=1 2 3 4\n'))
+            self.assertEqual(get(os.path.join(out, 'atlas.ini.old'), 'r'), was)
+            self.assertFalse(os.path.exists(os.path.join(out, 'atlas.ini.new')))
 
-    def test_an_ini_of_yours_that_names_the_old_monitors(self):
+    def test_an_ini_that_names_other_monitors_gets_the_cockpits(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, 'out')
             os.makedirs(out)
-            put(os.path.join(out, 'atlas.ini'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
-            said = run(export(d), out)
-            self.assertIn('atlas.ini.new', said[0])  # the old numbers are other monitors now
-            self.assertEqual(get(os.path.join(out, 'atlas.ini'), 'r'), '[cockpit]\nscreens=1\nscreen_0=0 0 1 1\n')
-            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], get(os.path.join(out, 'atlas.ini.new'), 'r'))
-
-    def test_the_games_own_cockpit_gets_no_second_ini(self):
-        with tempfile.TemporaryDirectory() as d:
-            out = os.path.join(d, 'out')
-            os.makedirs(out)
-            put(os.path.join(out, 'crab.ini'), 'mine')
+            was = '[cockpit]\nscreens=1\n;   0: 0.50 m to the right, 0.40 m ahead, 100 cm2\nscreen_0=0 0 1 1\n'
+            put(os.path.join(out, 'atlas.ini'), was)
             run(export(d), out)
+            new = get(os.path.join(out, 'atlas.ini'), 'r')
+            self.assertNotIn('screen_0=', new)  # the old numbers are other monitors now
+            self.assertIn('screen_1=' + cc.HUD_PARTS['radar'], new)
+            self.assertEqual(get(os.path.join(out, 'atlas.ini.old'), 'r'), was)
+
+    def test_the_games_own_cockpit_as_well(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            os.makedirs(out)
+            put(os.path.join(out, 'crab.ini'), '[cockpit]\neye_up_m=0.050\nscreens=0\n')
+            said = run(export(d), out)
+            self.assertEqual(said[1], 'crab              2 monitors,    0 MB '
+                                      '(other monitors than its .ini named: that one is crab.ini.old, its other values taken over)')
+            new = get(os.path.join(out, 'crab.ini'), 'r')
+            self.assertIn('\neye_up_m=0.050\n', new)
+            self.assertIn(';   1: ', new)
             self.assertFalse(os.path.exists(os.path.join(out, 'crab.ini.new')))
+
+    def test_an_ini_of_the_cockpits_monitors_stays_as_it_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, 'out')
+            root = export(d)
+            run(root, out)
+            mine = {}
+            for name in ('atlas', 'crab'):
+                ini = os.path.join(out, name + '.ini')
+                mine[name] = get(ini, 'r').replace('scale=1.000', 'scale=0.900') + 'screen_0=0 0 1 1\n'
+                put(ini, mine[name])
+                os.remove(os.path.join(out, name + '.mwc'))  # (as the setup finds it: the .ini there, no cockpit yet)
+            said = run(root, out)
+            self.assertEqual(said[:3], ['atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it',
+                                        'crab              2 monitors,    0 MB', '2 converted, 0 failed'])
+            for name in mine:
+                self.assertEqual(get(os.path.join(out, name + '.ini'), 'r'), mine[name])
+            self.assertEqual([f for f in os.listdir(out) if f.endswith(('.aside', '.new', '.old'))], [])
 
     def test_again_a_cockpit_the_mod_rebuilt_since_gets_its_monitors(self):
         with tempfile.TemporaryDirectory() as d:
@@ -144,7 +176,7 @@ class Rebuilt(unittest.TestCase):
             self.assertEqual(run(root, out)[0], '0 converted, 0 failed')  # (without --again: left alone)
             said = run(root, out, '--again')
             self.assertEqual(said[0], 'atlas             3 monitors,    0 MB, as MechWarriorVR rebuilt it '
-                                      '(other monitors than before: your .ini is atlas.ini.old, its other values taken over)')
+                                      '(other monitors than its .ini named: that one is atlas.ini.old, its other values taken over)')
             self.assertEqual(said[1:3], ['crab              2 monitors,    0 MB', '2 converted, 0 failed'])
             self.assertEqual(len(cc.read_mwc(os.path.join(out, 'atlas.mwc'))), 5)
             new = get(ini, 'r')
