@@ -1,5 +1,5 @@
 # Converts every cockpit exported by tools/export_cockpits.ps1 into a .mwc (and its .ini) for the mod.
-#   python tools/convert_all.py <export root> <out folder> [max texture size] [mech ...]
+#   python tools/convert_all.py <export root> <out folder> [max texture size] [--again] [mech ...]
 # The list is <export root>/cockpits.txt (mech <tab> path of the glTF without its ending [<tab> the export root of
 # that cockpit, for a mod's]). A cockpit whose
 # .mwc is already there is left alone; delete the file to have it made again.
@@ -8,6 +8,10 @@
 # mod's blueprint places - each showing its part of the HUD. Where such a cockpit's .ini is there already (from
 # the cockpit as the game has it: other monitors, or none), the new one is written beside it as <name>.ini.new:
 # yours to take over or not.
+# --again: the cockpits that are there already are made again as well (after MechWarriorVR or another mod was
+# installed in MechWarrior 5). A cockpit's .ini stays yours while its monitors are the same as before; where they
+# are others now, the .ini is written anew with the new monitors, your other values (the eye, the size, the places
+# on the glass) are taken over into it, and the one you had is kept as <name>.ini.old.
 import json
 import os
 import sys
@@ -55,11 +59,50 @@ def rebuilt(root, path, blueprints, log=print):
     return (gltf, os.path.join(root, VR), *vr.monitors(found), names) if found else None
 
 
+def monitor_lines(text):
+    """the lines of a cockpit's .ini that say where its monitors are (see cockpit_convert.ini_text)"""
+    return [line.strip() for line in text.split('\n') if line.startswith(';   ')]
+
+
+def carried(old, new):
+    """the text of a cockpit's new .ini with the values of the old one that do not name a monitor: where the new
+    one has the key, the old value in its place; the others at the end"""
+    kept = {}
+    for line in old.split('\n'):
+        key, eq, value = line.strip().partition('=')
+        if eq and not key.startswith((';', '[', 'screen')):
+            kept[key.strip()] = value.strip()
+    lines = []
+    for line in new.rstrip('\n').split('\n'):
+        key = line.partition('=')[0].strip()
+        lines.append('%s=%s' % (key, kept.pop(key)) if '=' in line and key in kept else line)
+    lines += ['%s=%s' % kv for kv in kept.items()]
+    return '\n'.join(lines) + '\n'
+
+
+def again_ini(ini, before):
+    """after a cockpit was made again: before is the text of the .ini it had, ini the file written new. -> True
+    where the monitors are others than before (the new file stays, with the old one's other values; the old one
+    is kept as .old), False where they are the same (the old file is back)"""
+    with open(ini) as f:
+        new = f.read()
+    same = monitor_lines(before) == monitor_lines(new)
+    if not same:
+        with open(ini + '.old', 'w') as f:
+            f.write(before)
+    with open(ini, 'w') as f:
+        f.write(before if same else carried(before, new))
+    return not same
+
+
 def main(argv):
     if len(argv) < 3:
-        sys.exit(__doc__ or 'python tools/convert_all.py <export root> <out folder> [max texture size] [mech ...]')
+        sys.exit(
+            __doc__ or 'python tools/convert_all.py <export root> <out folder> [max texture size] [--again] [mech ...]'
+        )
     root, out = argv[1], argv[2]
-    rest = argv[3:]
+    again = '--again' in argv[3:]
+    rest = [a for a in argv[3:] if a != '--again']
     tmax = int(rest.pop(0)) if rest and rest[0].isdigit() else cc.TMAX
     only = {m.lower() for m in rest}
     os.makedirs(out, exist_ok=True)
@@ -76,7 +119,7 @@ def main(argv):
             print('%-16s FAILED: not a file name' % name)
             continue
         target = os.path.join(out, name + '.mwc')
-        if (only and name not in only) or os.path.exists(target):
+        if (only and name not in only) or (os.path.exists(target) and not again):
             continue
         said: list[str] = []
 
@@ -85,6 +128,14 @@ def main(argv):
 
         ini = os.path.join(out, name + '.ini')
         had = os.path.exists(ini)
+        # made again: what is there stands aside until the new one is written, and comes back if it is not
+        aside = [file for file in (target, ini) if again and os.path.exists(file)]
+        before = None
+        if ini in aside:
+            with open(ini) as f:
+                before = f.read()
+        for file in aside:
+            os.replace(file, file + '.aside')
         try:
             mod = bool(own and own[0])  # a mod's cockpit: its own export root, and shaded by its vertex colours
             src, base, given, roles, names = path + '.gltf', own[0] if mod else root, None, None, None
@@ -94,19 +145,27 @@ def main(argv):
             cc.convert(src, base, target, tmax, log=log, shade=mod, given=given, roles=roles, names=names)
         except Exception as e:  # noqa: BLE001 - one cockpit that cannot be read does not stop the others
             failed += 1
-            if os.path.exists(target):
-                os.remove(target)
+            for file in (target, ini) if aside else (target,):
+                if os.path.exists(file):
+                    os.remove(file)
+            for file in aside:
+                os.replace(file + '.aside', file)
             print('%-16s FAILED: %s' % (name, e))
             continue
+        for file in aside:
+            os.remove(file + '.aside')
         done += 1
         note = ''
         if new:
             note = ', as MechWarriorVR rebuilt it'
-            if had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
-                places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in new[2]]
-                with open(ini + '.new', 'w') as f:
-                    f.write(cc.ini_text(places, new[3]))
-                note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
+        if before is not None:
+            if again_ini(ini, before):
+                note += ' (other monitors than before: your .ini is %s.ini.old, its other values taken over)' % name
+        elif new and had:  # (its monitors are those of the cockpit before: other ones, numbered otherwise)
+            places = [(float(m[0][:, 0].mean()), float(m[0][:, 2].mean()), m[5][0] * m[5][1]) for m in new[2]]
+            with open(ini + '.new', 'w') as f:
+                f.write(cc.ini_text(places, new[3]))
+            note += ' (your .ini is kept: the monitors are in %s.ini.new)' % name
         screens = len([s for s in said if s.startswith('  screen ')])
         print('%-16s %2d monitors, %4d MB%s' % (name, screens, os.path.getsize(target) >> 20, note))
     print('%d converted, %d failed' % (done, failed))

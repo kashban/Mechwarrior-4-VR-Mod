@@ -467,7 +467,7 @@ $facePt = if ($face -eq 'Bahnschrift') { 9.5 } else { 9 }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Setup'
 $f.AutoScaleMode = 'None' # (the places below are for 96 dots an inch; the whole is scaled once, at the end)
-$f.ClientSize = New-Object Drawing.Size(720, 770)
+$f.ClientSize = New-Object Drawing.Size(720, 792)
 $f.StartPosition = 'CenterScreen'
 $f.FormBorderStyle = 'FixedDialog'
 $f.MaximizeBox = $false
@@ -547,6 +547,7 @@ $script:y += 6
 [void](Add-Label '3. MechWarrior 5 cockpits (optional - only if you own MechWarrior 5: Mercenaries)' 14 690 $true)
 $cMw5 = Add-Check 'Export my MechWarrior 5 cockpits and convert them for MW4VR (about 20 minutes, 6 GB while it runs)' $false
 $cMods = Add-Check 'Also the cockpits of the MechWarrior 5 mods installed there (some more minutes)' $false 32
+$cAgain = Add-Check 'Convert again the cockpits that are there already (after installing MechWarriorVR or other mods there)' $false 32
 [void](Add-Label '...\MW5Mercs\Content\Paks of MechWarrior 5: Mercenaries:')
 $tPaks, $bPaks = Add-PathRow $(if ($saved['paks'] -and (Test-Path $saved['paks'])) { $saved['paks'] } else { Find-Mw5Pak })
 $lMw5 = Add-Label ''
@@ -581,7 +582,7 @@ $bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $scri
 $f.Controls.AddRange(@($bGo, $bSet, $bClose)); $script:y += 38
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
-$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (770 - $script:y - 12))
+$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (792 - $script:y - 12))
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 $f.Controls.Add($log)
 # every part in the window's colours: flat buttons ("Install" in green), dark fields, the log dimmer
@@ -666,6 +667,8 @@ function Show-Mw5 {
     }
     $cMods.Enabled = [bool]$script:ModsDir -and $cMw5.Checked
     if (-not $cMods.Enabled) { $cMods.Checked = $false }
+    $cAgain.Enabled = $cMw5.Checked
+    if (-not $cAgain.Enabled) { $cAgain.Checked = $false }
 }
 $bPySite.Add_Click({ Start-Process 'https://www.python.org/downloads/windows/' })
 $bPyAgain.Add_Click({ Update-Path; Show-Python; if ($script:Py) { Say "Python found: $($script:Py.Exe)" } else { Say 'Python 3 is still not found.' } })
@@ -802,6 +805,7 @@ $bGo.Add_Click({
     if (-not $script:PyMods) { $a += '-Pip' }
     if ($cKeep.Checked) { $a += '-DeleteExport' }
     if ($cMods.Checked -and $script:ModsDir) { $a += @('-Mods', (Format-Argument $script:ModsDir)) }
+    if ($cAgain.Checked) { $a += '-Again' }
     # (Windows' own PowerShell by its full path, not whatever is called powershell in the folder the setup runs in)
     $script:Job = Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $a -WindowStyle Hidden -PassThru
     $timer.Start()
