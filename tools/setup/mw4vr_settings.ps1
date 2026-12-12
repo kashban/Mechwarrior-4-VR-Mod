@@ -106,7 +106,7 @@ $script:Hidden = @(
 )
 
 # The file's keys in their order: Section, Group (the "; --- heading ---" above them), Key, Value and Note (the
-# comment lines above the key; keys that follow one another without a comment share the first one's).
+# comment lines above the key, a line each; keys that follow one another without a comment share the first one's).
 function Read-SettingList([string]$Path) {
     $list = New-Object Collections.Generic.List[object]
     $sec = ''; $group = 'General'; $note = @(); $last = ''
@@ -120,7 +120,7 @@ function Read-SettingList([string]$Path) {
         if ($l -match '^\s*;\s?(.*)$') { $note += $Matches[1]; continue }
         if ($l -match '^\s*([^;=\s][^=]*?)\s*=\s*(.*?)\s*$') {
             if (-not $sec) { continue } # (a key before any section is nobody's)
-            if ($note.Count) { $last = ($note -join ' ') }
+            if ($note.Count) { $last = ($note -join "`n") }
             $list.Add([pscustomobject]@{ Section = $sec; Group = $group; Key = $Matches[1]; Value = $Matches[2]; Note = $last })
             $note = @()
             continue
@@ -378,23 +378,79 @@ function Set-Frame {
     $mark.Invalidate()
 }
 
-# what the file says at a key, in a window of its own in the text's size
-function Show-SettingNote([string]$Title, [string]$Text) {
+# A comment of the file as its parts, in their order: Kind 'p' a paragraph, 'b' a point of a list, 'h' a heading.
+# The comment's lines say which: an empty line ends a paragraph; a line that begins with "- " is a point, and the
+# lines after it that are set in by two spaces or more go on with it; a paragraph that ends with a colon right
+# before a list is that list's heading. Lines without any of this are one paragraph, as comments were before.
+function Get-NoteBlock([string]$Text) {
+    $blocks = New-Object Collections.Generic.List[object]
+    $cur = $null
+    foreach ($l in ("$Text" -split "`r?`n")) {
+        $t = $l.Trim()
+        if (-not $t) { $cur = $null; continue }
+        if ($l -match '^\s*-\s+(\S.*)$') { $cur = @{ Kind = 'b'; Text = $Matches[1].Trim() }; $blocks.Add($cur); continue }
+        if ($cur -and ($cur.Kind -eq 'p' -or $l -match '^\s{2,}')) { $cur.Text += " $t"; continue }
+        $cur = @{ Kind = 'p'; Text = $t }; $blocks.Add($cur)
+    }
+    for ($i = 0; $i -lt $blocks.Count - 1; $i++) {
+        if ($blocks[$i].Kind -eq 'p' -and $blocks[$i].Text.EndsWith(':') -and $blocks[$i + 1].Kind -eq 'b') { $blocks[$i].Kind = 'h' }
+    }
+    return , $blocks
+}
+
+# what the file says at a key, in a window of its own in the text's size: paragraphs, lists and their headings
+# (Get-NoteBlock). $Picture: a test - the window's picture is saved there and the window closed again.
+function Show-SettingNote([string]$Title, [string]$Text, [string]$Picture = '') {
     $d = New-Object Windows.Forms.Form
     $d.Text = $Title; $d.Font = $f.Font; $d.AutoScaleMode = 'None'
     $d.BackColor = $hue.Panel; $d.ForeColor = $hue.Text
     $d.StartPosition = 'CenterParent'; $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
-    $l = New-Object Windows.Forms.Label
-    $l.Text = $Text; $l.MaximumSize = New-Object Drawing.Size((Z 520), 0); $l.AutoSize = $true
-    $l.Location = New-Object Drawing.Point((Z 16), (Z 14))
+    $w = (Z 540); $x = (Z 16); $y = (Z 14); $before = ''
+    $body = New-Object Windows.Forms.Panel
+    $body.BackColor = $hue.Panel
+    foreach ($b in (Get-NoteBlock $Text)) {
+        # (points of one list stand close together; everything else a little apart)
+        if ($before) { $y += if ($b.Kind -eq 'b' -and $before -eq 'b') { (Z 4) } elseif ($b.Kind -eq 'b' -and $before -eq 'h') { (Z 5) } else { (Z 12) } }
+        $in = if ($b.Kind -eq 'b') { (Z 18) } else { 0 }
+        $l = New-Object Windows.Forms.Label
+        $l.Text = $b.Text; $l.UseMnemonic = $false
+        $l.Font = if ($b.Kind -eq 'h') { $script:bold } else { $d.Font }
+        if ($b.Kind -eq 'h') { $l.ForeColor = $hue.White }
+        # (its height as the label breaks the text itself: asked of a label not shown yet, a third line was missed)
+        $th = [Windows.Forms.TextRenderer]::MeasureText($b.Text, $l.Font, (New-Object Drawing.Size(($w - $in), 100000)), 'WordBreak, TextBoxControl, NoPrefix').Height
+        $l.AutoSize = $false
+        $l.SetBounds($x + $in, $y, $w - $in, $th)
+        $body.Controls.Add($l)
+        if ($b.Kind -eq 'b') {
+            $dot = New-Object Windows.Forms.Label
+            $dot.Text = [string][char]0x2022; $dot.ForeColor = $hue.Hud; $dot.AutoSize = $true
+            $dot.Location = New-Object Drawing.Point(($x + (Z 4)), $y)
+            $body.Controls.Add($dot)
+        }
+        $y += $th
+        $before = $b.Kind
+    }
+    # (a long text on a small screen: the text scrolls, the button stays)
+    $most = [Math]::Max((Z 200), [Windows.Forms.Screen]::FromControl($f).WorkingArea.Height - (Z 150))
+    $h = [Math]::Min($y + (Z 6), $most)
+    $body.AutoScroll = ($y + (Z 6) -gt $most)
+    $body.SetBounds(0, 0, $w + 2 * $x + $(if ($body.AutoScroll) { [Windows.Forms.SystemInformation]::VerticalScrollBarWidth } else { 0 }), $h)
     $ok = New-FlatButton 'OK' -Primary
     $ok.Font = $script:bold; $ok.DialogResult = 'OK'
-    $d.Controls.AddRange(@($l, $ok))
-    $ok.SetBounds((Z 16) + (Z 520) - (Z 90), $l.PreferredHeight + (Z 30), (Z 90), (Z 32))
-    $d.ClientSize = New-Object Drawing.Size(((Z 520) + (Z 32)), ($l.PreferredHeight + (Z 76)))
+    $d.Controls.AddRange(@($body, $ok))
+    $ok.SetBounds($body.Width - $x - (Z 90), $h + (Z 12), (Z 90), (Z 32))
+    $d.ClientSize = New-Object Drawing.Size($body.Width, ($h + (Z 58)))
     $d.AcceptButton = $ok; $d.CancelButton = $ok
     if ($script:Native) { [Mw4vrLook]::DarkTitle($d.Handle) }
-    [void]$d.ShowDialog($f)
+    if ($Picture) {
+        $d.Show($f); [Windows.Forms.Application]::DoEvents()
+        $bmp = New-Object Drawing.Bitmap($d.Width, $d.Height)
+        $d.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $d.Width, $d.Height)))
+        $bmp.Save($Picture); $bmp.Dispose()
+        $d.Close()
+    } else {
+        [void]$d.ShowDialog($f)
+    }
     $d.Dispose()
 }
 
@@ -468,7 +524,7 @@ function Show-SettingList {
         }
         $c.SetBounds((Z 206), $pg.Y, (Z 150), (Z 23))
         $note = New-Object Windows.Forms.Label
-        $note.Text = if ($v.Short) { $v.Short } else { $e.Note }
+        $note.Text = if ($v.Short) { $v.Short } else { (@(Get-NoteBlock $e.Note | ForEach-Object { $_.Text }) -join ' ') }
         $note.ForeColor = $hue.Text
         $note.MaximumSize = New-Object Drawing.Size($noteW, 0); $note.AutoSize = $true
         $note.Location = New-Object Drawing.Point((Z 398), ($pg.Y + (Z 3)))
@@ -617,7 +673,10 @@ if ($env:MW4VR_SETTINGS_TEST_ADVANCED) { $cAdv.Checked = $true } else { Show-Set
 if ($env:MW4VR_SETTINGS_TEST) { # (a test: the window is built and shown, then closed again; a .png: its picture)
     $f.Add_Shown({
         Write-Host "settings window ok: $($script:Rows.Count) settings on $($script:Pages.Count) pages, defaults: $($script:Defaults.Count)"
-        if ($env:MW4VR_SETTINGS_TEST -like '*.png') {
+        if ($env:MW4VR_SETTINGS_TEST -like '*.png' -and $env:MW4VR_SETTINGS_TEST_NOTE) { # (the note of this key)
+            $e = @($script:Entries | Where-Object { $_.Key -eq $env:MW4VR_SETTINGS_TEST_NOTE })[0]
+            if ($e) { Show-SettingNote "$($e.Key)" $e.Note $env:MW4VR_SETTINGS_TEST } else { Write-Host "no such key: $($env:MW4VR_SETTINGS_TEST_NOTE)" }
+        } elseif ($env:MW4VR_SETTINGS_TEST -like '*.png') {
             if ($env:MW4VR_SETTINGS_TEST_PAGE) { Select-SettingPage @($script:Pages.Keys)[[int]$env:MW4VR_SETTINGS_TEST_PAGE]; [Windows.Forms.Application]::DoEvents() }
             $bmp = New-Object Drawing.Bitmap($f.Width, $f.Height)
             $f.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
