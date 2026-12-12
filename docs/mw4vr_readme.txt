@@ -163,16 +163,19 @@ so beside a cockpit with side windows the arms' weapons fire out of thin air. Th
 reads the mech's parts the first time you look at it from outside (V; stand still, torso ahead),
 keeps them in mw4vr_arms\<mech>.mwa and draws the arms, weapon pods and a gun on the roof from then
 on. The arms go forth and back with the steps (arms_swing, metres). They do not follow the glance
-keys and do not recoil. A release has the files of all MekPak 3.1c mechs as
-MW4VR-arms-<version>.zip: put it beside the unpacked package and the setup installs what you do
-not have yet, or copy its .mwa files into mw4vr_arms\ yourself.
+keys and do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
+MW4VR-arms.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
+Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
+.mwa files into mw4vr_arms\ yourself.
 
 The menus in depth ([vr] menu_3d, on by default; menu_3d=0: flat): outside a battle the game's menus
 are drawn as a relief - frames, buttons and the hangar behind them at their own distances. That
 needs a depth map for each screen, in mw4vr_menu\ in the game's folder; a screen without one is
-shown flat. A release has the maps as MW4VR-menus-<version>.zip: put it beside the unpacked package
-and the setup installs what you do not have yet, or copy its files into mw4vr_menu\ yourself. They
-are made from MekPak 3.1c in English.
+shown flat. The maps are a download of their own, MW4VR-menus.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-1/MW4VR-menus.zip
+Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
+files into mw4vr_menu\ yourself. They are made from MekPak 3.1c in English.
 
   Ctrl+F11                     the cockpits on / off
   Ctrl+Alt+F11 (Shift: back)   the next cockpit; remembered for the mech you sit in
@@ -441,16 +444,19 @@ eigenen Mech, neben einem Cockpit mit Seitenfenstern feuern die Armwaffen darum 
 Der Mod liest die Teile des Mechs beim ersten Blick von außen (V; stehen bleiben, Torso nach
 vorn), legt sie in mw4vr_arms\<mech>.mwa ab und zeichnet von da an Arme, Waffengondeln und eine
 Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Sie folgen nicht den
-Seitenblick-Tasten und haben keinen Rückstoß. Ein Release hat die Dateien aller Mechs des MekPak
-3.1c als MW4VR-arms-<Version>.zip: neben das entpackte Paket legen, dann spielt das Setup ein, was
-noch fehlt - oder die .mwa-Dateien selbst nach mw4vr_arms\ kopieren.
+Seitenblick-Tasten und haben keinen Rückstoß. Die Dateien aller Mechs des MekPak 3.1c sind ein
+eigener Download, MW4VR-arms.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
+Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die .mwa-Dateien
+selbst nach mw4vr_arms\ kopieren.
 
 Die Menüs in Tiefe ([vr] menu_3d, ab Werk an; menu_3d=0: flach): Außerhalb eines Gefechts werden die
 Menüs des Spiels als Relief gezeichnet - Rahmen, Knöpfe und der Hangar dahinter in ihren eigenen
 Abständen. Dafür braucht jeder Schirm eine Tiefenkarte in mw4vr_menu\ im Spielordner; ein Schirm
-ohne Karte bleibt flach. Ein Release hat die Karten als MW4VR-menus-<Version>.zip: neben das
-entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die Dateien selbst nach
-mw4vr_menu\ kopieren. Sie sind für das MekPak 3.1c in Englisch gemacht.
+ohne Karte bleibt flach. Die Karten sind ein eigener Download, MW4VR-menus.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-1/MW4VR-menus.zip
+Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die Dateien
+selbst nach mw4vr_menu\ kopieren. Sie sind für das MekPak 3.1c in Englisch gemacht.
 
   Strg+F11                     Cockpits an / aus
   Strg+Alt+F11 (Umschalt: zurück)   nächstes Cockpit; für den Mech gemerkt, in dem du sitzt

@@ -258,7 +258,7 @@ function Install-Tree([string]$Game) {
 }
 
 # The mechs' own arms (mw4vr_arms\<mech>.mwa): files the mod otherwise makes itself, the first time a mech is seen
-# from outside. They come apart from the package (MW4VR-arms-<version>.zip): unpacked into the package's folder as
+# from outside. They come apart from the package (MW4VR-arms.zip): unpacked into the package's folder as
 # "arms", or the zip itself beside the package or in it.
 function Find-Arm {
     $dir = Join-Path $script:Pkg 'arms'
@@ -272,7 +272,7 @@ function Find-Arm {
 
 function Install-Arm([string]$Game) {
     $src = Find-Arm
-    if (-not $src) { Say "No arms beside this package (MW4VR-arms-<version>.zip) - the mod reads each mech's the first time you look at it from outside."; return }
+    if (-not $src) { Say "No arms beside this package (MW4VR-arms.zip) - the mod reads each mech's the first time you look at it from outside."; return }
     $tmp = ''
     if ($src -like '*.zip') {
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mw4vr_arms_' + [Guid]::NewGuid().ToString('N'))
@@ -291,7 +291,7 @@ function Install-Arm([string]$Game) {
 }
 
 # The menus' depth maps (mw4vr_menu\<screen>_*.pgm and the screens' looks): with them the menus are drawn in depth,
-# without them flat. They come apart from the package (MW4VR-menus-<version>.zip): unpacked into the package's folder
+# without them flat. They come apart from the package (MW4VR-menus.zip): unpacked into the package's folder
 # as "menus", or the zip itself beside the package or in it.
 function Find-Menu {
     $dir = Join-Path $script:Pkg 'menus'
@@ -305,7 +305,7 @@ function Find-Menu {
 
 function Install-Menu([string]$Game) {
     $src = Find-Menu
-    if (-not $src) { Say 'No depth maps for the menus beside this package (MW4VR-menus-<version>.zip) - the menus are shown flat.'; return }
+    if (-not $src) { Say 'No depth maps for the menus beside this package (MW4VR-menus.zip) - the menus are shown flat.'; return }
     $tmp = ''
     if ($src -like '*.zip') {
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mw4vr_menus_' + [Guid]::NewGuid().ToString('N'))
@@ -538,9 +538,9 @@ $cDinput = Add-Check 'Start-up fix dinput.dll (the game dying or hanging at star
 $cHook = Add-Check "Set MW4Engine's settings for VR in mw4hook.ini (antihack=0, fov=130, vsync=0, taa=0, windowed 1300x1300)" $true
 $cTrees = Add-Check 'More trees and shrubs for the terrain (needs MW4Engine''s terrain clutter)' (Test-Path (Join-Path $script:Pkg 'trees\clutter_trees.txt'))
 $cTrees.Enabled = $cTrees.Checked
-$cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms-<version>.zip, if it is here)' ([bool](Find-Arm))
+$cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms.zip, if it is here)' ([bool](Find-Arm))
 $cArms.Enabled = $cArms.Checked
-$cMenus = Add-Check 'The menus in depth (from MW4VR-menus-<version>.zip, if it is here)' ([bool](Find-Menu))
+$cMenus = Add-Check 'The menus in depth (from MW4VR-menus.zip, if it is here)' ([bool](Find-Menu))
 $cMenus.Enabled = $cMenus.Checked
 $cLink = Add-Check 'Shortcut "MechWarrior 4 VR" on the desktop' $true
 $script:y += 6
