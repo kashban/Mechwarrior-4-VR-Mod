@@ -290,6 +290,39 @@ function Install-Arm([string]$Game) {
     Say "The mechs' arms: $new installed, $kept there already (left as they are)."
 }
 
+# The menus' depth maps (mw4vr_menu\<screen>_*.pgm and the screens' looks): with them the menus are drawn in depth,
+# without them flat. They come apart from the package (MW4VR-menus-<version>.zip): unpacked into the package's folder
+# as "menus", or the zip itself beside the package or in it.
+function Find-Menu {
+    $dir = Join-Path $script:Pkg 'menus'
+    if (@(Get-ChildItem $dir -Filter *_sig.ppm -ErrorAction SilentlyContinue).Count) { return $dir }
+    foreach ($at in @($script:Pkg, (Split-Path -Parent $script:Pkg))) {
+        $zip = Get-ChildItem $at -Filter 'MW4VR-menus*.zip' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+        if ($zip) { return $zip.FullName }
+    }
+    return ''
+}
+
+function Install-Menu([string]$Game) {
+    $src = Find-Menu
+    if (-not $src) { Say 'No depth maps for the menus beside this package (MW4VR-menus-<version>.zip) - the menus are shown flat.'; return }
+    $tmp = ''
+    if ($src -like '*.zip') {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mw4vr_menus_' + [Guid]::NewGuid().ToString('N'))
+        Expand-Archive $src $tmp
+        $src = $tmp
+    }
+    $to = Join-Path $Game 'mw4vr_menu'
+    New-Item -ItemType Directory -Force $to | Out-Null
+    $new = 0; $kept = 0
+    foreach ($f in Get-ChildItem $src -File -Recurse | Where-Object { $_.Extension -in '.pgm', '.ppm', '.bmp' }) {
+        # (a file that is there already may be the player's own, made for their game)
+        if (Test-Path (Join-Path $to $f.Name)) { $kept++ } else { Copy-Item $f.FullName $to; $new++ }
+    }
+    if ($tmp) { Remove-Item $tmp -Recurse -Force }
+    Say "The menus' depth maps: $new files installed, $kept there already (left as they are)."
+}
+
 function New-StartShortcut([string]$Game) {
     $sh = New-Object -ComObject WScript.Shell
     $lnk = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MechWarrior 4 VR.lnk'))
@@ -507,6 +540,8 @@ $cTrees = Add-Check 'More trees and shrubs for the terrain (needs MW4Engine''s t
 $cTrees.Enabled = $cTrees.Checked
 $cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms-<version>.zip, if it is here)' ([bool](Find-Arm))
 $cArms.Enabled = $cArms.Checked
+$cMenus = Add-Check 'The menus in depth (from MW4VR-menus-<version>.zip, if it is here)' ([bool](Find-Menu))
+$cMenus.Enabled = $cMenus.Checked
 $cLink = Add-Check 'Shortcut "MechWarrior 4 VR" on the desktop' $true
 $script:y += 6
 [void](Add-Label '3. MechWarrior 5 cockpits (optional - only if you own MechWarrior 5: Mercenaries)' 14 690 $true)
@@ -739,6 +774,7 @@ $bGo.Add_Click({
         if ($cHook.Checked) { [void](Set-HookIni $g) }
         if ($cTrees.Checked) { Install-Tree $g }
         if ($cArms.Checked) { Install-Arm $g }
+        if ($cMenus.Checked) { Install-Menu $g }
         if ($cLink.Checked) { New-StartShortcut $g }
     } catch {
         Say "FAILED: $($_.Exception.Message)"
