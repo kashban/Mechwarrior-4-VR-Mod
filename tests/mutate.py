@@ -59,7 +59,18 @@ SCOPES = [
      'run': lambda path: (['cmd', '/c', 'tests\\core_test.bat'] + ([os.path.dirname(path)] if path else []), {}),
      'skip': [r'^\s*//', r'^\s*#', r'^enum\b'],
      'skip_blocks': [(r'^struct\b', r'^\};')],
-     'protect': [(r'^\s*(const |static )*(float|int|bool|unsigned)\b', r'\b\w+(\[\d+\])+(?= = \{|,|;)')]},
+     'protect': [(r'^\s*(const |static )*(float|int|bool|unsigned)\b', r'\b\w+(\[\d+\])+(?= = \{|,|;)'),
+                 (r'^\s*(const )?double\b', r'\b\w+\[\d+\](?= = \{|;)'),  # (a double array's size, as above)
+                 # A bound that is its own value: at the bound itself both sides give the bound.
+                 #   x > MAX ? MAX : ... x        x < MIN ? MIN : x        if (x < MIN) x = MIN;
+                 (r'f > MC_TURN_MAX \? MC_TURN_MAX : f < MC_TURN_BACK \? MC_TURN_BACK : \(float\)f', r' [<>] '),
+                 (r'tris < MC_COCKPIT_TRIS \? \(int\)MC_COCKPIT_TRIS : tris', r' < '),
+                 (r'^\s*if \(own < 0\) own = 0;', r' < |(?<= < )0'),  # (whole numbers: under 1 is 0 or under)
+                 (r'^\s*if \(own > period / 2\) own = period / 2;', r' > '),
+                 # mcPaceStand: no time between two frames is no period, with or without this
+                 (r'if \(period <= 0 \|\| dt <= 0\) return 0;', r'(?<=dt) <= '),
+                 # mcQuatFromM: the length is 0.5 at least or no number at all - never the bound itself
+                 (r'^\s*if \(l > 1e-6f\)$', r' > ')]},
 ]
 
 
