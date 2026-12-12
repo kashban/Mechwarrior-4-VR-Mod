@@ -21,9 +21,9 @@ jobs:
     timeout-minutes: 40
     env:
       TAG: ${{ github.ref_name }}
-      TREES: build-data-trees-2 # a release of this repository holding trees.zip: build_trees.py's output (Poly Haven, CC0)
+      TREES: build-data-trees-3 # a release of this repository holding trees.zip: build_trees.py's output (Poly Haven, CC0)
       # trees.zip's SHA-256: a release's file can be replaced, so the one the package is built with is named here
-      TREES_SHA256: f66557498a6e6d317c2ad97e11d09daa08516f64aa3621c5359b7c3814af9ff8
+      TREES_SHA256: 40274ef263e433eef4e5e1708d9d9d78068860a340b377743bd6b680511dab50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag is the version the mod logs
@@ -55,6 +55,9 @@ jobs:
           if ($got -ne $env:TREES_SHA256) { throw "trees.zip is not the file named here: SHA-256 $got" }
           Expand-Archive (Join-Path $env:RUNNER_TEMP 'trees.zip') (Join-Path $env:RUNNER_TEMP 'trees')
           if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'trees/clutter_trees.txt'))) { throw 'trees.zip holds no clutter_trees.txt' }
+          # no plant vanishes before the mech: every kind is drawn from 0 metres on (build_trees.py, NEAR)
+          $near = @(Select-String -Path (Join-Path $env:RUNNER_TEMP 'trees/clutter_trees.txt') -Pattern '^\s*distance\s*=\s*(?!0\s)\S')
+          if ($near) { throw "trees.zip hides plants near the mech: $($near[0].Line.Trim())" }
       - name: BinSkim on the DLLs (pinned, checksum-verified) - no release with an error
         shell: pwsh
         run: |
