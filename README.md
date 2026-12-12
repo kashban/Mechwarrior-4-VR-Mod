@@ -172,17 +172,17 @@ parts once, the first time you look at it from outside (`V`; stand still, torso 
 weapon pods, a gun on the roof. The arms go forth and back with the mech's steps (`arms_swing`, metres; 0: not).
 Mechs whose arms have no joints - guns fixed to the body, as the Rifleman's or the Urban Mech's - are named in
 `arms_rigid`; theirs stay put.
-They do not follow the game's glance keys, and they do not recoil. A release has the files of all MekPak 3.1c mechs
-as `MW4VR-arms-<version>.zip` beside the package: put the zip beside the unpacked package (or unpack it there as
-`arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
+They do not follow the game's glance keys, and they do not recoil. The files of all MekPak 3.1c mechs are a download
+of their own, [`MW4VR-arms.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip) (the release `build-data-arms-1`): put the zip beside the unpacked package (or
+unpack it there as `arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
 (no lines in `mw4vr.ini` - write them under `[vr]`; their values are at the end of `mw4vr.ini.example`);
 `arms_all=1` draws every part, to see what there is.
 
 **The menus in depth** (`[vr] menu_3d`, on by default; `menu_3d=0`: flat). Outside a battle the game's menus are drawn
 as a relief: frames, buttons and the hangar behind them at their own distances. That needs a depth map for each
-screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. A release has the maps as
-`MW4VR-menus-<version>.zip` beside the package: put the zip beside the unpacked package (or unpack it there as
-`menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
+screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. The maps are a download of their own,
+[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-1/MW4VR-menus.zip) (the release `build-data-menus-1`): put the zip beside the unpacked package (or unpack it
+there as `menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
 made from MekPak 3.1c in English.
 
 The converter turns the larger faces of the material `Panels*` into monitors and writes a `<name>.ini` beside
