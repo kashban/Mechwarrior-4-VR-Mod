@@ -178,8 +178,8 @@ static inline bool mcM4InvView(const float *w, McM4 *out) {
     const McProj p = mcProjFrom(w);
     if (!p.ok) return false;
     const McM4 Pi = mcProjInv(p);
-    McM4 V = mcM4Mul(Pi, mcM4OfFloats(w)), Vi;
-    V.m[12] = V.m[13] = V.m[14] = 0, V.m[15] = 1; // (so it is, but for the rounding)
+    const McM4 V = mcM4Mul(Pi, mcM4OfFloats(w)); // (its last row is 0 0 0 1 but for the rounding: not read below)
+    McM4 Vi;
     if (!mcM4InvAffine(V, &Vi)) return false;
     *out = mcM4Mul(Vi, Pi);
     return true;
@@ -191,12 +191,12 @@ static inline bool mcM4InvView(const float *w, McM4 *out) {
 // it stood - in clip units over its distance (0.001 is a pixel or so).
 static inline double mcObjMoved(const McM4 &k, const float *toClip, const float *prevToClip) {
     const double c[4] = {toClip[3], toClip[7], toClip[11], toClip[15]};
-    const double q[4] = {prevToClip[3], prevToClip[7], prevToClip[11], prevToClip[15]};
+    const double qx = prevToClip[3], qy = prevToClip[7], qw = prevToClip[15];
     double p[4];
     for (int i = 0; i < 4; ++i)
         p[i] = k.m[i * 4] * c[0] + k.m[i * 4 + 1] * c[1] + k.m[i * 4 + 2] * c[2] + k.m[i * 4 + 3] * c[3];
-    const double s = fmax(fabs(q[3]), 1.0);
-    return fmax(fmax(fabs(p[0] - q[0]), fabs(p[1] - q[1])), fabs(p[3] - q[3])) / s;
+    const double s = fmax(fabs(qw), 1.0);
+    return fmax(fmax(fabs(p[0] - qx), fabs(p[1] - qy)), fabs(p[3] - qw)) / s;
 }
 // the same in floats alone (many matrices a frame: the instances): out = k f; out must not be k or f
 static inline void mcM4MulF(const float *k, const float *f, float *out) {

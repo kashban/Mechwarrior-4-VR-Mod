@@ -2473,7 +2473,227 @@ static void testTurn() {
     CHECK(mcTurnFactor(1.9, 1) == 0 && mcTurnFactor(2, 1) == 0.5f && mcTurnFactor(100, 50) == 0.5f);
 }
 
+// ---------------------------------------------------------------- the bounds themselves
+// What the tests above leave open: a value that lies on a bound, a part that only one case reads, an array's
+// element past the last. (tests/mutate.py plants such errors one at a time; each of these cases stops one.)
+static void testPaceEdges() {
+    g_test = "paceEdges";
+    CHECK(mcPaceStand(5, 1) == 5 && mcPaceStand(1, 1) == 1); // a period of 1, a time of 1: both count
+    CHECK(mcPaceDue(1000, 100, 40) == 1160);                 // the mod's own work under half a period: all of it
+    // half rate ends when the game was fast for two seconds - at 2000 ms, not after
+    McPace p = {};
+    p.half = true;
+    for (int i = 0; i < 99; ++i) CHECK(mcPaceStep(p, 20, 9, 16));
+    CHECK(p.fastMs == 1980);
+    CHECK(!mcPaceStep(p, 20, 9, 16));
+    // a frame without time since the one before counts as a frame: a slow one starts the two seconds again
+    p = {};
+    p.half = true, p.fastMs = 500;
+    CHECK(mcPaceStep(p, 0, 15, 16) && p.fastMs == 0);
+    // work of 0.8 of a period exactly is not fast
+    CHECK(0.8 * 10 == 8.0);
+    p = {};
+    p.half = true, p.fastMs = 100;
+    CHECK(mcPaceStep(p, 20, 8, 10) && p.fastMs == 0);
+    CHECK(mcPaceStep(p, 20, 7.9, 10) && p.fastMs == 20);
+    // a period of 1 ms and a gap of half a millisecond are a period and a gap
+    p = {};
+    mcPaceStep(p, 2, 1, 1);
+    CHECK(p.winMs == 2 && p.late == 1);
+    p = {};
+    mcPaceStep(p, 0.5, 1, 10);
+    CHECK(p.winMs == 0.5 && p.late == 0);
+    // 1.25 periods exactly is not late; a little more is
+    p = {};
+    mcPaceStep(p, 10, 1, 8);
+    CHECK(p.late == 0);
+    mcPaceStep(p, 10.5, 1, 8);
+    CHECK(p.late == 1);
+    // the window ends at 1000 ms exactly, and begins anew at nothing
+    p = {};
+    for (int i = 0; i < 8; ++i) mcPaceStep(p, 100, 1, 100);
+    mcPaceStep(p, 150, 1, 100); // one late frame
+    CHECK(p.winMs == 950 && p.late == 1);
+    CHECK(!mcPaceStep(p, 50, 1, 100) && p.winMs == 0 && p.late == 0);
+    // ten late frames in a second: half rate, with nothing counted yet towards its end
+    p = {};
+    p.fastMs = 7;
+    for (int i = 0; i < 9; ++i) CHECK(!mcPaceStep(p, 100, 1, 50));
+    CHECK(mcPaceStep(p, 100, 1, 50) && p.fastMs == 0 && p.winMs == 0 && p.late == 0);
+}
+
+// a unit quaternion's rotation matrix (3x3, row-major, on column vectors)
+static void quatM(const float *q, float *m) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    m[0] = 1 - 2 * (y * y + z * z), m[1] = 2 * (x * y - z * w), m[2] = 2 * (x * z + y * w);
+    m[3] = 2 * (x * y + z * w), m[4] = 1 - 2 * (x * x + z * z), m[5] = 2 * (y * z - x * w);
+    m[6] = 2 * (x * z - y * w), m[7] = 2 * (y * z + x * w), m[8] = 1 - 2 * (x * x + y * y);
+}
+static void testQuatFromMAll() {
+    g_test = "quatFromM";
+    // Any turn, about any axis: the matrix's quaternion is the one it was made of. Of the two that are the same
+    // turn (q and -q) it is the one with w above 0 where the matrix's trace is above 0; else the one whose part
+    // of the largest of the diagonal is above 0 (x before y before z only where it is the larger).
+    unsigned seed = 12345;
+    auto rnd = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (float)(seed >> 8) / 8388608.0f - 1.0f; // -1 .. 1
+    };
+    int done = 0, kinds[4] = {};
+    for (int n = 0; n < 4000; ++n) {
+        float q[4] = {rnd(), rnd(), rnd(), rnd()}, m[9], got[5] = {9, 9, 9, 9, -77};
+        const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        if (l < 0.2f) continue;
+        for (float &v : q) v /= l;
+        quatM(q, m);
+        const float tr = m[0] + m[4] + m[8], e = 0.01f;
+        if (fabsf(tr) < e || fabsf(m[0] - m[4]) < e || fabsf(m[0] - m[8]) < e || fabsf(m[4] - m[8]) < e)
+            continue; // (too near a bound for the matrix's rounding: the bounds have cases of their own below)
+        const int lead = tr > 0 ? 3 : m[0] > m[4] && m[0] > m[8] ? 0 : m[4] > m[8] ? 1 : 2;
+        const float sg = q[lead] < 0 ? -1.0f : 1.0f;
+        mcQuatFromM(m, got);
+        bool same = got[4] == -77;
+        for (int i = 0; i < 4; ++i) same = same && nearly(got[i], sg * q[i], 2e-4f);
+        CHECK(same);
+        ++done, ++kinds[lead];
+    }
+    CHECK(done > 3000 && kinds[0] > 200 && kinds[1] > 200 && kinds[2] > 200 && kinds[3] > 200);
+    float q[5] = {9, 9, 9, 9, -77};
+    // on the bounds: two of the diagonal alike - the later one's part is the one above 0
+    const float xy[9] = {0, -1, 0, -1, 0, 0, 0, 0, -1}; // half a turn about (1, -1, 0)
+    mcQuatFromM(xy, q);
+    NEAR(q[0], -0.70710678f), NEAR(q[1], 0.70710678f), NEAR(q[2], 0), NEAR(q[3], 0);
+    const float xz[9] = {0, 0, -1, 0, -1, 0, -1, 0, 0}; // about (1, 0, -1)
+    mcQuatFromM(xz, q);
+    NEAR(q[0], -0.70710678f), NEAR(q[1], 0), NEAR(q[2], 0.70710678f), NEAR(q[3], 0);
+    const float yz[9] = {-1, 0, 0, 0, 0, -1, 0, -1, 0}; // about (0, 1, -1)
+    mcQuatFromM(yz, q);
+    NEAR(q[0], 0), NEAR(q[1], -0.70710678f), NEAR(q[2], 0.70710678f), NEAR(q[3], 0);
+    // a trace of 0 (a third of a turn about -(1, 1, 1)) is not above 0: z's part above 0, w below
+    const float third[9] = {0, 1, 0, 0, 0, 1, 1, 0, 0};
+    mcQuatFromM(third, q);
+    NEAR(q[0], 0.5f), NEAR(q[1], 0.5f), NEAR(q[2], 0.5f), NEAR(q[3], -0.5f);
+    // a matrix that turns and is twice as large: the same turn, of length 1
+    const float t[4] = {0.1f, 0.2f, 0.3f, 0.92736185f};
+    float m[9];
+    quatM(t, m);
+    for (float &v : m) v *= 2;
+    mcQuatFromM(m, q);
+    NEAR(q[0], 0.11409634f), NEAR(q[1], 0.22819269f), NEAR(q[2], 0.34228903f), NEAR(q[3], 0.90429439f);
+    // no numbers: no turn, and nothing past the four
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (float &v : m) v = nan;
+    mcQuatFromM(m, q);
+    CHECK(q[0] == 0 && q[1] == 0 && q[2] == 0 && q[3] == 1 && q[4] == -77);
+}
+
+static void testTurnEdges() {
+    g_test = "turnEdges";
+    volatile float tiny = 1e-9f; // the bound under which a turn is none
+    CHECK(sqrtf(tiny * tiny) == tiny);
+    const float none[4] = {0, 0, 0, 1}, least[4] = {tiny, 0, 0, 1};
+    float o[5] = {7, 7, 7, 7, -77};
+    mcQuatPow(none, 3, o); // no turn: all four are set, nothing past them
+    CHECK(o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 1 && o[4] == -77);
+    mcQuatPow(least, 1, o); // the least turn that is one
+    CHECK(o[0] > 0 && o[1] == 0 && o[2] == 0 && o[4] == -77);
+    float rv[4] = {7, 7, 7, -77};
+    mcQuatRotVec(none, rv);
+    CHECK(rv[0] == 0 && rv[1] == 0 && rv[2] == 0 && rv[3] == -77);
+    mcQuatRotVec(least, rv);
+    CHECK(rv[0] > 0 && rv[1] == 0 && rv[2] == 0 && rv[3] == -77);
+    // the camera's way: three numbers, nothing past them
+    const float I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const float W0[12] = {1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30}, W1[12] = {1, 0, 0, 11, 0, 1, 0, 22, 0, 0, 1, 33};
+    float way[4] = {7, 7, 7, -77};
+    mcCamWay(W1, W0, I, way);
+    CHECK(way[0] == 1 && way[1] == 2 && way[2] == -3 && way[3] == -77);
+    // a world -> clip matrix whose view has no depth across (its x and y rows the same): no inverse
+    const float flat[16] = {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0};
+    McM4 inv;
+    CHECK(mcProjFrom(flat).ok && !mcM4InvView(flat, &inv));
+    // Has an object moved? k times this frame's place (the fourth column of its matrix) against the last
+    // frame's: the largest of the differences in x, y and w, over the last w (1 at least). Every other
+    // number of the two matrices is nothing to it.
+    const McM4 k = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0.5, 0.25, 0.125, 2}};
+    float to[16], prev[16];
+    for (int i = 0; i < 16; ++i) to[i] = 100.0f + i, prev[i] = 300.0f + i;
+    to[3] = 3, to[7] = -2, to[11] = 5, to[15] = 4; // k times it: 30, 70, 110, 9.625
+    prev[3] = 20, prev[7] = 70, prev[15] = 10;      // x differs by 10
+    NEAR((float)mcObjMoved(k, to, prev), 1.0f);
+    prev[3] = 30, prev[7] = 40; // y by 30
+    NEAR((float)mcObjMoved(k, to, prev), 3.0f);
+    prev[7] = 70, prev[15] = 0.5f; // w by 9.125, and under 1
+    NEAR((float)mcObjMoved(k, to, prev), 9.125f);
+    prev[15] = -4; // w behind the camera: its size counts
+    NEAR((float)mcObjMoved(k, to, prev), 3.40625f);
+}
+
+static void testListEdges() {
+    g_test = "listEdges";
+    // a part is the given one when each of its four numbers is: the first too, below as well as above
+    const float def[4] = {0.716f, 0, 1.0f, 0.124f}, first[4] = {0.816f, 0, 1.0f, 0.124f};
+    const float below[4] = {0.716f, 0, 0.9f, 0.124f}, zero[4] = {}, edge[4] = {0.002f, 0, 0, 0};
+    CHECK(!mcRectIs(first, def) && !mcRectIs(below, def));
+    CHECK(mcRectIs(zero, zero) && !mcRectIs(edge, zero)); // 0.002 off exactly is off
+    const float five[5] = {0.716f, 0, 1.0f, 0.124f, 5}, six[5] = {0.716f, 0, 1.0f, 0.124f, 6};
+    CHECK(mcRectIs(five, six)); // four numbers: what lies after them is nothing to it
+    // a span that goes before all the others: nothing before the list is read or written
+    float spans[MC_SPANS + 1][2] = {{9, 9}, {0.5f, 0.6f}};
+    int n = 1;
+    const float part[4] = {0.2f, 0, 0.3f, 0.1f};
+    mcTopSpan(spans + 1, n, part, 0.05f);
+    CHECK(n == 2 && spans[0][0] == 9 && spans[0][1] == 9);
+    CHECK(spans[1][0] == 0.2f && spans[1][1] == 0.3f && spans[2][0] == 0.5f && spans[2][1] == 0.6f);
+    // the list's end as shown, on its bounds (0.004 is what counts as the same end)
+    volatile float up = 0.5f + 0.004f, down = 0.5f - 0.004f;
+    float cand = 0.25f;
+    int count = 2;
+    CHECK(mcListSettle(0.5f, 0, &cand, &count, 3) == 0.5f && cand == 0.25f && count == 2); // no list: all as it was
+    cand = 0.9f, count = 2;
+    CHECK(mcListSettle(0.5f, up, &cand, &count, 3) == 0.5f && count == 0); // 0.004 longer exactly: the same end
+    count = 2;
+    CHECK(mcListSettle(0, 0.002f, &cand, &count, 3) == 0.002f && count == 0); // nothing shown yet: the first, at once
+    count = 2;
+    CHECK(mcListSettle(0.2f, 0.3f, &cand, &count, 3) == 0.3f && count == 0); // longer: counted anew
+    cand = down, count = 1;
+    CHECK(mcListSettle(0.5f, down, &cand, &count, 3) == 0.5f && count == 0); // 0.004 shorter exactly: the same end
+    cand = 0, count = 1;
+    CHECK(mcListSettle(0.9f, 0.004f, &cand, &count, 3) == 0.9f && cand == 0.004f && count == 1); // 0.004 from the
+    cand = 0.6f, count = 1;                                                                      // last: another end
+    CHECK(mcListSettle(0.9f, 0.2f, &cand, &count, 3) == 0.9f && cand == 0.2f && count == 1); // far below the last
+    // a part turned by a quarter hangs at the top; 0.0001 of a turn's other part is still a quarter turn
+    const float a[4] = {0, 0, 1e-4f, 2}, b[4] = {0, 0, 2, 1e-4f}, both[4] = {0, 0, 1, -1}, neg[4] = {0, 0, 0, -2};
+    NEAR(mcTurnTop(a), 0.50005f), NEAR(mcTurnTop(b), 0.50005f);
+    CHECK(mcTurnTop(both) == 0); // both parts, whatever their signs: in the middle
+    CHECK(mcTurnTop(neg) == 0.5f);
+    // a table of ours whose place has no hook: what stands there - not another table's original for a hook that
+    // happens to be the same method
+    static int f[4];
+    void *const dev0 = &f[0], *const ctx0 = &f[1], *const other = &f[2];
+    void *devVt[1] = {dev0}, *ctxVt[1] = {ctx0};
+    static McVt t[2];
+    t[0] = {}, t[1] = {};
+    t[0].vt = devVt;
+    t[1].vt = ctxVt, t[1].o[0] = other, t[1].h[0] = dev0;
+    CHECK(mcOrigOf(t, 2, devVt, 0) == dev0);
+}
+
+#ifdef __MSVC_RUNTIME_CHECKS
+#include <cstdlib>
+#include <rtcapi.h>
+// (tests\core_test.bat builds with /RTCsu) a local array written past its end, a variable read before it was set
+static int __cdecl rtcStop(int, const char *, int, const char *, const char *, ...) {
+    printf("FAIL %s: a run-time check (an array written past its end, or a variable read unset)\n", g_test);
+    fflush(stdout);
+    _exit(3);
+}
+#endif
+
 int main() {
+#ifdef __MSVC_RUNTIME_CHECKS
+    _RTC_SetErrorFunc(rtcStop);
+#endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
         testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testAltBottom(), testFogCut();
@@ -2491,6 +2711,7 @@ int main() {
     testPace();
     testTurn();
     testOrigOf();
+    testPaceEdges(), testQuatFromMAll(), testTurnEdges(), testListEdges();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
