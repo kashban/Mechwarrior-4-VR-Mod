@@ -45,8 +45,13 @@ jobs:
           grep -v 'SHA-256 of the package' notes.md | sed '1{/^$/d}' > changes.txt
           { echo 'changes<<END_OF_CHANGES'; cat changes.txt; echo 'END_OF_CHANGES'; } >> "$GITHUB_OUTPUT"
           echo "number=${TAG#v}" >> "$GITHUB_OUTPUT"
-      - name: The pre-release becomes the latest release
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+      # (a published version is the stable one, and its notes say so in their first line: sites that list the mod
+      # take a release for experimental that does not call itself stable)
+      - name: The pre-release becomes the latest release, and says that it is the stable one
+        run: |
+          { echo '**Stable release.** Built by the pipeline, tested in a headset, then published.'; echo
+            grep -v '^\*\*Stable release\.\*\*' notes.md | sed '1{/^$/d}'; } > stable.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest --notes-file stable.md
       # (mod_id is the mod's id from the Files tab's "Advanced", as the file's is - not the number in the mod page's
       # address: with that one, 18, the file went up and the changelog's entry was refused, "Mod not found: 18")
       - name: Nexus Mods - a new version of the mod's file
