@@ -1163,6 +1163,10 @@ struct LabScreen {
     // of the backdrop's: a cell counts (not 0); empty: all do. Where it does not, the backdrop holds a picture that
     // is another one from time to time, and what stands in "sig" there is one of them.
     std::vector<uint8_t> part;
+    // its title: the strip at the top of the backdrop where a screen's name stands ("MP3.1 Mission View"), as
+    // LAB_TIT_W x LAB_TIT_H cells of grey (<name>_sigt.pgm, tools/menu_titles.py). Empty: none is known, or the
+    // screen has none (the hangar, a film).
+    std::vector<uint8_t> title;
 };
 // This frame's menu is one finished picture (labApi, mw4hook's interface without the mod's hooks for a menu's
 // draws), not stages drawn one after another.
@@ -1188,6 +1192,21 @@ static const float LAB_SIG_NEAR = 5.0f; // two looks so far apart at most are on
 // (the screen that was shown stays the screen while its look is so far off at most, and no other is nearer: a list
 // opened over a part of it - the MechLab's types, 6.0 to 6.6 off - made all of it flat for as long)
 static const float LAB_SIG_STAY = 8.0f;
+// A screen is told by its title first. The title's strip is the same picture whatever the screen shows below it -
+// another arena's poster, another planet - where the whole look of one screen was 17 apart with two posters and,
+// with the cells that change left out, 4.9 to 5.1 against the limit of 5: known in one frame and not in the next,
+// and on another PC not at all. Measured on 29 screens: one title against itself 0 to 1.5 (in the headset's
+// finished pictures 1.2 to 5.0), against another title 11 and more (6.9: two that are dimmed under a dialog).
+// The strip: the top LAB_TIT_TOP of the height, the middle of the width from LAB_TIT_X0 to LAB_TIT_X1 (the clock
+// at the right is not in it). A title is there where LAB_TIT_ORANGE of the strip has the titles' orange.
+static const UINT LAB_TIT_W = 48, LAB_TIT_H = 3;
+static const float LAB_TIT_TOP = 0.036f, LAB_TIT_X0 = 0.35f, LAB_TIT_X1 = 0.65f, LAB_TIT_ORANGE = 0.05f;
+static const float LAB_TIT_NEAR = 6.5f; // a title so far off the nearest known one at most is that title
+static const float LAB_TIT_SAME = 4.0f; // screens whose titles are so near the nearest one share it (Options' tabs)
+// (with its title known, a screen may be as far off in its look as one that stays - its tabs are 12 and more apart)
+static const float LAB_SIG_TITLED = LAB_SIG_STAY;
+static ID3D11Texture2D *g_titTex;
+static UINT g_titW, g_titH;
 static bool g_labInMovie;
 static std::unordered_map<ID3D11BlendState *, ID3D11BlendState *> g_uiBlend;
 static const UINT LAB_GX = 448, LAB_GY = 336; // the relief's mesh
@@ -1391,8 +1410,15 @@ static void labScreens() {
             s.part = use;
         else if (g_apiMode)
             s.whole = whole, s.use = use;
+        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigt.pgm", '5', w, ht, s.title, nullptr, nullptr) ||
+            w != LAB_TIT_W || ht != LAB_TIT_H)
+            s.title.clear();
     }
-    logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm)", (unsigned)g_screens.size());
+    unsigned titled = 0;
+    for (const LabScreen &s : g_screens) titled += s.title.empty() ? 0 : 1;
+    logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm), %u of them by their title as well "
+         "(<name>_sigt.pgm)",
+         (unsigned)g_screens.size(), titled);
 }
 
 // how far two looks are apart: the mean of their bytes' differences
@@ -1463,6 +1489,54 @@ static bool labLook(ID3D11DeviceContext *c, std::vector<uint8_t> &sig) {
     return true;
 }
 
+// The title's strip of this frame's backdrop (after labLook: its smaller pictures are made), as a known screen's
+// (LabScreen::title); has: a title stands there. The strip is read from the picture made small enough to be read
+// quickly and large enough for the letters to tell (480 pixels wide at least).
+static bool labTitle(ID3D11DeviceContext *c, std::vector<uint8_t> &tit, bool &has) {
+    has = false;
+    if (!g_stage[1].all || g_layFmt != DXGI_FORMAT_B8G8R8A8_UNORM) return false;
+    UINT lv = 0, w = g_layW, h = g_layH;
+    while (w >= 960) w = max(w / 2, 1u), h = max(h / 2, 1u), ++lv;
+    const UINT x0 = (UINT)((float)w * LAB_TIT_X0 + 0.5f), x1 = (UINT)((float)w * LAB_TIT_X1 + 0.5f);
+    const UINT y1 = (UINT)((float)h * LAB_TIT_TOP + 0.5f);
+    if (x1 < x0 + LAB_TIT_W || y1 < LAB_TIT_H) return false; // (a picture too small to read a title from)
+    const UINT sw = x1 - x0, sh = y1;
+    if (!g_titTex || g_titW != sw || g_titH != sh) {
+        if (g_titTex) g_titTex->Release();
+        g_titTex = nullptr;
+        D3D11_TEXTURE2D_DESC sd = {};
+        sd.Width = sw, sd.Height = sh, sd.MipLevels = 1, sd.ArraySize = 1, sd.Format = g_layFmt, sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING, sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_titTex)) || !g_titTex) return false;
+        g_titW = sw, g_titH = sh;
+    }
+    const D3D11_BOX box = {x0, 0, 0, x1, y1, 1};
+    c->CopySubresourceRegion(g_titTex, 0, 0, 0, 0, g_stage[1].tex, lv, &box);
+    D3D11_MAPPED_SUBRESOURCE mp;
+    if (FAILED(c->Map(g_titTex, 0, D3D11_MAP_READ, 0, &mp))) return false;
+    tit.assign((size_t)LAB_TIT_W * LAB_TIT_H, 0);
+    unsigned orange = 0;
+    for (UINT cy = 0; cy < LAB_TIT_H; ++cy)
+        for (UINT cx = 0; cx < LAB_TIT_W; ++cx) {
+            const UINT u0 = cx * sw / LAB_TIT_W, u1 = (cx + 1) * sw / LAB_TIT_W;
+            const UINT v0 = cy * sh / LAB_TIT_H, v1 = (cy + 1) * sh / LAB_TIT_H;
+            unsigned sum = 0;
+            for (UINT y = v0; y < v1; ++y) {
+                const uint8_t *row = (const uint8_t *)mp.pData + (size_t)y * mp.RowPitch;
+                for (UINT x = u0; x < u1; ++x) {
+                    const unsigned b = row[x * 4], g = row[x * 4 + 1], r = row[x * 4 + 2];
+                    sum += (r * 299 + g * 587 + b * 114 + 500) / 1000; // (grey as a picture program makes it)
+                    if (r > 170 && g > 60 && g < 190 && b < 90) ++orange;
+                }
+            }
+            const unsigned n = (u1 - u0) * (v1 - v0);
+            tit[(size_t)cy * LAB_TIT_W + cx] = (uint8_t)((sum + n / 2) / n);
+        }
+    c->Unmap(g_titTex, 0);
+    has = (float)orange >= LAB_TIT_ORANGE * (float)(sw * sh);
+    return true;
+}
+
 // Which screen this frame shows: looked at when its draws are other than the frame's before, and now and then.
 static void labScreen(ID3D11DeviceContext *c) {
     if (!g_screensRead) labScreens();
@@ -1476,15 +1550,29 @@ static void labScreen(ID3D11DeviceContext *c) {
     if (!labLook(c, sig)) return;
     const bool moved = labOff(sig, g_sig) > 2.0f;
     if (moved) g_sig = sig, g_sigSince = g_frame;
+    // The title first (not where the menu comes as one finished picture: the titles known are the backdrops'):
+    // the nearest known title, and the screens that share it - the frame is one of those, or not known. Where
+    // the frame's title is none of the known ones, or it has none, every screen is looked at as before titles
+    // were: so nothing known before is lost where a title reads otherwise than it was written.
+    std::vector<uint8_t> tit;
+    bool titHas = false;
+    const bool titRead = !g_labPic && labTitle(c, tit, titHas);
+    float titOff = 255.0f;
+    for (size_t i = 0; titRead && titHas && i < g_screens.size(); ++i)
+        if (!g_screens[i].title.empty()) titOff = min(titOff, labOff(tit, g_screens[i].title));
+    const bool titled = titOff <= LAB_TIT_NEAR;
     int best = -1;
     float off = 255.0f;
     for (size_t i = 0; i < g_screens.size(); ++i) {
         const LabScreen &k = g_screens[i];
+        if (titled && (k.title.empty() || labOff(tit, k.title) > titOff + LAB_TIT_SAME)) continue;
         const bool pic = g_labPic && !k.whole.empty();
         const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : k.part);
         if (o < off) off = o, best = (int)i;
     }
-    const int scr = off <= LAB_SIG_NEAR || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY) ? best : -1;
+    const int scr = off <= (titled ? LAB_SIG_TITLED : LAB_SIG_NEAR) || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY)
+                        ? best
+                        : -1;
     { // (the cells a list lies over: dark and grey now, or dark with its marked line's blue, and not so in the
       // screen's known look)
         uint8_t on[sizeof g_lvOn] = {};
@@ -1533,11 +1621,26 @@ static void labScreen(ID3D11DeviceContext *c) {
         g_lvAny = any;
     }
     static unsigned told;
-    if (scr != g_scr && scr >= 0)
+    if (scr != g_scr && scr >= 0 && titled)
+        logf("lab: frame %u: the screen is %ls (its title off by %.1f, its look by %.1f)", g_frame,
+             g_screens[scr].name.c_str(), titOff, off);
+    else if (scr != g_scr && scr >= 0 && titRead && titHas)
+        logf("lab: frame %u: the screen is %ls (its look off by %.1f; its title is none of the known ones, the "
+             "nearest off by %.1f)",
+             g_frame, g_screens[scr].name.c_str(), off, titOff);
+    else if (scr != g_scr && scr >= 0)
         logf("lab: frame %u: the screen is %ls (its look off by %.1f)", g_frame, g_screens[scr].name.c_str(), off);
     else if (scr < 0 && (moved || g_scr >= 0) && told < 60) {
         ++told;
-        if (best >= 0)
+        if (best >= 0 && titled)
+            logf("lab: frame %u: a screen that is not known - it stays flat (its title is known, off by %.1f; the "
+                 "nearest with that title: %ls, its look off by %.1f)",
+                 g_frame, titOff, g_screens[best].name.c_str(), off);
+        else if (best >= 0 && titRead && titHas)
+            logf("lab: frame %u: a screen that is not known - it stays flat (the nearest: %ls, its look off by %.1f; "
+                 "its title is none of the known ones, the nearest off by %.1f)",
+                 g_frame, g_screens[best].name.c_str(), off, titOff);
+        else if (best >= 0)
             logf("lab: frame %u: a screen that is not known - it stays flat (the nearest: %ls, its look off by %.1f)",
                  g_frame, g_screens[best].name.c_str(), off);
         else
