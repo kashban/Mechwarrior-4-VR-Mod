@@ -45,7 +45,7 @@ def strip(im):
 
 def apart(a, b):
     """how far two titles are apart: the mean of their cells' differences"""
-    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+    return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
 
 
 def main(argv, log=print):
