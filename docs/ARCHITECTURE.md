@@ -113,6 +113,7 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 | `tools/security` | The security checks the pipeline runs. |
 | `tools/package.ps1` | Puts the release package together. |
 | `tools/pack_arms.ps1` | Packs a game folder's `mw4vr_arms\*.mwa` into `release\MW4VR-arms-<version>.zip`: a release's attachment, uploaded by hand - the files are the game's geometry and are not in the repository. |
+| `tools/menu_titles.py` | Writes the title of each menu screen (`<name>_sigt.pgm`: the strip where the screen's name stands, as 48 x 3 cells of grey) from the backdrops the mod dumped (`[vr] menu_3d_dump=1`). The mod knows a screen by its title first, then by its look (`lab.cpp`, `labTitle`). `tools/pack_menus.ps1` packs them with the depth maps. |
 
 ## Tests
 
