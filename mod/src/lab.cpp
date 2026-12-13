@@ -1197,11 +1197,13 @@ static const float LAB_SIG_STAY = 8.0f;
 // with the cells that change left out, 4.9 to 5.1 against the limit of 5: known in one frame and not in the next,
 // and on another PC not at all. Measured on 29 screens: one title against itself 0 to 1.5 (in the headset's
 // finished pictures 1.2 to 5.0), against another title 11 and more (6.9: two that are dimmed under a dialog).
+// In a running game (1344 x 1008, mw4hook's interface; the titles written from pictures of 3200 x 2400): a title
+// against its own 2.5 to 5.7, the same number each time a screen came up - against another one 8.0 and more.
 // The strip: the top LAB_TIT_TOP of the height, the middle of the width from LAB_TIT_X0 to LAB_TIT_X1 (the clock
 // at the right is not in it). A title is there where LAB_TIT_ORANGE of the strip has the titles' orange.
 static const UINT LAB_TIT_W = 48, LAB_TIT_H = 3;
 static const float LAB_TIT_TOP = 0.036f, LAB_TIT_X0 = 0.35f, LAB_TIT_X1 = 0.65f, LAB_TIT_ORANGE = 0.05f;
-static const float LAB_TIT_NEAR = 6.5f; // a title so far off the nearest known one at most is that title
+static const float LAB_TIT_NEAR = 7.0f; // a title so far off the nearest known one at most is that title
 static const float LAB_TIT_SAME = 4.0f; // screens whose titles are so near the nearest one share it (Options' tabs)
 // (with its title known, a screen may be as far off in its look as one that stays - its tabs are 12 and more apart)
 static const float LAB_SIG_TITLED = LAB_SIG_STAY;

@@ -69,7 +69,7 @@ def main(argv, log=print):
         elif os.path.exists(out):
             os.remove(out)
         log('%s  %s' % (name, 'title written' if has else 'no title'))
-    # which screens share a title, and how near the nearest other title is: the mod's limits are 4 and 6.5
+    # which screens share a title, and how near the nearest other title is: the mod's limits are 4 and 7
     for name, cells in titles.items():
         others = sorted((apart(cells, c), n) for n, c in titles.items() if n != name)
         same = [n for d, n in others if d <= 4.0]
