@@ -181,7 +181,7 @@ unpack it there as `arms`) and the setup installs what you do not have yet - or 
 **The menus in depth** (`[vr] menu_3d`, on by default; `menu_3d=0`: flat). Outside a battle the game's menus are drawn
 as a relief: frames, buttons and the hangar behind them at their own distances. That needs a depth map for each
 screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. The maps are a download of their own,
-[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-1/MW4VR-menus.zip) (the release `build-data-menus-1`): put the zip beside the unpacked package (or unpack it
+[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip) (the release `build-data-menus-2`): put the zip beside the unpacked package (or unpack it
 there as `menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
 made from MekPak 3.1c in English.
 
