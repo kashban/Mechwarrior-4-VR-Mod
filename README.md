@@ -7,6 +7,10 @@ its cockpits in place of the old ones.
 Pictures, videos and the download: [the mod's page](https://kashban.github.io/Mechwarrior-4-VR-Mod/). Also on
 [Nexus Mods](https://www.nexusmods.com/mechwarrior4/mods/18).
 
+**Status: stable.** The [latest release](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest) is the
+stable version: built by the pipeline, tested in a headset, then published. Entries marked "Pre-release" on the
+releases page are builds still under test.
+
 **Single player only.** The mod needs MekTek's AntiHack switched off (`antihack=0` in `mw4hook.ini`). Do not
 use it online.
 

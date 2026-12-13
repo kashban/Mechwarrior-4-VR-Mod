@@ -82,6 +82,7 @@ changed in a fork's pull request could name the runner.
    the tag stays where it is.
 3. Test the pre-release in the headset.
 4. Start **Publish** with the version (Actions, Publish, Run workflow; or `gh workflow run publish.yml -f version=v<version>`).
+   The version becomes the latest release, and its notes get "Stable release." as their first line.
 
 The trees in the package are made from Poly Haven's plants (CC0) by `tools/trees/build_trees.py`; their output is too
 large for the source and lies as `trees.zip` in the release `build-data-trees-3`. After making new trees, put them
