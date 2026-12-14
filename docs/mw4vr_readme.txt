@@ -204,7 +204,9 @@ game as ever, or with mw4vr_start.cmd.
 
 Both by turns: the setup's second tick ("... and in the headset whenever one is connected"), by hand
 [vr] enabled=3. At each start MW4VR looks for a headset and plays there if it finds one, else on the
-monitor. mw4hook.ini then holds the monitor's settings with vsync=0 and mode=windowed.
+monitor. mw4hook.ini then holds the monitor's settings with vsync=0. Its window's kind ([display] mode)
+MW4VR sets itself: borderless, the whole screen, on the monitor; windowed in the headset. Where it had
+to change it the game starts anew once, by itself (auto_display=0 in mw4vr.ini: not).
 
 - The HUD: the cockpit's monitors show radar, target, damage and weapons; compass, mission texts,
   cross-hair and target marks stay in the picture. In a cockpit without monitors and seen from outside
@@ -215,6 +217,8 @@ monitor. mw4hook.ini then holds the monitor's settings with vsync=0 and mode=win
   about 90 degrees on; 100 shows more of the world.
 - The head sits 0.3 m behind and 0.1 m below the headset's seat, so that the dashboard is in the
   picture: flat_seat in mw4vr.ini (metres right, up, back).
+- What a cockpit shows on its glass instead of on monitors lies there on the monitor too, 1.5 times as
+  wide and 4 degrees higher than in the headset: flat_glass in mw4vr.ini (read again while the game runs).
 
 Not there yet: MW4VR's notes and its page of keys (Ctrl+F1), the menus in depth, a seat of its own for
 each cockpit (the one above was set in the Timber Wolf's). MW4VR's keys for the seat and the HUD's
@@ -514,8 +518,10 @@ deine eigenen. Das Spiel wie gewohnt starten, oder mit mw4vr_start.cmd.
 
 Beides im Wechsel: der zweite Haken im Setup ("... and in the headset whenever one is connected"), von
 Hand [vr] enabled=3. Bei jedem Start sucht MW4VR ein Headset und spielt dort, wenn es eins findet,
-sonst am Bildschirm. In mw4hook.ini stehen dann die Werte für den Bildschirm mit vsync=0 und
-mode=windowed.
+sonst am Bildschirm. In mw4hook.ini stehen dann die Werte für den Bildschirm mit vsync=0. Die Art des
+Fensters ([display] mode) stellt MW4VR selbst: borderless, der ganze Bildschirm, am Bildschirm; windowed
+im Headset. Musste es sie ändern, startet das Spiel einmal von selbst neu (auto_display=0 in mw4vr.ini:
+nicht).
 
 - Das HUD: die Monitore des Cockpits zeigen Radar, Ziel, Schaden und Waffen; Kompass, Missionstexte,
   Fadenkreuz und Zielmarken bleiben im Bild. In einem Cockpit ohne Monitore und in der Außenansicht
@@ -526,6 +532,8 @@ mode=windowed.
   im Bild; 100 zeigt mehr von der Welt.
 - Der Kopf sitzt 0,3 m hinter und 0,1 m unter dem Sitz des Headsets, damit das Armaturenbrett im Bild
   ist: flat_seat in mw4vr.ini (Meter nach rechts, oben, hinten).
+- Was ein Cockpit statt auf Monitoren auf seinem Glas zeigt, liegt auch am Bildschirm dort, 1,5-mal so
+  breit und 4 Grad höher als im Headset: flat_glass in mw4vr.ini (wird bei laufendem Spiel neu gelesen).
 
 Noch nicht dabei: die Hinweise von MW4VR und seine Tastenseite (Strg+F1), die Menüs mit Tiefe, ein
 eigener Sitz je Cockpit (der oben wurde im Cockpit des Timber Wolf eingestellt). Die Tasten von MW4VR

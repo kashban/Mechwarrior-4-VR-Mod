@@ -22,6 +22,15 @@ enabled=1
 ; up and back. Farther back and lower shows more of the dashboard; from about 0.45 back the head is in the wall
 ; behind the seat. Read at the start.
 flat_seat=0 -0.10 0.30
+; On the monitor: the HUD's parts on the cockpit's glass (a cockpit's glass_<part>) have the headset's place and
+; width, where the head turns to them; on a screen they are small. So many times as wide, and so many degrees
+; higher, all of them (0.25..4, -30..30). Read again every two seconds.
+flat_glass=1.5 4
+; enabled=3: mw4hook reads its window's kind at the start ([display] mode in mw4hook.ini), before MW4VR has looked
+; for a headset. 1 = MW4VR sets it as the start turns out - borderless (the whole screen) on the monitor, windowed
+; ([display] resolution) in the headset - and, where it had to change it, starts the game anew once; a mode other
+; than these two is left alone. 0 = mw4hook.ini stays as it is. Read at the start.
+auto_display=1
 ; 1 = head tracking: the game's camera follows the headset (Ctrl+Home recentres); 0 = a fixed stereo screen
 tracking=1
 ; The height the game renders at, whatever the size of its window (the width follows the window's shape).

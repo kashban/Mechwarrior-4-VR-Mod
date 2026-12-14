@@ -3243,6 +3243,49 @@ void vrAfterBuildK() {
 // the session for that, a frame's beginning (the wait for the headset's rhythm, the eyes' views, the images) and
 // its end (the images go to the headset).
 
+// [vr] enabled=3: mw4hook reads its window's kind (mw4hook.ini, [display] mode) at the start, before anybody knows
+// whether a headset is there - and the two want it differently: on the monitor the picture over the whole screen
+// (borderless), in the headset a window of the shape the HUD's parts are laid out for (windowed, [display]
+// resolution). A window made larger afterwards keeps the resolution's shape (tried: 2160 x 2160 on a screen of
+// 3840 x 2160). So where the kind is the other one's, it is written and the game started anew, once: the first
+// frame, an intro at most is lost. [vr] auto_display=0: not. Not in a run started by code (a test's).
+static void vrAutoDisplay(bool headset, const std::wstring &ini) {
+    wchar_t t[32];
+    if (g_e2eOn || GetEnvironmentVariableW(L"MW4HOOK_IA", t, 32) || GetLastError() != ERROR_ENVVAR_NOT_FOUND) return;
+    if (!GetPrivateProfileIntW(L"vr", L"auto_display", 1, ini.c_str())) return;
+    const std::wstring hook = g_dir + L"mw4hook.ini";
+    const wchar_t *want = headset ? L"windowed" : L"borderless", *other = headset ? L"borderless" : L"windowed";
+    GetPrivateProfileStringW(L"display", L"mode", L"", t, 32, hook.c_str());
+    if (_wcsicmp(t, other) != 0) return; // (as wanted already, or a kind of the user's own: left alone)
+    if (GetEnvironmentVariableW(L"MW4VR_RESTARTED", t, 32)) {
+        logf("vr: [vr] auto_display - mw4hook.ini's [display] mode is still '%ls' after a start anew: left as it is",
+             other);
+        return;
+    }
+    wchar_t exe[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    if (!WritePrivateProfileStringW(L"display", L"mode", want, hook.c_str())) {
+        logf("vr: [vr] auto_display - mw4hook.ini cannot be written (error %lu): the window stays '%ls'", GetLastError(),
+             other);
+        return;
+    }
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi = {};
+    SetEnvironmentVariableW(L"MW4VR_RESTARTED", L"1");
+    if (!CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        logf("vr: [vr] auto_display - mw4hook.ini's [display] mode is '%ls' now, but the game could not be started "
+             "anew (error %lu): it takes effect at the next start",
+             want, GetLastError());
+        return;
+    }
+    logf("vr: [vr] auto_display - %s: mw4hook.ini's [display] mode set from '%ls' to '%ls', the game starts anew",
+         headset ? "a headset is there" : "no headset", other, want);
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+
 static bool s_apiAuto; // [vr] render_height=auto: the eyes' pictures as large as the runtime recommends
 bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (g_vr.tried) return g_vr.ok;
@@ -3280,6 +3323,7 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (side < 512 || side > 8192) side = 2600;
     g_vr.ok = vrInitSized((UINT)side, (UINT)side);
     g_vrInitRunning = false;
+    if (enabled == 3) vrAutoDisplay(g_vr.ok, ini);
     if (g_vr.ok) {
         g_vrActive = true;
         if (s_tdDev) turnStart(); // ([vr] world_turn: a thread of our own hands the frames over)
@@ -3695,6 +3739,27 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
     const bool seen = mw5FlatView(m, pv); // (no cockpit drawn - the page of keys is up: the parts stay flat)
     D3D11_TEXTURE2D_DESC d;
     copy->GetDesc(&d);
+    // A part's place and width are the headset's, where the head turns to it: on a screen it is a small thing at
+    // the picture's edge. [vr] flat_glass: so many times as wide, and so many degrees higher, for all of them
+    // (read again every two seconds - it is set by eye, with the game running).
+    static float wider = 1.5f, higher = 4.0f;
+    static unsigned readFrame = ~0u;
+    if (readFrame == ~0u || g_frame - readFrame >= 240) {
+        const bool first = readFrame == ~0u;
+        readFrame = g_frame;
+        wchar_t t[64];
+        GetPrivateProfileStringW(L"vr", L"flat_glass", L"", t, 64, (g_dir + L"mw4vr.ini").c_str());
+        float a, b;
+        if (swscanf_s(t, L"%f %f", &a, &b) == 2 && a >= 0.25f && a <= 4 && fabsf(b) <= 30) {
+            if (!first && (a != wider || b != higher))
+                logf("hud: [vr] flat_glass read again - the glass's parts %.2f times as wide, %.1f degrees higher", a, b);
+            wider = a, higher = b;
+        }
+        if (first)
+            logf("hud: on the monitor the parts on the cockpit's glass are %.2f times as wide and %.1f degrees higher "
+                 "than in the headset ([vr] flat_glass)",
+                 wider, higher);
+    }
     int np = 0, nq = 0;
     for (int i = 0; i < rects.n; ++i) {
         const float *r = rects.rc[i];
@@ -3706,8 +3771,8 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
         const bool solid = r[4] >= MC_GLASS_OPAQUE;
         const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
         float gp[3], gq[4];
-        mcGlassPose(it.right, it.up, it.dist, gp, gq);
-        const float mu = mcGlassScale(it.width, it.dist, it.base[2] - it.base[0]),
+        mcGlassPose(it.right, it.up + higher, it.dist, gp, gq);
+        const float mu = mcGlassScale(it.width * wider, it.dist, it.base[2] - it.base[0]),
                     mv = mu * (float)d.Height / (float)d.Width;
         const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
         CrossQuad &q = quad[nq];
