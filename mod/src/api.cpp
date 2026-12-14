@@ -545,7 +545,7 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         // taken out of it here (the copy keeps it for them). Seen from outside, without monitors: all of it stays.
         if (g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget &&
             mw5ScreensOn() && (!g_apiCkKnown || g_apiCkView)) {
-            const bool ok = vrFlatHud(info->context, g_flatOwn, g_apiHudSrv, g_apiCamN ? g_apiCam : g_apiCamWas,
+            const bool ok = vrFlatHud(info->context, g_flatOwn, g_apiHud, g_apiHudSrv, g_apiCamN ? g_apiCam : g_apiCamWas,
                                       g_apiCamN ? g_apiCamN : g_apiCamWasN);
             static int told = -1;
             if (told != (int)ok) {

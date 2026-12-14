@@ -1782,7 +1782,25 @@ void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info) {
     if (!(P[0] > 0 && P[5] > 0)) return;
     static const float one[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     memcpy(g_vrR[0], one, sizeof one);
-    memset(g_vrT[0], 0, sizeof g_vrT[0]);
+    // The head against the seat's place as the headset has it: at a screen's field of view the dashboard and its
+    // monitors lay below the picture's lower edge (found by trial: at 16:9 none of them seen below 105 degrees). So
+    // the head sits farther back and a little lower, as a game for the screen has it - 0.3 m and 0.1 m, tried with
+    // the Timber Wolf's cockpit at 16:9: all its monitors are in the picture from 90 degrees on; from 0.45 m back the
+    // head is in the wall behind the seat. [vr] flat_seat: metres right, up, back.
+    static float seat[3] = {0, -0.10f, 0.30f};
+    static bool seatRead;
+    if (!seatRead) {
+        seatRead = true;
+        wchar_t t[64];
+        GetPrivateProfileStringW(L"vr", L"flat_seat", L"", t, 64, (g_dir + L"mw4vr.ini").c_str());
+        float x, y, z;
+        if (swscanf_s(t, L"%f %f %f", &x, &y, &z) == 3 && fabsf(x) <= 2 && fabsf(y) <= 2 && fabsf(z) <= 2)
+            seat[0] = x, seat[1] = y, seat[2] = z;
+        logf("mw5: on the monitor - the head sits %.2f m right, %.2f m up, %.2f m back of the seat's place", seat[0],
+             seat[1], seat[2]);
+    }
+    const float S = g_vr.cockpitScale * g_mw5Scale;
+    g_vrT[0][0] = seat[0] * S, g_vrT[0][1] = seat[1] * S, g_vrT[0][2] = -seat[2] * S;
     memset(g_vrRaw[0], 0, sizeof g_vrRaw[0]);
     Mw5View v;
     // (the camera looks along -z, the mesh's view along +z: a shift of the picture's middle changes its sign)

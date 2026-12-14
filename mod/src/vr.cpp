@@ -3652,9 +3652,13 @@ static void vrHudParts(const float (*cam)[4], int nCam, McRects &rects, GlassIte
 
 // [vr] enabled=2, on the monitor: the HUD's picture (into; hud is a copy of it) keeps what the cockpit's monitors
 // do not show, each part where the game has it - the torso mark higher, clear of the dashboard, as in the headset.
-// The renderer lays the picture over the game's own after that. false: not done, the picture is as it was.
-bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11ShaderResourceView *hud, const float (*cam)[4],
-               int nCam) {
+// The renderer lays the picture over the game's own after that. copy: the HUD's picture as it was drawn, hud: the
+// same for a shader. false: not done, the picture is as it was.
+bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, ID3D11ShaderResourceView *hud,
+               const float (*cam)[4], int nCam) {
+    // (how long the weapon list and the lance orders' menu are, a hint's band: read from the picture as for the
+    // headset - a monitor's part is as long as its list, and the rest of the list does not stay in the picture)
+    wideProbe(ctx, copy);
     static GlassItem gi[MC_GLASSES];
     static McRects rects;
     static CrossPart part[MC_RECTS];
