@@ -14,6 +14,12 @@
 
 bool g_apiMode, g_apiPaused, g_apiMenu;
 bool g_flat;
+// On the monitor the HUD is drawn into a picture of ours, as for the headset: the cockpit's monitors show their
+// parts of it. Without eyes the renderer still lays its own picture of the HUD over the game's (found by trial:
+// HUD_BEGIN lends that picture, empty; HUD_DONE ours, a copy of it): the monitors' parts are taken out of that
+// one at HUD_DONE (vrFlatHud) - else every part showed a second time, flat over the dashboard.
+static bool g_flatHud;             // this frame's HUD goes into our picture too (the renderer took the target)
+static ID3D11Texture2D *g_flatOwn; // the renderer's own picture of the HUD, as HUD_BEGIN lent it (held for the frame)
 static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
@@ -92,6 +98,18 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
         vrApiInit(info->device, info->context);
         g_apiCkKnown = g_apiCkView = false;
         if (mw5Active() && g_api->SetCockpitVisible) g_api->SetCockpitVisible(0);
+        // (a battle's HUD alone: its paused menu, a film, a screen opened from the menu stay the game's)
+        g_flatHud = false;
+        if (info->screen == MW4_BATTLE && g_api->SetHudTarget) {
+            ID3D11Texture2D *target = apiHudTarget(info, 0);
+            g_flatHud = target && g_api->SetHudTarget(target);
+            static int told = -1;
+            if (target && told != (int)g_flatHud) {
+                told = g_flatHud;
+                logf("api: frame %u: on the monitor - a picture of ours for the HUD: %s", g_frame,
+                     g_flatHud ? "taken" : "NOT TAKEN, the game draws its HUD itself");
+            }
+        }
         return;
     }
     if (!vrApiInit(info->device, info->context)) return;
@@ -138,6 +156,7 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
 // The HUD's picture is lent for HUD_DONE alone: a copy of our own is kept for the frame's end.
 static ID3D11Texture2D *g_apiHud;
 static ID3D11RenderTargetView *g_apiHudRtv; // (the chosen part's frame is drawn into the copy)
+static ID3D11ShaderResourceView *g_apiHudSrv; // (on the monitor: laid into the game's picture)
 static bool g_apiHudNow;                    // this frame has one
 static void apiHudKeep(const MW4FrameInfo *info) {
     if (!info->colour || !info->device || !info->context) return;
@@ -147,6 +166,8 @@ static void apiHudKeep(const MW4FrameInfo *info) {
     if (!g_apiHud || have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) {
         if (g_apiHudRtv) g_apiHudRtv->Release();
         g_apiHudRtv = nullptr;
+        if (g_apiHudSrv) g_apiHudSrv->Release();
+        g_apiHudSrv = nullptr;
         if (g_apiHud) g_apiHud->Release();
         g_apiHud = nullptr;
         D3D11_TEXTURE2D_DESC n = d;
@@ -154,6 +175,8 @@ static void apiHudKeep(const MW4FrameInfo *info) {
         n.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, n.CPUAccessFlags = 0, n.MiscFlags = 0;
         if (FAILED(info->device->CreateTexture2D(&n, nullptr, &g_apiHud)) || !g_apiHud) return;
         if (FAILED(info->device->CreateRenderTargetView(g_apiHud, nullptr, &g_apiHudRtv))) g_apiHudRtv = nullptr;
+        if (g_flat && FAILED(info->device->CreateShaderResourceView(g_apiHud, nullptr, &g_apiHudSrv)))
+            g_apiHudSrv = nullptr;
         logf("api: the HUD's picture is %u x %u, format %d (separate: %d)", d.Width, d.Height, (int)d.Format,
              info->hudSeparate);
     }
@@ -508,8 +531,35 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
     } else if (phase == MW4_SMALL_CAMERA_BEGIN) {
         const float *r = info->smallRect;
         if (g_apiCamN < 4 && r[2] > r[0] && r[3] > r[1]) memcpy(g_apiCam[g_apiCamN++], r, sizeof g_apiCam[0]);
+    } else if (phase == MW4_HUD_BEGIN) {
+        if (g_flat) {
+            if (g_flatOwn) g_flatOwn->Release();
+            g_flatOwn = g_flatHud && info->colour != g_apiHudTarget ? info->colour : nullptr;
+            if (g_flatOwn) g_flatOwn->AddRef();
+        }
     } else if (phase == MW4_HUD_DONE) {
-        apiHudKeep(info);
+        // (on the monitor the picture is the HUD's alone only where our target was taken: else it is the game's
+        // whole picture, and the monitors would show the world)
+        if (!g_flat || g_flatHud) apiHudKeep(info);
+        // The renderer lays the picture over the game's itself after this: what the cockpit's monitors show is
+        // taken out of it here (the copy keeps it for them). Seen from outside, without monitors: all of it stays.
+        if (g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget &&
+            mw5ScreensOn() && (!g_apiCkKnown || g_apiCkView)) {
+            const bool ok = vrFlatHud(info->context, g_flatOwn, g_apiHudSrv, g_apiCamN ? g_apiCam : g_apiCamWas,
+                                      g_apiCamN ? g_apiCamN : g_apiCamWasN);
+            static int told = -1;
+            if (told != (int)ok) {
+                told = ok;
+                logf("api: frame %u: on the monitor - what the cockpit's monitors show %s the HUD's picture", g_frame,
+                     ok ? "is taken out of" : "could NOT be taken out of");
+            }
+        } else if (g_flat && g_flatHud && info->colour != g_apiHudTarget) {
+            static bool told;
+            if (!told) logf("api: frame %u: on the monitor - the HUD's picture is not the target of ours", g_frame);
+            told = true;
+        }
+        if (g_flatOwn) g_flatOwn->Release();
+        g_flatOwn = nullptr;
     } else if (phase == MW4_BEFORE_PRESENT) {
         apiFrameEnd(info);
     }

@@ -44,6 +44,10 @@ struct ApiEnd {
 extern float g_apiTan[2][4];
 // the frame ends: the images go back, and on to the headset
 void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end);
+// [vr] enabled=2, on the monitor: into is emptied and gets of the HUD's picture (hud, a copy) what the cockpit's
+// monitors do not show. cam: the small cameras' windows. false: not done
+bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11ShaderResourceView *hud, const float (*cam)[4],
+               int nCam);
 // an eye's image of this frame while it is held (between vrApiBegin and vrApiEnd); null: none
 ID3D11Texture2D *vrApiEyeTex(int e);
 

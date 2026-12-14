@@ -3610,6 +3610,62 @@ static void vrApiQuad(XrCompositionLayerQuad &q, const ApiScreen &s, float dist,
     q.size = {width, height};
 }
 
+// Which part of the HUD's picture goes where (core.h, mcHudRects), with the cockpit of ours as it is now: what its
+// monitors show is left out, what lies on its glass is told (gi: MC_GLASSES of them). cam: the small cameras'
+// windows of this frame. shown: no more parts than that.
+static void vrHudParts(const float (*cam)[4], int nCam, McRects &rects, GlassItem *gi, int shown) {
+    McHud h = {};
+    h.T = g_vr.hudTop, h.B = g_vr.hudBottom, h.L = g_vr.hudLeft, h.R = g_vr.hudRight, h.UR = 1;
+    for (int i = 0; i < nCam && i < MC_CAMS; ++i) memcpy(h.cam[h.nCam++], cam[i], sizeof h.cam[0]);
+    h.margin = g_vr.zoomWinMargin;
+    if (g_wideFrame != ~0u && g_frame - g_wideFrame <= 3) h.wide[0] = g_wideBand[0], h.wide[1] = g_wideBand[1];
+    // a cockpit of our own: its monitors show the near frame, its glass what no monitor shows; the rest stays, far
+    const int ng = mw5GlassItems(gi);
+    h.screens = mw5ScreensOn() || ng > 0;
+    if (h.screens) {
+        const float T = h.T;
+        h.nSpan = mw5ScreensOn() ? mw5TopSpans(T, h.span) : 0;
+        h.leftAlt = mw5ScreensOn() ? mw5LeftAltBottom(h.L) : 0;
+        mw5MonitorLists(h, T);
+        for (int g = 0; g < ng; ++g) {
+            float *r = gi[g].rc;
+            if (r[2] > h.UR)
+                r[2] = h.UR; // (a part's rectangle may reach past the picture's edge: the picture ends there)
+            memcpy(h.glass[h.nGlass++], r, sizeof h.glass[0]);
+            mcTopSpan(h.span, h.nSpan, r, T);
+            if (r[1] < T) {
+                if (r[3] > T + 0.01f && r[0] > 0.5f && r[0] < h.R) h.R = r[0];
+                if (r[3] > T + 0.01f && r[2] < 0.5f && r[2] > h.L) h.L = r[2];
+                h.leftAlt = mcLeftAlt(r, h.L, h.leftAlt);
+                h.rightAlt = mcRightAlt(r, h.R, h.rightAlt);
+            }
+        }
+        h.leftAlt = max(h.leftAlt, mw5LanceHold()); // (a menu just opened: mw5.h)
+    }
+    memcpy(h.twist, g_vr.twist, sizeof h.twist);
+    h.twistDv = g_vr.twistDv;
+    // (the page of keys lies in the far middle: nothing of that is moved or taken out while it is up - the torso
+    // mark's part, shown higher, took a piece out of the page's lower end)
+    if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
+    mcHudRects(h, rects, shown);
+}
+
+// [vr] enabled=2, on the monitor: the HUD's picture (into; hud is a copy of it) keeps what the cockpit's monitors
+// do not show, each part where the game has it - the torso mark higher, clear of the dashboard, as in the headset.
+// The renderer lays the picture over the game's own after that. false: not done, the picture is as it was.
+bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11ShaderResourceView *hud, const float (*cam)[4],
+               int nCam) {
+    static GlassItem gi[MC_GLASSES];
+    static McRects rects;
+    static CrossPart part[MC_RECTS];
+    vrHudParts(cam, nCam, rects, gi, MC_RECTS);
+    for (int i = 0; i < rects.n; ++i) {
+        const float *r = rects.rc[i];
+        part[i] = {r[0], r[1], r[2], r[3], r[4] == MC_FAR_UP ? g_vr.twistDv : 0};
+    }
+    return crossFlat(ctx, into, hud, part, rects.n);
+}
+
 // The HUD's parts as layers fixed to the seat (core.h, mcHudRects, says which part of the picture goes where): the
 // middle far ahead, as wide as the game camera's view - a mark on a target lies on the target; the frame around
 // it (panels, radar) near and smaller; the cross-hair's part far, smaller about its own middle. A paused
@@ -3709,42 +3765,9 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
         const XrVector3f r = qrot(swq, l);
         return XrVector3f{r.x + swt.x, r.y + swt.y, r.z + swt.z};
     };
-    McHud h = {};
-    h.T = g_vr.hudTop, h.B = g_vr.hudBottom, h.L = g_vr.hudLeft, h.R = g_vr.hudRight, h.UR = 1;
-    for (int i = 0; i < end.nCam && i < MC_CAMS; ++i) memcpy(h.cam[h.nCam++], end.cam[i], sizeof h.cam[0]);
-    h.margin = g_vr.zoomWinMargin;
-    if (g_wideFrame != ~0u && g_frame - g_wideFrame <= 3) h.wide[0] = g_wideBand[0], h.wide[1] = g_wideBand[1];
-    // a cockpit of our own: its monitors show the near frame, its glass what no monitor shows; the rest stays, far
     static GlassItem gi[MC_GLASSES];
-    const int ng = mw5GlassItems(gi);
-    h.screens = mw5ScreensOn() || ng > 0;
-    if (h.screens) {
-        const float T = h.T;
-        h.nSpan = mw5ScreensOn() ? mw5TopSpans(T, h.span) : 0;
-        h.leftAlt = mw5ScreensOn() ? mw5LeftAltBottom(h.L) : 0;
-        mw5MonitorLists(h, T);
-        for (int g = 0; g < ng; ++g) {
-            float *r = gi[g].rc;
-            if (r[2] > h.UR)
-                r[2] = h.UR; // (a part's rectangle may reach past the picture's edge: the picture ends there)
-            memcpy(h.glass[h.nGlass++], r, sizeof h.glass[0]);
-            mcTopSpan(h.span, h.nSpan, r, T);
-            if (r[1] < T) {
-                if (r[3] > T + 0.01f && r[0] > 0.5f && r[0] < h.R) h.R = r[0];
-                if (r[3] > T + 0.01f && r[2] < 0.5f && r[2] > h.L) h.L = r[2];
-                h.leftAlt = mcLeftAlt(r, h.L, h.leftAlt);
-                h.rightAlt = mcRightAlt(r, h.R, h.rightAlt);
-            }
-        }
-        h.leftAlt = max(h.leftAlt, mw5LanceHold()); // (a menu just opened: mw5.h)
-    }
-    memcpy(h.twist, g_vr.twist, sizeof h.twist);
-    h.twistDv = g_vr.twistDv;
-    // (the page of keys lies in the far middle: nothing of that is moved or taken out while it is up - the torso
-    // mark's part, shown higher, took a piece out of the page's lower end)
-    if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
     static McRects rects;
-    mcHudRects(h, rects, (int)room);
+    vrHudParts(end.cam, end.nCam, rects, gi, (int)room);
     for (int i = 0; i < rects.n && n < room; ++i) {
         const float *r = rects.rc[i];
         const float u0 = r[0], v0 = r[1], u1 = r[2], v1 = r[3];
