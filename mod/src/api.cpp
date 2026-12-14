@@ -98,9 +98,9 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
         vrApiInit(info->device, info->context);
         g_apiCkKnown = g_apiCkView = false;
         if (mw5Active() && g_api->SetCockpitVisible) g_api->SetCockpitVisible(0);
-        // (a battle's HUD alone: its paused menu, a film, a screen opened from the menu stay the game's)
+        // (a battle's HUD and its paused menu: a film stays the game's)
         g_flatHud = false;
-        if (info->screen == MW4_BATTLE && g_api->SetHudTarget) {
+        if ((info->screen == MW4_BATTLE || info->screen == MW4_PAUSED) && g_api->SetHudTarget) {
             ID3D11Texture2D *target = apiHudTarget(info, 0);
             g_flatHud = target && g_api->SetHudTarget(target);
             static int told = -1;
@@ -412,9 +412,21 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
                  info->colourRtv ? "yes" : "NO", info->depthDsv ? "yes" : "NO", info->cameraValid ? "valid" : "NOT VALID",
                  !known ? "not told" : info->cockpitView ? "yes" : "no");
         }
+        // A glance to the side (the game's keys) turns the camera in the cockpit: ours turns as the game's does -
+        // its pose against the camera, less what it is looking straight ahead (found by trial: x mirrored, else
+        // none). A turn of a few degrees is the cockpit's sway, not a glance: left out.
+        float turn[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (known && info->cockpitPoseValid && info->cameraValid) {
+            const float *v = info->mainCamera.view;
+            const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
+            float rel[12];
+            mcMul34(view, info->cockpitToWorld, rel);
+            const float q[9] = {-rel[0], rel[1], rel[2], -rel[4], rel[5], rel[6], -rel[8], rel[9], rel[10]};
+            if (q[0] + q[4] + q[8] < 2.99f) memcpy(turn, q, sizeof turn); // (the trace: 1 + 2 cos; 0.01 off is 5.7 degrees)
+        }
         if (!info->smallCamera && drawnFrame != info->frame && (!known || info->cockpitView)) {
             drawnFrame = info->frame;
-            mw5DrawFlat(info->context, info);
+            mw5DrawFlat(info->context, info, turn);
         }
     } else if (phase == MW4_WORLD_DONE) {
         const bool known = API_HAS(info, cockpitPoseValid);
@@ -543,8 +555,14 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         if (!g_flat || g_flatHud) apiHudKeep(info);
         // The renderer lays the picture over the game's itself after this: what the cockpit's monitors show is
         // taken out of it here (the copy keeps it for them). Seen from outside, without monitors: all of it stays.
-        if (g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget &&
-            mw5ScreensOn() && (!g_apiCkKnown || g_apiCkView)) {
+        const bool ours = g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget;
+        const bool seat = mw5ScreensOn() && (!g_apiCkKnown || g_apiCkView);
+        // (the menu alone only where the HUD is on the monitors: else the game's picture is right as it is)
+        if (ours && vrFlatMenu(info->context, seat ? g_flatOwn : nullptr, g_apiHud, info->screen == MW4_PAUSED)) {
+            static bool told;
+            if (!told) logf("api: frame %u: on the monitor - a paused battle's menu alone, without the HUD under it", g_frame);
+            told = true;
+        } else if (ours && seat && info->screen == MW4_BATTLE) {
             const bool ok = vrFlatHud(info->context, g_flatOwn, g_apiHud, g_apiHudSrv, g_apiCamN ? g_apiCam : g_apiCamWas,
                                       g_apiCamN ? g_apiCamN : g_apiCamWasN);
             static int told = -1;

@@ -1774,14 +1774,15 @@ void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
 
 // On the monitor ([vr] enabled=2): the cockpit in the game's one picture. The head is the game's camera - no turn,
 // no way of its own - and the view is the camera's own projection.
-void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info) {
+void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *turn) {
     if (!c || !g_mw5On || mw5Waiting() || g_helpOn) return;
     if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
     if (g_mw5State != 1 || !info->cameraValid || !info->colourRtv || !info->depthDsv || !info->width) return;
     const float *P = info->mainCamera.projection;
     if (!(P[0] > 0 && P[5] > 0)) return;
-    static const float one[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    memcpy(g_vrR[0], one, sizeof one);
+    // (the head in the cockpit: the transpose of the cockpit's turn against the camera)
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) g_vrR[0][i * 3 + j] = turn[j * 3 + i];
     // The head against the seat's place as the headset has it: at a screen's field of view the dashboard and its
     // monitors lay below the picture's lower edge (found by trial: at 16:9 none of them seen below 105 degrees). So
     // the head sits farther back and a little lower, as a game for the screen has it - 0.3 m and 0.1 m, tried with
@@ -1799,7 +1800,9 @@ void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info) {
         logf("mw5: on the monitor - the head sits %.2f m right, %.2f m up, %.2f m back of the seat's place", seat[0],
              seat[1], seat[2]);
     }
-    const float S = g_vr.cockpitScale * g_mw5Scale;
+    // (glancing to the side the head is back at the seat's own place, by as much as it looks away from the nose:
+    // 0.3 m back it had the wall behind the seat across a third of the picture)
+    const float S = g_vr.cockpitScale * g_mw5Scale * (turn[8] > 0 ? turn[8] : 0);
     g_vrT[0][0] = seat[0] * S, g_vrT[0][1] = seat[1] * S, g_vrT[0][2] = -seat[2] * S;
     memset(g_vrRaw[0], 0, sizeof g_vrRaw[0]);
     Mw5View v;

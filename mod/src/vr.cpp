@@ -3650,6 +3650,20 @@ static void vrHudParts(const float (*cam)[4], int nCam, McRects &rects, GlassIte
     mcHudRects(h, rects, shown);
 }
 
+// [vr] enabled=2, on the monitor: a paused battle's menu. The renderer's picture (into) holds the menu over the HUD
+// as it stood, darkened - all of the HUD flat over a cockpit whose monitors show it too. It gets the menu alone,
+// as the headset's screen does. copy: the HUD's picture of this frame, each frame's (a battle's is kept for the
+// pause). false: into is as it was (a battle's frame; a screen of another shape - the options').
+bool vrFlatMenu(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, bool paused) {
+    ID3D11Texture2D *menu = vrApiMenuOnly(ctx, copy, paused);
+    if (!paused || menu == copy || !into) return false;
+    D3D11_TEXTURE2D_DESC a, b;
+    into->GetDesc(&a), menu->GetDesc(&b);
+    if (a.Width != b.Width || a.Height != b.Height || a.Format != b.Format || a.SampleDesc.Count != 1) return false;
+    ctx->CopyResource(into, menu);
+    return true;
+}
+
 // [vr] enabled=2, on the monitor: the HUD's picture (into; hud is a copy of it) keeps what the cockpit's monitors
 // do not show, each part where the game has it - the torso mark higher, clear of the dashboard, as in the headset.
 // The renderer lays the picture over the game's own after that. copy: the HUD's picture as it was drawn, hud: the

@@ -48,6 +48,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end);
 // monitors do not show. cam: the small cameras' windows. false: not done
 bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, ID3D11ShaderResourceView *hud,
                const float (*cam)[4], int nCam);
+// ... and a paused battle's menu alone in it (copy: each frame's picture of the HUD). false: into is as it was
+bool vrFlatMenu(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, bool paused);
 // an eye's image of this frame while it is held (between vrApiBegin and vrApiEnd); null: none
 ID3D11Texture2D *vrApiEyeTex(int e);
 

@@ -62,7 +62,8 @@ void mw5Late(ID3D11DeviceContext *c);
 // mw4hook's own interface, in WORLD_DONE for eye e: our cockpit into the lit picture
 void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info);
 // the same into the game's one picture, with the game camera's own view ([vr] enabled=2, on the monitor)
-void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info);
+// turn: the cockpit's turn against the camera (3x3; a glance to the side), cockpit -> view
+void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *turn);
 void mw5SunTold(const float *dir, const float *rgb, float on);
 // The part the keys change, for some seconds after it was chosen, placed or changed: a yellow frame around it in
 // the HUD picture of this frame - seen wherever the part is shown, on a monitor, on the glass or in the row.
