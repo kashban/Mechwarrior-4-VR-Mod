@@ -553,6 +553,8 @@ static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye
             if (d < best) best = d, at = (int)k;
         }
         if (at >= 0 && sp[at].below) g_arm[i].turn = side ? 1 : -1, ++n;
+        // (and what does not hang there does not go with the steps either: a shoulder, an upper arm are the torso's)
+        if (!(at >= 0 && sp[at].below) && g_arm[i].swing == (side ? 1 : -1)) g_arm[i].swing = 0;
         logf("arms:   part %d (middle %.2f right %.2f up %.2f ahead) %s%s", i, mid[0], mid[1], mid[2],
              at < 0 ? "fits no element below the torso" : sp[at].below ? "hangs below the " : "does not hang below the ",
              at < 0 ? "" : side ? "right arm's joint" : "left arm's joint");

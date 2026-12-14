@@ -1818,9 +1818,12 @@ void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *
     }
     // (glancing to the side the head is back at the seat's own place, by as much as it looks away from the nose:
     // 0.3 m back it had the wall behind the seat across a third of the picture)
-    const float S = g_vr.cockpitScale * g_mw5Scale * (turn[8] > 0 ? turn[8] : 0);
-    g_vrT[0][0] = seat[0] * S, g_vrT[0][1] = seat[1] * S, g_vrT[0][2] = -seat[2] * S;
-    memset(g_vrRaw[0], 0, sizeof g_vrRaw[0]);
+    // (As in the headset the head's way is told at two scales - the world's, and what the cockpit's is more: the
+    // cockpit goes by its own scale, the mech's arms beside it by the world's. With the whole way at the cockpit's
+    // scale the arms stood too high and too far ahead of the cockpit, by metres.)
+    const float back = g_mw5Scale * (turn[8] > 0 ? turn[8] : 0);
+    const float raw[3] = {seat[0] * back, seat[1] * back, -seat[2] * back};
+    for (int i = 0; i < 3; ++i) g_vrRaw[0][i] = raw[i], g_vrT[0][i] = raw[i] * g_vr.worldScale;
     Mw5View v;
     // (the camera looks along -z, the mesh's view along +z: a shift of the picture's middle changes its sign)
     v.p00 = P[0], v.ox = -P[2];
@@ -1835,8 +1838,10 @@ void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j)
                 g_m5FlatM[i * 4 + j] = turn[i * 3] * D[j] + turn[i * 3 + 1] * D[3 + j] + turn[i * 3 + 2] * D[6 + j];
-            g_m5FlatM[i * 4 + 3] = turn[i * 3] * (d[0] - g_vrT[0][0] / cs) + turn[i * 3 + 1] * (d[1] - g_vrT[0][1] / cs) +
-                                   turn[i * 3 + 2] * (d[2] - g_vrT[0][2] / cs);
+            float head[3]; // (the head's way at the cockpit's scale)
+            for (int k = 0; k < 3; ++k) head[k] = (g_vrT[0][k] + raw[k] * g_cockpitDelta) / cs;
+            g_m5FlatM[i * 4 + 3] = turn[i * 3] * (d[0] - head[0]) + turn[i * 3 + 1] * (d[1] - head[1]) +
+                                   turn[i * 3 + 2] * (d[2] - head[2]);
         }
         g_m5FlatP[0] = v.p00, g_m5FlatP[1] = v.p11, g_m5FlatP[2] = v.ox, g_m5FlatP[3] = v.oy;
         g_m5FlatFrame = g_frame;
