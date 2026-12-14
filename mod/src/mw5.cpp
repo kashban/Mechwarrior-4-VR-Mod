@@ -1772,6 +1772,30 @@ void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
     mw5DrawMesh(c, mw5DrawIdx, e, &v);
 }
 
+// On the monitor ([vr] enabled=2): the cockpit in the game's one picture. The head is the game's camera - no turn,
+// no way of its own - and the view is the camera's own projection.
+void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info) {
+    if (!c || !g_mw5On || mw5Waiting() || g_helpOn) return;
+    if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
+    if (g_mw5State != 1 || !info->cameraValid || !info->colourRtv || !info->depthDsv || !info->width) return;
+    const float *P = info->mainCamera.projection;
+    if (!(P[0] > 0 && P[5] > 0)) return;
+    static const float one[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    memcpy(g_vrR[0], one, sizeof one);
+    memset(g_vrT[0], 0, sizeof g_vrT[0]);
+    memset(g_vrRaw[0], 0, sizeof g_vrRaw[0]);
+    Mw5View v;
+    // (the camera looks along -z, the mesh's view along +z: a shift of the picture's middle changes its sign)
+    v.p00 = P[0], v.ox = -P[2];
+    v.p11 = P[5], v.oy = -P[6];
+    v.nearD = info->viewNearDistance > 0 ? info->viewNearDistance : info->nearDistance > 0 ? info->nearDistance : 0.1f;
+    v.rev = info->reversedDepth ? 1 : 0;
+    c->OMSetRenderTargets(1, &info->colourRtv, info->depthDsv);
+    D3D11_VIEWPORT vp = {0, 0, (float)info->width, (float)info->height, 0, 1};
+    c->RSSetViewports(1, &vp);
+    mw5DrawMesh(c, mw5DrawIdx, 0, &v);
+}
+
 // another cockpit file: what is loaded goes, the new one is loaded at its first use
 static void mw5Switch(const wchar_t *name) {
     if (!_wcsicmp(name, g_mw5Name) && g_mw5State >= 0) return;

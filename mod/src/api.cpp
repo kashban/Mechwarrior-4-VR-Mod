@@ -13,6 +13,7 @@
 #include "mod.h"
 
 bool g_apiMode, g_apiPaused, g_apiMenu;
+bool g_flat;
 static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
@@ -86,6 +87,12 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
         }
     } else {
         base00 = base11 = 0;
+    }
+    if (g_flat) { // on the monitor: no eyes are told - the renderer draws its one picture as ever
+        vrApiInit(info->device, info->context);
+        g_apiCkKnown = g_apiCkView = false;
+        if (mw5Active() && g_api->SetCockpitVisible) g_api->SetCockpitVisible(0);
+        return;
     }
     if (!vrApiInit(info->device, info->context)) return;
     vrApiCamera(info->cameraValid ? info->mainCamera.view : nullptr); // (for [vr] world_turn)
@@ -232,7 +239,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         info->colour->GetDesc(&dd);
         g_apiDeskW = dd.Width, g_apiDeskH = dd.Height;
     }
-    const bool battle = stereo && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
+    const bool battle = (stereo || g_flat) && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
     // A screen opened from the paused battle's menu (the options) comes as the HUD's picture too, in a shape of its
     // own; the test's record tells it from the menu by that.
     static UINT battleW, battleH;
@@ -368,6 +375,24 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         }
         g_apiT = perfNow();
         g_perfEye = 0;
+    } else if (phase == MW4_WORLD_DONE && g_flat) {
+        // On the monitor: the world's one picture is whole - our cockpit into it, where the game has its own (not
+        // seen from outside, not in a small camera's window).
+        const bool known = API_HAS(info, cockpitPoseValid);
+        if (known) g_apiCkKnown = true, g_apiCkView = info->cockpitView != 0;
+        static unsigned told, drawnFrame = ~0u;
+        if (told < 12 && info->screen >= MW4_BATTLE) {
+            ++told;
+            logf("api: frame %u: on the monitor - the world is done: eye %d, stereo %d, screen %d, small camera %d, "
+                 "picture %u x %u, colour view %s, depth view %s, camera %s, cockpit in the view: %s",
+                 g_frame, eye, info->stereo, (int)info->screen, info->smallCamera, info->width, info->height,
+                 info->colourRtv ? "yes" : "NO", info->depthDsv ? "yes" : "NO", info->cameraValid ? "valid" : "NOT VALID",
+                 !known ? "not told" : info->cockpitView ? "yes" : "no");
+        }
+        if (!info->smallCamera && drawnFrame != info->frame && (!known || info->cockpitView)) {
+            drawnFrame = info->frame;
+            mw5DrawFlat(info->context, info);
+        }
     } else if (phase == MW4_WORLD_DONE) {
         const bool known = API_HAS(info, cockpitPoseValid);
         if (eye == 0 && known) {
@@ -514,6 +539,7 @@ bool apiProbe() {
     }
     g_api = a;
     g_apiMode = true;
+    g_flat = GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str()) == 2;
     g_apiFar = a->size >= offsetof(MW4HookApi, SetFarDistance) + sizeof a->SetFarDistance && a->SetFarDistance;
     g_apiFog = GetPrivateProfileIntW(L"vr", L"fog_cull", 1, ini.c_str()) != 0;
     g_apiHold = GetPrivateProfileIntW(L"vr", L"load_hold", 1, ini.c_str()) != 0;

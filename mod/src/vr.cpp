@@ -3248,13 +3248,20 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (g_vr.tried) return g_vr.ok;
     g_vr.tried = true;
     const std::wstring ini = g_dir + L"mw4vr.ini";
-    if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str())) return false;
+    const int enabled = GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str());
+    if (!enabled) return false;
     g_dev = dev, g_imm = ctx;
     if (!g_compile) { // (on the mod's own way the shaders' hook finds it; a cockpit of ours needs it here as well)
         wchar_t sys[MAX_PATH];
         GetSystemDirectoryW(sys, MAX_PATH);
         wcscat_s(sys, L"\\d3dcompiler_47.dll");
         if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+    }
+    if (enabled == 2) { // on the monitor: the settings a cockpit of ours goes by, and no headset's runtime
+        vrReadIni();
+        logf("vr: [vr] enabled=2 - on the monitor: no headset is looked for, a cockpit of ours is drawn into the "
+             "game's own picture");
+        return false;
     }
     // an eye's picture: as high as [vr] render_height says, and as wide (0: 2600); auto, or none given: what the
     // runtime recommends - the resolution set in Virtual Desktop or SteamVR -, as on the mod's own way
