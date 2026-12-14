@@ -31,6 +31,8 @@ static std::wstring g_armsRigid = L"urbanmech,urbanmech_iic,rifleman,catapult,ca
                                   L"stalker,madcat_mkii";
 static int g_armsOutFrames; // frames in a row seen from outside
 static bool g_armsTurn = true; // [vr] arms_turn=1: an arm turns to the glance's side as the game's does
+static float g_armBox[ARMS_MAX][6]; // the drawn parts' corners (lowest, highest)
+static unsigned g_armsLoads;        // how often parts were loaded
 
 enum { MLR_CB_BYTES = 496, MLR_UV_AT = 80, MLR_TO_WORLD_AT = 368, MLR_TEX_SLOT = 77 }; // mw4hook's 'Mlr' buffer
 enum { ARM_TEX_MAX = 2048, ARM_REACH = 14 };
@@ -450,11 +452,14 @@ void armsOnDraw(ID3D11DeviceContext *c, UINT count, UINT start, INT baseV) {
 // the left and right once for every two steps - the weight on one leg, then on the other. The arms go with that:
 // one ahead while the other is behind, as far as the sway is of its own largest in the last seconds. Standing,
 // the sway is small and the arms come to rest.
+static bool armsTurn(int side, float *g);
 float armsSwing() {
     static unsigned at = ~0u;
     static float mean, sq, out;
     if (at == g_frame) return out;
     at = g_frame;
+    float g[12];
+    armsTurn(0, g); // (in every frame the arms are drawn in, turned or not: the parts are told apart there)
     const float sx = g_swayValid && g_swayOn ? g_swayT[0] : 0;
     // the sway about its own middle (it leans to one side on some mechs), against its usual size: both taken over
     // the last seconds
@@ -493,11 +498,76 @@ static bool armsChain(uintptr_t joint, uintptr_t *el, float (*local)[12], int *n
     }
     return *n > 0;
 }
+// Which of the parts turn with an arm. Not all of an arm does: an Atlas turns its forearms, the shoulders stay; a
+// Mad Cat its pods, not what they hang on. What turns hangs below the arm's joint in the game's scene. The parts'
+// file does not say where a part hung, but every element of the scene that holds a shape has a sphere about it, in
+// the world: the element whose sphere fits a part best (its middle near the part's, its radius the part's half
+// length) is the part's, and the part turns if that element is below the joint. Looked at while the arm is not
+// turned, as the parts were read.
+struct ArmSphere {
+    float c[3], r;
+    bool below;
+};
+static void armsSpheres(uintptr_t e, uintptr_t parent, uintptr_t joint, bool below, int depth,
+                        std::vector<ArmSphere> &out) {
+    uint32_t b[(EL_CHILDREN + 4) / 4];
+    if (depth > 12 || out.size() >= 200 || e < 0x10000 || (e & 3) || !camRead((const void *)e, b, sizeof b)) return;
+    if (parent && b[EL_PARENT / 4] != parent) return;
+    below = below || e == joint;
+    const float *v = (const float *)b;
+    if (b[0] == GM_SHAPE_VTABLE && v[EL_SPHERE_R / 4] > 0)
+        out.push_back({{v[EL_SPHERE / 4], v[EL_SPHERE / 4 + 4], v[EL_SPHERE / 4 + 8]}, v[EL_SPHERE_R / 4], below});
+    uintptr_t node = b[EL_CHILDREN / 4];
+    for (int k = 0; node >= 0x10000 && k < 64; ++k) {
+        uint32_t pair[2];
+        if (!camRead((const void *)node, pair, sizeof pair)) break;
+        armsSpheres(pair[0], e, joint, below, depth + 1, out);
+        node = pair[1];
+    }
+}
+// top: the element above the joint that is above the eye too; eye: the eye's place in it
+static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye) {
+    float w[12], inv[12];
+    if (!camRead((const void *)(top + EL_WORLD), w, sizeof w)) return;
+    mcInv34(w, inv);
+    std::vector<ArmSphere> sp;
+    try {
+        armsSpheres(top, 0, joint, false, 0, sp);
+    } catch (const std::bad_alloc &) {
+        return;
+    }
+    int n = 0;
+    for (int i = 0; i < g_armN; ++i) {
+        const float *bx = g_armBox[i];
+        const float mid[3] = {0.5f * (bx[0] + bx[3]), 0.5f * (bx[1] + bx[4]), 0.5f * (bx[2] + bx[5])};
+        const float half = 0.5f * len3(bx[3] - bx[0], bx[4] - bx[1], bx[5] - bx[2]);
+        float best = 1.5f; // (m: further off than that, no element is the part's)
+        int at = -1;
+        for (size_t k = 0; k < sp.size(); ++k) {
+            const float *c = sp[k].c;
+            float p[3]; // the sphere's middle against the eye, x to the right
+            for (int a = 0; a < 3; ++a)
+                p[a] = inv[a * 4] * c[0] + inv[a * 4 + 1] * c[1] + inv[a * 4 + 2] * c[2] + inv[a * 4 + 3] - eye[a];
+            p[0] = -p[0];
+            const float d = len3(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]) + fabsf(sp[k].r - half);
+            if (d < best) best = d, at = (int)k;
+        }
+        if (at >= 0 && sp[at].below) g_arm[i].turn = side ? 1 : -1, ++n;
+        logf("arms:   part %d (middle %.2f right %.2f up %.2f ahead) %s%s", i, mid[0], mid[1], mid[2],
+             at < 0 ? "fits no element below the torso" : sp[at].below ? "hangs below the " : "does not hang below the ",
+             at < 0 ? "" : side ? "right arm's joint" : "left arm's joint");
+    }
+    logf("arms: %d of %d parts turn with the %s arm (%u elements with shapes looked at)", n, g_armN,
+         side ? "right" : "left", (unsigned)sp.size());
+}
+
 // side 0: the left arm, 1: the right. false: no turn known (no such joint, not a mech, another build of the game)
 static bool armsTurn(int side, float *g) {
     static unsigned at = ~0u;
     static bool ok[2];
     static float turn[2][12];
+    static uintptr_t matchVeh[2];
+    static unsigned matchLoad[2];
     if (at != g_frame) {
         at = g_frame;
         ok[0] = ok[1] = false;
@@ -545,6 +615,16 @@ static bool armsTurn(int side, float *g) {
                 a[1] = -a[1], a[2] = -a[2], a[3] = -a[3], a[4] = -a[4], a[8] = -a[8];
                 memcpy(turn[s], a, sizeof a);
                 ok[s] = true;
+                // which parts are this arm's: once for a mech's parts, while nothing is turned
+                const bool still = a[0] + a[5] + a[10] > 2.9999f &&
+                                   eyeL[0][0] + eyeL[0][5] + eyeL[0][10] > 2.999f && g_mechSeated;
+                if (g_armN && still && (matchVeh[s] != veh || matchLoad[s] != g_armsLoads)) {
+                    matchVeh[s] = veh, matchLoad[s] = g_armsLoads;
+                    for (int i = 0; i < g_armN; ++i)
+                        if (g_arm[i].turn == (s ? 1 : -1)) g_arm[i].turn = 0;
+                    const float place[3] = {eye[3], eye[7], eye[11]};
+                    armsMatch(s, armEl[ia], armEl[0], place);
+                }
             }
         }
         static int told;
@@ -558,11 +638,11 @@ static bool armsTurn(int side, float *g) {
     return ok[side];
 }
 
-void armsPlace(int swing, float ahead, float *m) {
+void armsPlace(int swing, int turn, float ahead, float *m) {
     static const float none[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     memcpy(m, none, sizeof none);
-    if (!swing) return;
-    armsTurn(swing > 0 ? 1 : 0, m);
+    float g[12];
+    if (turn && armsTurn(turn > 0 ? 1 : 0, g)) memcpy(m, g, sizeof g);
     m[11] += ahead * (float)swing;
 }
 
@@ -686,8 +766,9 @@ static bool armsLoad() {
         }
         bool plainUsed = false;
         const bool rigid = armsRigid();
-        static float box[ARMS_MAX][6]; // the drawn parts' corners, and whether they lie beside the cockpit
+        float (*box)[6] = g_armBox; // the drawn parts' corners, and whether they lie beside the cockpit
         static bool side[ARMS_MAX];
+        ++g_armsLoads;
         const float feet = ok ? armsFeet(f, head[0]) : 0;
         for (uint32_t i = 0; i < head[0] && ok; ++i) {
             uint32_t h[3] = {};

@@ -9,6 +9,7 @@ struct ArmPart {
     UINT nIdx;
     ID3D11ShaderResourceView *clr;
     int swing; // an arm: it goes forth and back with the mech's steps (+1: the right arm, -1: the left; 0: not)
+    int turn;  // it hangs below an arm's joint in the game and turns with it (+1: the right arm's, -1: the left's)
 };
 enum { ARMS_MAX = 48 };
 extern ArmPart g_arm[ARMS_MAX];
@@ -29,8 +30,8 @@ void armsOnPresent();
 // behind. 0 while the mech stands.
 float armsSwing();
 // Where an arm's parts are in this frame against where they were read: a matrix (3x4) on the parts' places, in
-// their own space. swing: the part's (+1 the right arm, -1 the left, 0 no arm: nothing); ahead: armsSwing() of the
-// frame. In it: the arm's way with the steps, and its turn to the side the pilot glances to, as the game turns it.
-void armsPlace(int swing, float ahead, float *m);
+// their own space. swing, turn: the part's; ahead: armsSwing() of the frame. In it: the arm's way with the steps,
+// and its turn to the side the pilot glances to, as the game turns it.
+void armsPlace(int swing, int turn, float ahead, float *m);
 
 #endif // MW4VR_ARMS_H

@@ -1713,10 +1713,11 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
                 int shifted = 0;
                 for (int i = 0; i < g_armN; ++i) {
                     const ArmPart &a = g_arm[i];
-                    if (a.swing != shifted) { // (an arm ahead of or behind its place, and turned to a glance's side)
-                        shifted = a.swing;
+                    const int how = a.swing * 3 + a.turn;
+                    if (how != shifted) { // (an arm ahead of or behind its place, and turned to a glance's side)
+                        shifted = how;
                         float place[12];
-                        armsPlace(shifted, sw, place);
+                        armsPlace(a.swing, a.turn, sw, place);
                         mcMul34(base, place, cb);
                         mcEyeInMesh(cb, 1, cb + 52);
                         if (!put()) continue;

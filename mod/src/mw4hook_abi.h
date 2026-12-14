@@ -128,7 +128,11 @@ enum : uint32_t {
     TORSO_ARM_RIGHT = 0x190, // each with a scene element whose own matrix (EL_LOCAL) the game writes in every frame -
     TORSO_EYE = 0x194,       // an arm's: its turn to a glance's side and its pitch, about the joint's place
     ENT_ELEMENT = 0xd8,      // an entity's scene element
+    EL_CHILDREN = 0x144,     // a scene element's first child: -> {the child, -> the next such pair}
+    EL_SPHERE = 0xfc,        // the sphere about all an element holds: its middle in the world at +0, +0x10, +0x20,
+    EL_SPHERE_R = 0x12c,     // and its radius (below 0: none)
 };
+static const uint32_t GM_SHAPE_VTABLE = 0x788ca8; // an element that holds one shape (a part of a mech) begins so
 static const uint32_t GM_TORSO_VTABLE = 0x7a339c; // what a Torso begins with
 
 // the mech the player sits in: its folder's name in small letters ("catapult"); false: not a mech,

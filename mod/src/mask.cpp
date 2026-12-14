@@ -891,12 +891,13 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
             int shifted = 0;
             for (int i = 0; i < g_armN; ++i) {
                 const ArmPart &p = g_arm[i];
-                if (p.swing != shifted) { // (an arm ahead of or behind its place and turned, as mw5.cpp drew it)
-                    shifted = p.swing;
+                const int how = p.swing * 3 + p.turn;
+                if (how != shifted) { // (an arm ahead of or behind its place and turned, as mw5.cpp drew it)
+                    shifted = how;
                     float place[12];
-                    armsPlace(shifted, g_m5ArmSw[e], place);
+                    armsPlace(p.swing, p.turn, g_m5ArmSw[e], place);
                     mcMul34(base, place, a);
-                    a[20] = shifted > 0 ? MASK_ARM_R : shifted < 0 ? MASK_ARM_L : 1.0f;
+                    a[20] = p.swing > 0 ? MASK_ARM_R : p.swing < 0 ? MASK_ARM_L : 1.0f;
                     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkArmCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &am))) break;
                     memcpy(am.pData, a, sizeof a);
                     ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkArmCB, 0);
