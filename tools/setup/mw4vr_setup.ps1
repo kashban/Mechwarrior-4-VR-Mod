@@ -9,6 +9,10 @@ $script:LogFile = Join-Path $env:TEMP 'mw4vr_setup.log'
 $script:Say = { param($t) Write-Host $t }
 $KnownHookStamp = 0x6b06a117   # MW4Engine DX11 v1.0.8, build 20261125_d0cbae4 (the PE header's time stamp)
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
+# On the monitor, without a headset ([vr] enabled=2): a screen's field of view - at 100 degrees and 16:9 all of a
+# cockpit's monitors are in the picture. The window, its size and vsync are the player's own.
+$HookKeysMonitor = [ordered]@{ antihack = '0'; fov = '100'; taa = '0' }
+$HookKeysOwn = @('vsync', 'mode', 'resolution')
 
 function Say([string]$t) {
     Add-Content -Path $script:LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'HH:mm:ss'), $t) -Encoding UTF8
@@ -216,14 +220,57 @@ function Install-Mod([string]$Game, [bool]$Dinput) {
     Say "$what (cockpit settings: $($n.new) new, $($n.updated) updated, $($n.kept) of your own kept)."
 }
 
+# What mw4hook.ini is to hold. For the headset: $HookKeys. For the monitor: $HookKeysMonitor, and the window, its
+# size and vsync as they were before a setup for the headset changed them ($Before: the lines of
+# mw4hook.ini.before_mw4vr; none: they stay as they are).
+function Get-HookKey([bool]$Monitor, [string[]]$Before = @()) {
+    if (-not $Monitor) { return $HookKeys }
+    $keys = [ordered]@{}
+    foreach ($k in $HookKeysMonitor.Keys) { $keys[$k] = $HookKeysMonitor[$k] }
+    foreach ($k in $HookKeysOwn) {
+        foreach ($l in $Before) { if ($l -match "^\s*$k\s*=\s*(\S.*?)\s*$") { $keys[$k] = $Matches[1]; break } }
+    }
+    return $keys
+}
+
+# [vr] enabled in mw4vr.ini: 2 = on the monitor, 1 = in the headset. Nothing else of the file is changed.
+# -> 'set', 'same' or 'none' (no such file or line)
+function Set-PlayMode([string]$Game, [bool]$Monitor) {
+    $p = Join-Path $Game 'mw4vr.ini'
+    if (-not (Test-Path $p)) { return 'none' }
+    $enc = [Text.Encoding]::Default
+    $lines = [IO.File]::ReadAllLines($p, $enc)
+    $want = if ($Monitor) { 'enabled=2' } else { 'enabled=1' }
+    $sec = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[(.+?)\]') { $sec = $Matches[1].ToLower(); continue }
+        if ($sec -ne 'vr' -or $lines[$i] -notmatch '^\s*enabled\s*=') { continue }
+        if ($lines[$i].Trim() -eq $want) { return 'same' }
+        # (for the headset only what was set for the monitor goes back: enabled=0, the mod off, is the player's)
+        if (-not $Monitor -and $lines[$i] -notmatch '^\s*enabled\s*=\s*2\s*$') { return 'same' }
+        $lines[$i] = $want
+        [IO.File]::WriteAllLines($p, $lines, $enc)
+        return 'set'
+    }
+    return 'none'
+}
+
+# the last line of an installation: how the game is started
+function Show-Finish {
+    if ($cMonitor.Checked) { Say 'Finished. Start the game as ever (MW4Mercs.exe): no headset is needed.' }
+    else { Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.' }
+}
+
 # sets the keys MW4VR needs in mw4hook.ini (the file as it was: mw4hook.ini.before_mw4vr)
-function Set-HookIni([string]$Game) {
+function Set-HookIni([string]$Game, [bool]$Monitor = $false) {
     $p = Join-Path $Game 'mw4hook.ini'
     if (-not (Test-Path $p)) { Say 'mw4hook.ini not found - start the game once with MW4Engine DX11, then run the setup again.'; return $false }
     $lines = @(Get-Content $p)
+    $before = if (Test-Path "$p.before_mw4vr") { @(Get-Content "$p.before_mw4vr") } else { @() }
+    $keys = Get-HookKey $Monitor $before
     $changed = @(); $missing = @()
-    foreach ($k in $HookKeys.Keys) {
-        $want = "$k=$($HookKeys[$k])"
+    foreach ($k in $keys.Keys) {
+        $want = "$k=$($keys[$k])"
         $hit = $false
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match "^\s*$k\s*=") {
@@ -467,7 +514,7 @@ $facePt = if ($face -eq 'Bahnschrift') { 9.5 } else { 9 }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Setup'
 $f.AutoScaleMode = 'None' # (the places below are for 96 dots an inch; the whole is scaled once, at the end)
-$f.ClientSize = New-Object Drawing.Size(720, 792)
+$f.ClientSize = New-Object Drawing.Size(720, 814)
 $f.StartPosition = 'CenterScreen'
 $f.FormBorderStyle = 'FixedDialog'
 $f.MaximizeBox = $false
@@ -535,7 +582,13 @@ $script:y += 6
 [void](Add-Label '2. What to install' 14 690 $true)
 $cMod = Add-Check 'MW4VR (the mod, its settings, the start script, the readme)' $true
 $cDinput = Add-Check 'Start-up fix dinput.dll (the game dying or hanging at start-up on some PCs)' $true
-$cHook = Add-Check "Set MW4Engine's settings for VR in mw4hook.ini (antihack=0, fov=130, vsync=0, taa=0, windowed 1300x1300)" $true
+$HookText = @{
+    $false = "Set MW4Engine's settings for VR in mw4hook.ini (antihack=0, fov=130, vsync=0, taa=0, windowed 1300x1300)"
+    $true  = "Set MW4Engine's settings for the monitor in mw4hook.ini (antihack=0, fov=100, taa=0; your own window and size)"
+}
+$cMonitor = Add-Check 'Play on the monitor, without a headset (a trial: MechWarrior 5 cockpits in the game''s normal picture)' $false
+$cHook = Add-Check $HookText[$false] $true
+$cMonitor.Add_CheckedChanged({ $cHook.Text = $HookText[[bool]$cMonitor.Checked] })
 $cTrees = Add-Check 'More trees and shrubs for the terrain (needs MW4Engine''s terrain clutter)' (Test-Path (Join-Path $script:Pkg 'trees\clutter_trees.txt'))
 $cTrees.Enabled = $cTrees.Checked
 $cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms.zip, if it is here)' ([bool](Find-Arm))
@@ -582,7 +635,7 @@ $bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $scri
 $f.Controls.AddRange(@($bGo, $bSet, $bClose)); $script:y += 38
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
-$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (792 - $script:y - 12))
+$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (814 - $script:y - 12))
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 $f.Controls.Add($log)
 # every part in the window's colours: flat buttons ("Install" in green), dark fields, the log dimmer
@@ -627,6 +680,8 @@ function Show-Game {
     $now = Get-ModVersion (Join-Path $script:Pkg 'game\d3d11.dll')
     $bGo.Text = if ($was) { 'Update' } else { 'Install' }
     $bSet.Enabled = (Test-Path (Join-Path $g 'mw4vr.ini')) # (settings: once the mod's file is there)
+    # (an installation that plays on the monitor stays one at an update)
+    if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*2\s*$' -Quiet)) { $cMonitor.Checked = $true }
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
         'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 v1.0.8, the build MW4VR was made for.$ver"; $lGame.ForeColor = $hue.Hud }
@@ -750,7 +805,7 @@ $timer.Add_Tick({
         $timer.Stop()
         if ($code -eq 0) { Say 'The cockpits are ready. In a battle: Ctrl+F11 switches them, Ctrl+Alt+F11 chooses another one.' }
         else { Say "The cockpits were NOT finished (step $code failed) - see the lines above. The rest of the installation is done." }
-        Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.'
+        Show-Finish
         $bGo.Enabled = $true
     }
 })
@@ -774,7 +829,11 @@ $bGo.Add_Click({
         Say "Installing into $g"
         if ($cMod.Checked) { Install-Mod $g $cDinput.Checked }
         elseif ($cDinput.Checked) { Copy-Kept (Join-Path $script:Pkg 'game\dinput.dll') (Join-Path $g 'dinput.dll'); Say 'dinput.dll installed.' }
-        if ($cHook.Checked) { [void](Set-HookIni $g) }
+        switch (Set-PlayMode $g $cMonitor.Checked) {
+            'set' { Say ("mw4vr.ini: [vr] enabled=" + $(if ($cMonitor.Checked) { '2 - the game is played on the monitor.' } else { '1 - the game is played in the headset.' })) }
+            'none' { if ($cMonitor.Checked) { Say 'mw4vr.ini is not there yet - install MW4VR too, or the game stays as it is.' } }
+        }
+        if ($cHook.Checked) { [void](Set-HookIni $g $cMonitor.Checked) }
         if ($cTrees.Checked) { Install-Tree $g }
         if ($cArms.Checked) { Install-Arm $g }
         if ($cMenus.Checked) { Install-Menu $g }
@@ -785,7 +844,7 @@ $bGo.Add_Click({
         return
     }
     if (-not $cMw5.Checked) {
-        Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.'
+        Show-Finish
         Say 'Settings: the button beside "Update", or mw4vr_settings.cmd in the game''s folder.'
         $bGo.Enabled = $true
         Show-Game
