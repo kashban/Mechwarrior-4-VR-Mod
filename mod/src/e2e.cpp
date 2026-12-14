@@ -226,8 +226,9 @@ static bool e2eMean(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, float *rgb) 
 void e2eFrame(ID3D11DeviceContext *ctx, ID3D11Texture2D *l, ID3D11Texture2D *r) {
     e2eInit();
     if (!g_e2eOn || !ctx || !l) return;
-    const bool flat = !r;
-    if (flat) r = l;
+    // (on the monitor, [vr] enabled=2, a battle's picture is one picture too - and no menu's)
+    const bool flat = !r && !(g_flat && g_mechSeated);
+    if (!r) r = l;
     // In the mech: the game draws its cockpit and the camera is not outside - for half a second without a break. (A
     // battle begins with a flight around the mech; its very first frame has the cockpit, and started the clock.)
     static int inside;
