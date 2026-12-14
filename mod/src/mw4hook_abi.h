@@ -121,11 +121,21 @@ enum : uint32_t {
     PL_HOLDER = 0x18,
     PL_VEHICLE = 0x174,
     VEH_MODEL = 0x5c, // char *: the vehicle's model file, "mechs\<mech>\<mech>.data"
+    // a mech's MechWarrior4::Torso: what turns against the legs, and the arms. Found from the mech through a slot.
+    VEH_TORSO_SLOT = 0x440,  // -> a pointer to the Torso
+    TORSO_VEHICLE = 0xc4,    // the mech it is of
+    TORSO_ARM_LEFT = 0x18c,  // the arms' joints and the eye's (0: the mech has none): entities,
+    TORSO_ARM_RIGHT = 0x190, // each with a scene element whose own matrix (EL_LOCAL) the game writes in every frame -
+    TORSO_EYE = 0x194,       // an arm's: its turn to a glance's side and its pitch, about the joint's place
+    ENT_ELEMENT = 0xd8,      // an entity's scene element
 };
+static const uint32_t GM_TORSO_VTABLE = 0x7a339c; // what a Torso begins with
 
 // the mech the player sits in: its folder's name in small letters ("catapult"); false: not a mech,
 // or not in a battle
 bool gmPlayerMech(char *out, int n);
+// the vehicle the player sits in (0: none). Not checked to be readable.
+uintptr_t gmPlayerVehicle();
 // mw4hook.dll's base - nullptr while it is not loaded, and for good when it is not the known build
 uint8_t *hkBase();
 // the game itself: a warning only (the camera hook checks its own place)

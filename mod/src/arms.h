@@ -28,5 +28,9 @@ void armsOnPresent();
 // How far (m) the right arm is ahead of its place in this frame, with the mech's steps; the left arm is as far
 // behind. 0 while the mech stands.
 float armsSwing();
+// Where an arm's parts are in this frame against where they were read: a matrix (3x4) on the parts' places, in
+// their own space. swing: the part's (+1 the right arm, -1 the left, 0 no arm: nothing); ahead: armsSwing() of the
+// frame. In it: the arm's way with the steps, and its turn to the side the pilot glances to, as the game turns it.
+void armsPlace(int swing, float ahead, float *m);
 
 #endif // MW4VR_ARMS_H

@@ -1701,7 +1701,8 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
             mcEyeInMesh(cb, 1, cb + 52);
             cb[18] = view ? view->nearD : g_near, cb[23] = 0, cb[27] = 0, cb[55] = 0;
             for (int i = 0; i < 8; ++i) cb[92 + i * 4 + 3] = 0;
-            const float m3[3] = {cb[3], cb[7], cb[11]};
+            float base[12];
+            memcpy(base, cb, sizeof base);
             const float sw = armsSwing();
             memcpy(g_m5ArmM[e], cb, 12 * sizeof(float)); // (for the cockpit's mask)
             g_m5ArmM[e][12] = view ? view->p00 : g_P00, g_m5ArmM[e][13] = view ? view->p11 : g_P11;
@@ -1712,9 +1713,11 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
                 int shifted = 0;
                 for (int i = 0; i < g_armN; ++i) {
                     const ArmPart &a = g_arm[i];
-                    if (a.swing != shifted) { // (an arm ahead of or behind its place: along the mesh's forward axis)
+                    if (a.swing != shifted) { // (an arm ahead of or behind its place, and turned to a glance's side)
                         shifted = a.swing;
-                        for (int r = 0; r < 3; ++r) cb[r * 4 + 3] = m3[r] + cb[r * 4 + 2] * sw * (float)shifted;
+                        float place[12];
+                        armsPlace(shifted, sw, place);
+                        mcMul34(base, place, cb);
                         mcEyeInMesh(cb, 1, cb + 52);
                         if (!put()) continue;
                     }

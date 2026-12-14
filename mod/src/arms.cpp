@@ -5,7 +5,8 @@
 // are read there once for each mech - the vertices, the indices and the picture of every part near the place the
 // camera had in the seat - and put into the seat camera's space; a file keeps them (mw4vr_arms\<mech>.mwa).
 // From then on those of them that lie beside the seat are drawn with our own cockpit (mw5.cpp), at the world's
-// scale and depth. They do not move against the torso: what the game does with them it does not tell from the seat.
+// scale and depth. Against the torso they move as the game moves them: an arm turns out to the side the pilot
+// glances to. The game keeps that in its mech's Torso, and it is read there (armsTurn).
 
 #include "mod.h"
 
@@ -29,6 +30,7 @@ static const float ARM_TOUCH = 0.3f; // parts no further apart than this (m) han
 static std::wstring g_armsRigid = L"urbanmech,urbanmech_iic,rifleman,catapult,catapultk2,jenner2c,locust2c,raven,"
                                   L"stalker,madcat_mkii";
 static int g_armsOutFrames; // frames in a row seen from outside
+static bool g_armsTurn = true; // [vr] arms_turn=1: an arm turns to the glance's side as the game's does
 
 enum { MLR_CB_BYTES = 496, MLR_UV_AT = 80, MLR_TO_WORLD_AT = 368, MLR_TEX_SLOT = 77 }; // mw4hook's 'Mlr' buffer
 enum { ARM_TEX_MAX = 2048, ARM_REACH = 14 };
@@ -471,6 +473,99 @@ float armsSwing() {
     return out;
 }
 
+// ---- the arms' turn to the side ----
+// A glance to the side (the game's keys) turns the arm of that side out, up to 75 degrees, and its weapons fire
+// there. The game writes that into the arm's joint in every frame, seen or not: the joint's scene element has a
+// matrix of its own - the turn, about the joint's place in the element above. From it and the elements between the
+// joint and the eye's the arm's pose against the eye is made, and against that pose with the joint not turned (as
+// the parts were read): the turn of the parts. The game's elements count x to the left, the parts to the right.
+static bool armsChain(uintptr_t joint, uintptr_t *el, float (*local)[12], int *n) {
+    uint32_t e = 0;
+    *n = 0;
+    if (joint < 0x10000 || !camRead((const void *)(joint + ENT_ELEMENT), &e, 4)) return false;
+    while (e >= 0x10000 && *n < 16) {
+        uint8_t buf[EL_LOCAL + 48];
+        if (!camRead((const void *)(uintptr_t)e, buf, sizeof buf)) return false;
+        el[*n] = e;
+        memcpy(local[*n], buf + EL_LOCAL, 48);
+        ++*n;
+        memcpy(&e, buf + EL_PARENT, 4);
+    }
+    return *n > 0;
+}
+// side 0: the left arm, 1: the right. false: no turn known (no such joint, not a mech, another build of the game)
+static bool armsTurn(int side, float *g) {
+    static unsigned at = ~0u;
+    static bool ok[2];
+    static float turn[2][12];
+    if (at != g_frame) {
+        at = g_frame;
+        ok[0] = ok[1] = false;
+        const uintptr_t veh = g_armsTurn ? gmPlayerVehicle() : 0;
+        uint32_t slot = 0, t[TORSO_EYE / 4 + 1];
+        const bool torso = veh && camRead((const void *)(veh + VEH_TORSO_SLOT), &slot, 4) && slot >= 0x10000 &&
+                           camRead((const void *)(uintptr_t)slot, &slot, 4) && slot >= 0x10000 &&
+                           camRead((const void *)(uintptr_t)slot, t, sizeof t) && t[0] == GM_TORSO_VTABLE &&
+                           t[TORSO_VEHICLE / 4] == veh;
+        uintptr_t eyeEl[16], armEl[16];
+        float eyeL[16][12], armL[16][12];
+        int eyeN = 0, armN = 0;
+        if (torso && armsChain(t[TORSO_EYE / 4], eyeEl, eyeL, &eyeN)) {
+            for (int s = 0; s < 2; ++s) {
+                if (!armsChain(t[(s ? TORSO_ARM_RIGHT : TORSO_ARM_LEFT) / 4], armEl, armL, &armN)) continue;
+                int ia = -1, ie = -1; // the first element above the joint that is above the eye too
+                for (int i = 1; i < armN && ia < 0; ++i)
+                    for (int k = 1; k < eyeN && ia < 0; ++k)
+                        if (armEl[i] == eyeEl[k]) ia = i, ie = k;
+                if (ia < 0) continue;
+                // the joint and the eye in that element's space; the joint once more, not turned
+                float now[12], rest[12], eye[12], tmp[12];
+                memcpy(now, armL[0], sizeof now);
+                const float plain[12] = {1, 0, 0, armL[0][3], 0, 1, 0, armL[0][7], 0, 0, 1, armL[0][11]};
+                memcpy(rest, plain, sizeof rest);
+                for (int i = 1; i < ia; ++i) {
+                    mcMul34(armL[i], now, tmp), memcpy(now, tmp, sizeof tmp);
+                    mcMul34(armL[i], rest, tmp), memcpy(rest, tmp, sizeof tmp);
+                }
+                // (the eye's own turn is the glance, and the parts do not go with that: its place alone)
+                const float seat[12] = {1, 0, 0, eyeL[0][3], 0, 1, 0, eyeL[0][7], 0, 0, 1, eyeL[0][11]};
+                memcpy(eye, seat, sizeof eye);
+                for (int k = 1; k < ie; ++k) mcMul34(eyeL[k], eye, tmp), memcpy(eye, tmp, sizeof tmp);
+                // eye^-1 now rest^-1 eye
+                float inv[12], a[12], b[12];
+                mcInv34(rest, inv);
+                mcMul34(now, inv, a);
+                mcMul34(a, eye, b);
+                mcInv34(eye, inv);
+                mcMul34(inv, b, a);
+                bool sane = true;
+                for (int i = 0; i < 12; ++i) sane = sane && a[i] == a[i] && fabsf(a[i]) < 100.0f;
+                if (!sane) continue;
+                // x the other way round
+                a[1] = -a[1], a[2] = -a[2], a[3] = -a[3], a[4] = -a[4], a[8] = -a[8];
+                memcpy(turn[s], a, sizeof a);
+                ok[s] = true;
+            }
+        }
+        static int told;
+        if (g_armsTurn && g_armN && told < 1 && g_mechSeated) {
+            ++told;
+            logf("arms: the arms' turn to a glance's side is read from the game's mech: left arm %s, right arm %s%s",
+                 ok[0] ? "yes" : "no", ok[1] ? "yes" : "no", torso ? "" : " (its torso was not found)");
+        }
+    }
+    if (ok[side]) memcpy(g, turn[side], sizeof turn[side]);
+    return ok[side];
+}
+
+void armsPlace(int swing, float ahead, float *m) {
+    static const float none[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    memcpy(m, none, sizeof none);
+    if (!swing) return;
+    armsTurn(swing > 0 ? 1 : 0, m);
+    m[11] += ahead * (float)swing;
+}
+
 // ---- the file ----
 static std::wstring armsFile() { return g_dir + L"mw4vr_arms\\" + g_armsMech + L".mwa"; }
 
@@ -705,6 +800,7 @@ void armsOnPresent() {
         wchar_t b[32];
         g_armsOn = GetPrivateProfileIntW(L"vr", L"arms", 1, ini.c_str()) != 0;
         g_armsAll = GetPrivateProfileIntW(L"vr", L"arms_all", 0, ini.c_str()) != 0;
+        g_armsTurn = GetPrivateProfileIntW(L"vr", L"arms_turn", 1, ini.c_str()) != 0;
         if (GetPrivateProfileStringW(L"vr", L"arms_side", L"", b, 32, ini.c_str())) g_armsSide = (float)_wtof(b);
         if (GetPrivateProfileStringW(L"vr", L"arms_low", L"", b, 32, ini.c_str())) g_armsLow = (float)_wtof(b);
         if (GetPrivateProfileStringW(L"vr", L"arms_deep", L"", b, 32, ini.c_str())) g_armsDeep = (float)_wtof(b);

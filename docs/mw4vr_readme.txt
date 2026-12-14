@@ -162,8 +162,8 @@ The mech's own arms ([vr] arms, on by default; arms=0: off): from the seat the g
 so beside a cockpit with side windows the arms' weapons fire out of thin air. The mod
 reads the mech's parts the first time you look at it from outside (V; stand still, torso ahead),
 keeps them in mw4vr_arms\<mech>.mwa and draws the arms, weapon pods and a gun on the roof from then
-on. The arms go forth and back with the steps (arms_swing, metres). They do not follow the glance
-keys and do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
+on. The arms go forth and back with the steps (arms_swing, metres). With the glance keys the arm of
+that side turns out as the game turns it (arms_turn=0: not). They do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
 MW4VR-arms.zip:
   https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
 Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
@@ -475,8 +475,9 @@ Die eigenen Arme des Mechs ([vr] arms, ab Werk an; arms=0: aus): Vom Sitz aus ze
 eigenen Mech, neben einem Cockpit mit Seitenfenstern feuern die Armwaffen darum aus der Luft.
 Der Mod liest die Teile des Mechs beim ersten Blick von außen (V; stehen bleiben, Torso nach
 vorn), legt sie in mw4vr_arms\<mech>.mwa ab und zeichnet von da an Arme, Waffengondeln und eine
-Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Sie folgen nicht den
-Seitenblick-Tasten und haben keinen Rückstoß. Die Dateien aller Mechs des MekPak 3.1c sind ein
+Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Bei den
+Seitenblick-Tasten schwenkt der Arm dieser Seite aus, wie das Spiel ihn dreht (arms_turn=0: nicht).
+Rückstoß haben sie keinen. Die Dateien aller Mechs des MekPak 3.1c sind ein
 eigener Download, MW4VR-arms.zip:
   https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
 Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die .mwa-Dateien
