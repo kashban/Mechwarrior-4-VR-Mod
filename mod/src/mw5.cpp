@@ -1772,6 +1772,18 @@ void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
     mw5DrawMesh(c, mw5DrawIdx, e, &v);
 }
 
+// On the monitor: where a point of the cockpit's lies in the picture, as mw5DrawFlat drew the cockpit last. m: from
+// the seat's place (metres; x right, y up, z ahead) into the camera's view (the same axes), 3 x 4, with the
+// cockpit's sway; view: p00, p11, ox, oy (clip x = p00 x + ox z, clip y = p11 y + oy z). false: no cockpit was
+// drawn in this frame.
+static float g_m5FlatM[12], g_m5FlatP[4];
+static unsigned g_m5FlatFrame = ~0u;
+bool mw5FlatView(float *m, float *view) {
+    if (g_m5FlatFrame != g_frame) return false;
+    memcpy(m, g_m5FlatM, sizeof g_m5FlatM), memcpy(view, g_m5FlatP, sizeof g_m5FlatP);
+    return true;
+}
+
 // On the monitor ([vr] enabled=2): the cockpit in the game's one picture. The head is the game's camera - no turn,
 // no way of its own - and the view is the camera's own projection.
 void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *turn) {
@@ -1809,6 +1821,22 @@ void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *
     // (the camera looks along -z, the mesh's view along +z: a shift of the picture's middle changes its sign)
     v.p00 = P[0], v.ox = -P[2];
     v.p11 = P[5], v.oy = -P[6];
+    { // (for what else is fixed to the cockpit - the HUD's parts on its glass: view = turn (sway p - head))
+        float D[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, d[3] = {0, 0, 0};
+        const float cs = g_vr.cockpitScale > 0.01f ? g_vr.cockpitScale : 1.0f;
+        if (g_swayValid && g_swayOn) {
+            memcpy(D, g_swayR, sizeof D);
+            for (int i = 0; i < 3; ++i) d[i] = g_swayT[i] * g_swayGain / cs;
+        }
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j)
+                g_m5FlatM[i * 4 + j] = turn[i * 3] * D[j] + turn[i * 3 + 1] * D[3 + j] + turn[i * 3 + 2] * D[6 + j];
+            g_m5FlatM[i * 4 + 3] = turn[i * 3] * (d[0] - g_vrT[0][0] / cs) + turn[i * 3 + 1] * (d[1] - g_vrT[0][1] / cs) +
+                                   turn[i * 3 + 2] * (d[2] - g_vrT[0][2] / cs);
+        }
+        g_m5FlatP[0] = v.p00, g_m5FlatP[1] = v.p11, g_m5FlatP[2] = v.ox, g_m5FlatP[3] = v.oy;
+        g_m5FlatFrame = g_frame;
+    }
     v.nearD = info->viewNearDistance > 0 ? info->viewNearDistance : info->nearDistance > 0 ? info->nearDistance : 0.1f;
     v.rev = info->reversedDepth ? 1 : 0;
     c->OMSetRenderTargets(1, &info->colourRtv, info->depthDsv);

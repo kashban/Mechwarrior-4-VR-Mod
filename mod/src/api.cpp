@@ -414,15 +414,29 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         }
         // A glance to the side (the game's keys) turns the camera in the cockpit: ours turns as the game's does -
         // its pose against the camera, less what it is looking straight ahead (found by trial: x mirrored, else
-        // none). A turn of a few degrees is the cockpit's sway, not a glance: left out.
-        float turn[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        // none). A turn of a few degrees is the cockpit's sway, not a glance: left out. The glance is the turn as
+        // it was when it began, held until the view is some degrees off it (another glance, or straight ahead
+        // again): what the pose does meanwhile is the sway.
+        // The cockpit sways with the mech's steps as in the headset (sway.cpp): its pose against the camera, the
+        // glance taken out of it, is told every frame. (Not told at first: our cockpit stood still while the
+        // game's own swayed.)
+        static float turn[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         if (known && info->cockpitPoseValid && info->cameraValid) {
             const float *v = info->mainCamera.view;
             const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
             float rel[12];
             mcMul34(view, info->cockpitToWorld, rel);
             const float q[9] = {-rel[0], rel[1], rel[2], -rel[4], rel[5], rel[6], -rel[8], rel[9], rel[10]};
-            if (q[0] + q[4] + q[8] < 2.99f) memcpy(turn, q, sizeof turn); // (the trace: 1 + 2 cos; 0.01 off is 5.7 degrees)
+            static const float none[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+            float same = 0; // (a trace: 1 + 2 cos of the angle between the two; 0.01 off is 5.7 degrees)
+            for (int i = 0; i < 9; ++i) same += turn[i] * q[i];
+            if (q[0] + q[4] + q[8] >= 2.99f) memcpy(turn, none, sizeof turn);
+            else if (same < 2.98f) memcpy(turn, q, sizeof turn);
+            float rest[12]; // turn^T rel
+            for (int i = 0; i < 3; ++i)
+                for (int c = 0; c < 4; ++c)
+                    rest[i * 4 + c] = turn[i] * rel[c] + turn[3 + i] * rel[4 + c] + turn[6 + i] * rel[8 + c];
+            if (!info->smallCamera) swayPoseTold(rest);
         }
         if (!info->smallCamera && drawnFrame != info->frame && (!known || info->cockpitView)) {
             drawnFrame = info->frame;
@@ -556,7 +570,9 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         // The renderer lays the picture over the game's itself after this: what the cockpit's monitors show is
         // taken out of it here (the copy keeps it for them). Seen from outside, without monitors: all of it stays.
         const bool ours = g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget;
-        const bool seat = mw5ScreensOn() && (!g_apiCkKnown || g_apiCkView);
+        // (a cockpit without monitors may still have parts on its glass)
+        static GlassItem glass[MC_GLASSES];
+        const bool seat = (mw5ScreensOn() || mw5GlassItems(glass) > 0) && (!g_apiCkKnown || g_apiCkView);
         // (the menu alone only where the HUD is on the monitors: else the game's picture is right as it is)
         if (ours && vrFlatMenu(info->context, seat ? g_flatOwn : nullptr, g_apiHud, info->screen == MW4_PAUSED)) {
             static bool told;

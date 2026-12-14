@@ -3676,8 +3676,11 @@ bool vrFlatMenu(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D
 
 // [vr] enabled=2, on the monitor: the HUD's picture (into; hud is a copy of it) keeps what the cockpit's monitors
 // do not show, each part where the game has it - the torso mark higher, clear of the dashboard, as in the headset.
-// The renderer lays the picture over the game's own after that. copy: the HUD's picture as it was drawn, hud: the
-// same for a shader. false: not done, the picture is as it was.
+// What lies on the cockpit's glass in the headset lies there here too: a rectangle in the cockpit, seen through the
+// game's camera - it turns with a glance and sways with the steps as the cockpit does. (Flat, where the game has
+// it, it was the game's whole HUD again over a cockpit made to show it: found with a cockpit whose parts are all
+// on its glass.) The renderer lays the picture over the game's own after that. copy: the HUD's picture as it was
+// drawn, hud: the same for a shader. false: not done, the picture is as it was.
 bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, ID3D11ShaderResourceView *hud,
                const float (*cam)[4], int nCam) {
     // (how long the weapon list and the lance orders' menu are, a hint's band: read from the picture as for the
@@ -3686,12 +3689,47 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
     static GlassItem gi[MC_GLASSES];
     static McRects rects;
     static CrossPart part[MC_RECTS];
+    static CrossQuad quad[MC_RECTS];
     vrHudParts(cam, nCam, rects, gi, MC_RECTS);
+    float m[12], pv[4];
+    const bool seen = mw5FlatView(m, pv); // (no cockpit drawn - the page of keys is up: the parts stay flat)
+    D3D11_TEXTURE2D_DESC d;
+    copy->GetDesc(&d);
+    int np = 0, nq = 0;
     for (int i = 0; i < rects.n; ++i) {
         const float *r = rects.rc[i];
-        part[i] = {r[0], r[1], r[2], r[3], r[4] == MC_FAR_UP ? g_vr.twistDv : 0};
+        if (r[4] < MC_GLASS || !seen) {
+            part[np++] = {r[0], r[1], r[2], r[3], r[4] == MC_FAR_UP ? g_vr.twistDv : 0};
+            continue;
+        }
+        if (r[2] - r[0] < 0.005f || r[3] - r[1] < 0.005f) continue;
+        const bool solid = r[4] >= MC_GLASS_OPAQUE;
+        const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
+        float gp[3], gq[4];
+        mcGlassPose(it.right, it.up, it.dist, gp, gq);
+        const float mu = mcGlassScale(it.width, it.dist, it.base[2] - it.base[0]),
+                    mv = mu * (float)d.Height / (float)d.Width;
+        const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
+        CrossQuad &q = quad[nq];
+        bool ahead = true;
+        for (int k = 0; k < 4; ++k) {
+            // (the runtime's axes, z back, as the headset's layers have them -> the game's, z ahead)
+            const XrVector3f o = qrot(lq, XrVector3f{mu * ((k & 1 ? r[2] : r[0]) - 0.5f * (it.base[0] + it.base[2])),
+                                                     -mv * ((k & 2 ? r[3] : r[1]) - 0.5f * (it.base[1] + it.base[3])),
+                                                     0});
+            const float s[3] = {gp[0] + o.x, gp[1] + o.y, -(gp[2] + o.z)};
+            const float x = m[0] * s[0] + m[1] * s[1] + m[2] * s[2] + m[3],
+                        y = m[4] * s[0] + m[5] * s[1] + m[6] * s[2] + m[7],
+                        z = m[8] * s[0] + m[9] * s[1] + m[10] * s[2] + m[11];
+            if (z < 0.05f) ahead = false; // (behind the head, a glance away from it: not in the picture)
+            q.p[k][0] = pv[0] * x + pv[2] * z, q.p[k][1] = pv[1] * y + pv[3] * z, q.p[k][2] = 0.5f * z, q.p[k][3] = z;
+        }
+        if (!ahead) continue;
+        q.uv[0] = r[0], q.uv[1] = r[1], q.uv[2] = r[2], q.uv[3] = r[3];
+        q.solid = solid;
+        ++nq;
     }
-    return crossFlat(ctx, into, hud, part, rects.n);
+    return crossFlat(ctx, into, hud, part, np, quad, nq);
 }
 
 // The HUD's parts as layers fixed to the seat (core.h, mcHudRects, says which part of the picture goes where): the

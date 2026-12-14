@@ -18,8 +18,17 @@ bool crossMenu(ID3D11DeviceContext *c, ID3D11ShaderResourceView *now, ID3D11Shad
 struct CrossPart {
     float u0, v0, u1, v1, dv;
 };
-// dst is emptied and gets these parts of hud (a copy of it), each at its own place. false: dst is as it was.
+// A part of the HUD's picture on the cockpit's glass ([vr] enabled=2): its corners in dst (top left, top right,
+// bottom left, bottom right; clip space: x, y, z, w), its left, top, right, bottom in the picture. solid: as it is,
+// nothing of what lies under it (a small camera's window).
+struct CrossQuad {
+    float p[4][4];
+    float uv[4];
+    bool solid;
+};
+// dst is emptied and gets these parts of hud (a copy of it), each at its own place, and then the nq rectangles of
+// quad over them. false: dst is as it was.
 bool crossFlat(ID3D11DeviceContext *c, ID3D11Texture2D *dst, ID3D11ShaderResourceView *hud, const CrossPart *part,
-               int n);
+               int n, const CrossQuad *quad, int nq);
 
 #endif // MW4VR_CROSS_H
