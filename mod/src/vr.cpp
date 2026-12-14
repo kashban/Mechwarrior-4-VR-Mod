@@ -3257,6 +3257,7 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
         wcscat_s(sys, L"\\d3dcompiler_47.dll");
         if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
     }
+    if (enabled == 3) logf("vr: [vr] enabled=3 - a headset is looked for; without one the game is played on the monitor");
     if (enabled == 2) { // on the monitor: the settings a cockpit of ours goes by, and no headset's runtime
         vrReadIni();
         logf("vr: [vr] enabled=2 - on the monitor: no headset is looked for, a cockpit of ours is drawn into the "
@@ -3282,6 +3283,15 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (g_vr.ok) {
         g_vrActive = true;
         if (s_tdDev) turnStart(); // ([vr] world_turn: a thread of our own hands the frames over)
+    } else if (enabled == 3) {
+        // [vr] enabled=3, by itself: no headset answered - a runtime without one, or none at all - so the game is
+        // played on the monitor, as with enabled=2. (Decided once, at the first frame: a headset switched on
+        // later is not looked for again.)
+        g_flat = true;
+        g_labOn = 0; // (a menu is the game's flat picture there)
+        vrReadIni();
+        logf("vr: [vr] enabled=3 - no headset was found (the lines above tell why): on the monitor, a cockpit of ours "
+             "is drawn into the game's own picture");
     } else {
         logf("vr: not started");
     }

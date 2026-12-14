@@ -77,7 +77,7 @@ void labReadIni() {
     const std::wstring ini = g_dir + L"mw4vr.ini";
     // (on the monitor, [vr] enabled=2, a menu is the game's flat picture: there is no second eye to give it depth)
     g_labOn = GetPrivateProfileIntW(L"vr", L"menu_3d", 1, ini.c_str()) &&
-              GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str()) != 2;
+              GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str()) != 2 && !g_flat;
     wchar_t b[64];
     GetPrivateProfileStringW(L"vr", L"menu_3d_depth", L"1.0", b, 64, ini.c_str());
     g_labDepth = (float)_wtof(b);

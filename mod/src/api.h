@@ -8,7 +8,8 @@
 // our images itself, and nothing of the mod's own way - the camera hook, the draws repeated, the patched
 // matrices, the HUD's own target, the hooks of Direct3D - is installed.
 extern bool g_apiMode;
-// [vr] enabled=2: on the monitor, without a headset - a cockpit of our own in the game's one picture (api.cpp)
+// [vr] enabled=2: on the monitor, without a headset - a cockpit of our own in the game's one picture (api.cpp).
+// With enabled=3 too, once no headset was found (vr.cpp, vrApiInit).
 extern bool g_flat;
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
 extern int g_apiHold;    // [vr] load_hold: a mission's first pictures are held back until all of it is loaded

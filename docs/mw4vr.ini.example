@@ -11,11 +11,14 @@
 ; - 2 = on the monitor, without a headset (a trial): a MechWarrior 5 cockpit in the game's normal picture, the
 ;   HUD on its monitors. Needs MW4Engine DX11 v1.0.8 or later and converted cockpits. The field of view is
 ;   fov in mw4hook.ini (100 shows a cockpit's monitors at 16:9); the menus stay flat
+; - 3 = by itself (a trial): in the headset where one is connected when the game starts, else on the monitor as
+;   with 2. A headset switched on later is not looked for again. mw4hook.ini's settings are read before that and
+;   hold for both: the setup writes the monitor's with vsync=0 and a window
 ; - 0 = the mod does nothing
 ;
 ; Read at the start.
 enabled=1
-; On the monitor (enabled=2): where the head sits against the seat's place in the headset - metres to the right,
+; On the monitor (enabled=2, or 3 without a headset): where the head sits against the seat's place in the headset - metres to the right,
 ; up and back. Farther back and lower shows more of the dashboard; from about 0.45 back the head is in the wall
 ; behind the seat. Read at the start.
 flat_seat=0 -0.10 0.30

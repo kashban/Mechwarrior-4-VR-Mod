@@ -202,6 +202,10 @@ In the setup tick "Play on the monitor, without a headset". By hand: [vr] enable
 in mw4hook.ini antihack=0, fov=100 and taa=0 - the window, its size and vsync stay your own. Start the
 game as ever, or with mw4vr_start.cmd.
 
+Both by turns: the setup's second tick ("... and in the headset whenever one is connected"), by hand
+[vr] enabled=3. At each start MW4VR looks for a headset and plays there if it finds one, else on the
+monitor. mw4hook.ini then holds the monitor's settings with vsync=0 and mode=windowed.
+
 - The HUD: the cockpit's monitors show radar, target, damage and weapons; compass, mission texts,
   cross-hair and target marks stay in the picture. In a cockpit without monitors and seen from outside
   the HUD is the game's own.
@@ -507,6 +511,11 @@ OpenXR. Nötig sind MW4Engine DX11 v1.0.8 oder neuer und umgewandelte MechWarrio
 Im Setup den Haken "Play on the monitor, without a headset" setzen. Von Hand: [vr] enabled=2 in
 mw4vr.ini, und in mw4hook.ini antihack=0, fov=100 und taa=0 - Fenster, Auflösung und vsync bleiben
 deine eigenen. Das Spiel wie gewohnt starten, oder mit mw4vr_start.cmd.
+
+Beides im Wechsel: der zweite Haken im Setup ("... and in the headset whenever one is connected"), von
+Hand [vr] enabled=3. Bei jedem Start sucht MW4VR ein Headset und spielt dort, wenn es eins findet,
+sonst am Bildschirm. In mw4hook.ini stehen dann die Werte für den Bildschirm mit vsync=0 und
+mode=windowed.
 
 - Das HUD: die Monitore des Cockpits zeigen Radar, Ziel, Schaden und Waffen; Kompass, Missionstexte,
   Fadenkreuz und Zielmarken bleiben im Bild. In einem Cockpit ohne Monitore und in der Außenansicht
