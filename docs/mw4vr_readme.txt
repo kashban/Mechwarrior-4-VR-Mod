@@ -193,6 +193,30 @@ files into mw4vr_menu\ yourself. They are made from MekPak 3.1c in English.
 The clan cockpits have monitors; in the others the HUD's parts float in the cockpit's windows.
 
 
+ON THE MONITOR, WITHOUT A HEADSET (a trial)
+-------------------------------------------
+MW4VR can also put a MechWarrior 5 cockpit into the game's normal picture: no headset, no OpenXR. It
+needs MW4Engine DX11 v1.0.8 or later and converted MechWarrior 5 cockpits (above).
+
+In the setup tick "Play on the monitor, without a headset". By hand: [vr] enabled=2 in mw4vr.ini, and
+in mw4hook.ini antihack=0, fov=100 and taa=0 - the window, its size and vsync stay your own. Start the
+game as ever, or with mw4vr_start.cmd.
+
+- The HUD: the cockpit's monitors show radar, target, damage and weapons; compass, mission texts,
+  cross-hair and target marks stay in the picture. In a cockpit without monitors and seen from outside
+  the HUD is the game's own.
+- The game's keys work as ever: a glance to the side turns the cockpit, the zoom window opens in the
+  middle, Esc shows the game's menu.
+- The field of view is fov in mw4hook.ini. At 16:9 a cockpit's monitors are all in the picture from
+  about 90 degrees on; 100 shows more of the world.
+- The head sits 0.3 m behind and 0.1 m below the headset's seat, so that the dashboard is in the
+  picture: flat_seat in mw4vr.ini (metres right, up, back).
+
+Not there yet: MW4VR's notes and its page of keys (Ctrl+F1), the menus in depth, a seat of its own for
+each cockpit (the one above was set in the Timber Wolf's). MW4VR's keys for the seat and the HUD's
+parts are not tested on the monitor.
+
+
 TREES (optional, if the package has a "trees" folder)
 -----------------------------------------------------
 Fourteen kinds of trees and shrubs for MW4Engine's terrain clutter, made from Poly Haven's plant
@@ -473,6 +497,30 @@ selbst nach mw4vr_menu\ kopieren. Sie sind für das MekPak 3.1c in Englisch gema
                                screen_<n>_turn in seiner .ini)
 
 Die Clan-Cockpits haben Monitore; in den anderen schweben die Teile des HUD in den Cockpitfenstern.
+
+
+AM BILDSCHIRM, OHNE HEADSET (ein Versuch)
+-----------------------------------------
+MW4VR kann ein MechWarrior-5-Cockpit auch ins normale Bild des Spiels setzen: ohne Headset, ohne
+OpenXR. Nötig sind MW4Engine DX11 v1.0.8 oder neuer und umgewandelte MechWarrior-5-Cockpits (oben).
+
+Im Setup den Haken "Play on the monitor, without a headset" setzen. Von Hand: [vr] enabled=2 in
+mw4vr.ini, und in mw4hook.ini antihack=0, fov=100 und taa=0 - Fenster, Auflösung und vsync bleiben
+deine eigenen. Das Spiel wie gewohnt starten, oder mit mw4vr_start.cmd.
+
+- Das HUD: die Monitore des Cockpits zeigen Radar, Ziel, Schaden und Waffen; Kompass, Missionstexte,
+  Fadenkreuz und Zielmarken bleiben im Bild. In einem Cockpit ohne Monitore und in der Außenansicht
+  ist das HUD das des Spiels.
+- Die Tasten des Spiels wirken wie gewohnt: der Seitenblick dreht das Cockpit, das Zoomfenster öffnet
+  sich in der Mitte, Esc zeigt das Menü des Spiels.
+- Das Sichtfeld ist fov in mw4hook.ini. Bei 16:9 sind die Monitore eines Cockpits ab etwa 90 Grad alle
+  im Bild; 100 zeigt mehr von der Welt.
+- Der Kopf sitzt 0,3 m hinter und 0,1 m unter dem Sitz des Headsets, damit das Armaturenbrett im Bild
+  ist: flat_seat in mw4vr.ini (Meter nach rechts, oben, hinten).
+
+Noch nicht dabei: die Hinweise von MW4VR und seine Tastenseite (Strg+F1), die Menüs mit Tiefe, ein
+eigener Sitz je Cockpit (der oben wurde im Cockpit des Timber Wolf eingestellt). Die Tasten von MW4VR
+für Sitz und HUD-Teile sind am Bildschirm nicht geprüft.
 
 
 BÄUME (optional, falls das Paket einen Ordner "trees" hat)
