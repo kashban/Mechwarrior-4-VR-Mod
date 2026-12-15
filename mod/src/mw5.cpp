@@ -926,6 +926,10 @@ static void mw5Load() {
          g_mw5Name, g_m5N);
 }
 
+// the cockpit's turn against the game's camera (a glance to the side), in the headset: api.cpp tells it every frame
+static float g_m5Glance[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+void mw5GlanceTurn(const float *turn) { memcpy(g_m5Glance, turn, sizeof g_m5Glance); }
+
 // the monitors show the HUD (the near HUD quads are then left out, vr.cpp)
 bool mw5ScreensOn() { return mw5Active() && g_mw5ScreensWanted && g_m5Screens > 0 && g_m5HudSrv; }
 
@@ -1622,6 +1626,15 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
     if (g_swayValid && g_swayOn) {
         memcpy(D, g_swayR, sizeof D);
         for (int i = 0; i < 3; ++i) d[i] = g_swayT[i] * g_swayGain;
+    }
+    if (!view) { // in the headset: the cockpit's turn against the game's camera (on the monitor it is the head's, R)
+        const float *g = g_m5Glance;
+        float D2[9], d2[3];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) D2[i * 3 + j] = g[i * 3] * D[j] + g[i * 3 + 1] * D[3 + j] + g[i * 3 + 2] * D[6 + j];
+            d2[i] = g[i * 3] * d[0] + g[i * 3 + 1] * d[1] + g[i * 3 + 2] * d[2];
+        }
+        memcpy(D, D2, sizeof D), memcpy(d, d2, sizeof d);
     }
     float o[3];
     for (int i = 0; i < 3; ++i)
