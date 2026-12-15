@@ -1757,6 +1757,22 @@ static void testAltBottom() {
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
 }
 
+static void testGlanceOnly() {
+    const float deg = 0.01745329252f, q = 1.5707963f;
+    CHECK(mcGlanceOnly(0.0f) == 0.0f);
+    CHECK(mcGlanceOnly(0.97f * deg) == 0.0f && mcGlanceOnly(-0.97f * deg) == 0.0f); // the steps' turn: none
+    CHECK(mcGlanceOnly(1.49f * deg) == 0.0f && mcGlanceOnly(-1.49f * deg) == 0.0f);
+    NEAR(mcGlanceOnly(1.51f * deg), 1.51f * deg); // from here on a pan
+    NEAR(mcGlanceOnly(-1.51f * deg), -1.51f * deg);
+    NEAR(mcGlanceOnly(19.0f * deg), 19.0f * deg);
+    NEAR(mcGlanceOnly(-45.0f * deg), -45.0f * deg);
+    NEAR(mcGlanceOnly(88.4f * deg), 88.4f * deg);
+    NEAR(mcGlanceOnly(88.6f * deg), q); // at the glance's end: the quarter turn, the steps' turn left out
+    NEAR(mcGlanceOnly(-90.963f * deg), -q);
+    NEAR(mcGlanceOnly(-91.6f * deg), -91.6f * deg);
+    NEAR(mcGlanceOnly(179.0f * deg), 2 * q);
+    CHECK(mcGlanceOnly(0.02617f) == 0.0f && mcGlanceOnly(0.02619f) == 0.02619f);
+}
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
     float a = -1, b = -1;
@@ -2751,7 +2767,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();

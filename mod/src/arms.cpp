@@ -722,6 +722,13 @@ bool armsGameDraws() {
     return g_armsGlance && !g_armsHidden;
 }
 
+// as a frame begins, before the game walks its scene: what is read of the mech once a frame, and the game's own mech
+// kept out of a glance's picture
+void armsFrameBegin() {
+    float g[12];
+    armsTurn(0, g);
+}
+
 void armsPlace(int swing, int turn, float ahead, float *m) {
     static const float none[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     memcpy(m, none, sizeof none);

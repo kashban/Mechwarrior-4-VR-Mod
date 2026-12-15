@@ -38,7 +38,7 @@ static bool g_apiFar;        // the host has SetFarDistance (the extended interf
 static float g_apiYawUsed; // the glance taken out of the eyes in this frame (radians, the pose's sign)
 static float g_apiYawEl;   // the eye's own turn as read at the frame's beginning (the element's sign)
 static float g_apiYawPose; // the glance the cockpit's pose told in the frame before
-static int g_apiYawSign;   // the element's sign against the pose's (0: not known yet)
+static int g_apiYawSign = 1; // the element's sign against the pose's (as found with MekPak 3.1c; checked at a glance)
 static float apiGlance(const MW4FrameInfo *info, float *turn, float *rest) {
     const float *v = info->mainCamera.view;
     const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
@@ -120,6 +120,9 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
     } else {
         base00 = base11 = 0;
     }
+    // (the game's own mech is kept out of a glance's picture before the scene is walked - arms.cpp: done at the
+    // cockpit's draw, the game's arm stood in the glance's first picture, a jerk of the arm)
+    armsFrameBegin();
     if (g_flat) { // on the monitor: no eyes are told - the renderer draws its one picture as ever
         vrApiInit(info->device, info->context);
         g_apiCkKnown = g_apiCkView = false;
@@ -144,7 +147,9 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
     // is: the pose's of the frame before.
     const bool seat = g_apiCkKnown && g_apiCkView; // (as the frame before told)
     float el = 0;
-    g_apiYawEl = seat && armsEyeYaw(&el) ? el : 0;
+    // (the glance alone: with the steps the eye turns a degree to and fro, and that stays the camera's - taken out
+    // too, the cross-hair and the pilot's head swayed against the world)
+    g_apiYawEl = seat && armsEyeYaw(&el) ? mcGlanceOnly(el) : 0;
     g_apiYawUsed = !seat ? 0 : g_apiYawSign ? (float)g_apiYawSign * g_apiYawEl : fabsf(g_apiYawPose) > 0.05f ? g_apiYawPose : 0;
     // (the interface's axes: x right, y up, -z ahead - the pose's turn with z the other way round)
     const float gc = cosf(g_apiYawUsed), gs = sinf(g_apiYawUsed);

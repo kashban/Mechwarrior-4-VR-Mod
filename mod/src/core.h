@@ -542,6 +542,15 @@ static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, 
     *speedFrom = wide ? u1 : u1 - 0.014f / aspect;
 }
 
+// The eye's turn in the mech's torso (radians about its upright axis) without what the steps add: a glance of the
+// game's is a quarter turn to a side (or none), panned into over some frames, and with every step the eye turns a
+// degree to and fro about that. Within a degree and a half of a quarter turn's multiple: that multiple; else (in
+// the pan) as it is.
+static inline float mcGlanceOnly(float yaw) {
+    const float quarter = 1.5707963f, whole = roundf(yaw / quarter) * quarter;
+    return fabsf(yaw - whole) < 0.02618f ? whole : yaw;
+}
+
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
 // shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
 // picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
