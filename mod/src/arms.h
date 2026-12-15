@@ -33,7 +33,7 @@ float armsSwing();
 // their own space. swing, turn: the part's; ahead: armsSwing() of the frame. In it: the arm's way with the steps,
 // and its turn to the side the pilot glances to, as the game turns it.
 void armsPlace(int swing, int turn, float ahead, float *m);
-// true: the game draws its mech itself in this frame (a glance to the side) - ours are left out
+// true: the game draws its mech itself in this frame (a glance to the side) and ours are left out
 bool armsGameDraws();
 
 #endif // MW4VR_ARMS_H

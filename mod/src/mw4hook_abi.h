@@ -131,6 +131,12 @@ enum : uint32_t {
     EL_CHILDREN = 0x144,     // a scene element's first child: -> {the child, -> the next such pair}
     EL_SPHERE = 0xfc,        // the sphere about all an element holds: its middle in the world at +0, +0x10, +0x20,
     EL_SPHERE_R = 0x12c,     // and its radius (below 0: none)
+    // a shape element's: EL_DRAW_NOT while the camera sits in its mech and looks ahead (the mech is not drawn),
+    // EL_DRAW_YES from a glance to the side on (the game draws the mech). Written by the game when the view
+    // changes, not in every frame.
+    EL_DRAW = 0x150,
+    EL_DRAW_NOT = 2,
+    EL_DRAW_YES = 0x20,
 };
 static const uint32_t GM_SHAPE_VTABLE = 0x788ca8; // an element that holds one shape (a part of a mech) begins so
 static const uint32_t GM_TORSO_VTABLE = 0x7a339c; // what a Torso begins with
