@@ -143,11 +143,12 @@ static float mw5HudAspect() {
 static void mw5PartNow(int p, float *r) {
     memcpy(r, g_m5Part[p], sizeof g_m5Part[p]);
     if (p < M5_HEAT) return;
-    float u0, u1, heatTo, speedFrom;
+    float u0, u1, heatTo, speedFrom, cut;
     const bool alone = mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1);
-    mcRadarBars(u0, u1, mw5HudAspect(), &heatTo, &speedFrom);
+    mcRadarBars(u0, u1, mw5HudAspect(), &heatTo, &speedFrom, &cut);
     if (p == M5_HEAT) r[2] = alone ? heatTo : r[0];
     if (p == M5_SPEED) r[0] = alone ? speedFrom : r[2];
+    r[1] += cut * (r[3] - r[1]);
 }
 // a monitor's part as shown now: the weapon list's is as long as the list drawn, the radar's strip (as it comes:
 // nobody changed it by hand) is the radar alone in a wide picture

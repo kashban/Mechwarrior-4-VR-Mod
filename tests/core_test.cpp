@@ -1762,17 +1762,23 @@ static void testGlanceOnly() {
     CHECK(mcGlanceOnly(0.0f) == 0.0f);
     CHECK(mcGlanceOnly(0.97f * deg) == 0.0f && mcGlanceOnly(-0.97f * deg) == 0.0f); // the steps' turn: none
     CHECK(mcGlanceOnly(1.49f * deg) == 0.0f && mcGlanceOnly(-1.49f * deg) == 0.0f);
-    NEAR(mcGlanceOnly(1.51f * deg), 1.51f * deg); // from here on a pan
-    NEAR(mcGlanceOnly(-1.51f * deg), -1.51f * deg);
-    NEAR(mcGlanceOnly(19.0f * deg), 19.0f * deg);
+    CHECK(mcGlanceOnly(0.02618f) == 0.0f && mcGlanceOnly(-0.02618f) == 0.0f); // (the edge itself: still none)
+    // the pan: from none to the quarter turn evenly, no step at either end
+    CHECK(mcGlanceOnly(1.51f * deg) > 0 && mcGlanceOnly(1.51f * deg) < 0.02f * deg);
+    CHECK(mcGlanceOnly(-1.51f * deg) < 0 && mcGlanceOnly(-1.51f * deg) > -0.02f * deg);
+    NEAR(mcGlanceOnly(45.0f * deg), 45.0f * deg); // (the middle stays the middle)
     NEAR(mcGlanceOnly(-45.0f * deg), -45.0f * deg);
-    NEAR(mcGlanceOnly(88.4f * deg), 88.4f * deg);
+    NEAR(mcGlanceOnly(19.0f * deg), (19.0f - 1.5f) / 87.0f * 90.0f * deg);
+    NEAR(mcGlanceOnly(-30.0f * deg), -(30.0f - 1.5f) / 87.0f * 90.0f * deg);
+    CHECK(mcGlanceOnly(88.4f * deg) < q && mcGlanceOnly(88.4f * deg) > q - 0.2f * deg);
     NEAR(mcGlanceOnly(88.6f * deg), q); // at the glance's end: the quarter turn, the steps' turn left out
     NEAR(mcGlanceOnly(-90.963f * deg), -q);
-    NEAR(mcGlanceOnly(-91.6f * deg), -91.6f * deg);
+    NEAR(mcGlanceOnly(91.4f * deg), q);
+    CHECK(mcGlanceOnly(-91.6f * deg) < -q && mcGlanceOnly(-91.6f * deg) > -q - 0.2f * deg); // (on to the next)
+    NEAR(mcGlanceOnly(135.0f * deg), 135.0f * deg);
     NEAR(mcGlanceOnly(179.0f * deg), 2 * q);
-    CHECK(mcGlanceOnly(0.02617f) == 0.0f && mcGlanceOnly(0.02619f) == 0.02619f);
-    CHECK(mcGlanceOnly(0.02618f) == 0.02618f && mcGlanceOnly(-0.02618f) == -0.02618f); // (the edge itself: a pan)
+    for (float a = -3.2f; a < 3.2f; a += 0.001f) // no step anywhere: a thousandth on is never much more than that
+        CHECK(fabsf(mcGlanceOnly(a + 0.001f) - mcGlanceOnly(a)) < 0.0011f);
 }
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
@@ -1791,19 +1797,23 @@ static void testRadarAlone() {
     NEAR(a, 0.5f - 0.11f / 0.9f);
     NEAR(b, 0.5f + 0.11f / 0.9f);
     // the bars' parts: in a wide picture up to the square, in a square one into it (the bars stand on the rim)
-    float h = -1, s = -1;
-    mcRadarBars(0.44f, 0.56f, 16.0f / 9.0f, &h, &s);
-    CHECK(h == 0.44f && s == 0.56f);
-    mcRadarBars(0.44f, 0.56f, 1.4f, &h, &s);
-    CHECK(h == 0.44f && s == 0.56f);
-    mcRadarBars(0.39f, 0.61f, 1.0f, &h, &s);
-    NEAR(h, 0.428f);
-    NEAR(s, 0.596f);
-    mcRadarBars(0.4f, 0.6f, 1.25f, &h, &s); // narrower than wide: by as much less of the width as it is wider
-    NEAR(h, 0.4f + 0.0304f);
-    NEAR(s, 0.6f - 0.0112f);
-    mcRadarBars(0.4f, 0.6f, 1.39f, &h, &s);
+    float h = -1, s = -1, cut = -1;
+    mcRadarBars(0.44f, 0.56f, 16.0f / 9.0f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    cut = -1;
+    mcRadarBars(0.44f, 0.56f, 1.4f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    mcRadarBars(0.39f, 0.61f, 1.0f, &h, &s, &cut);
+    NEAR(h, 0.426f);
+    NEAR(s, 0.600f);
+    NEAR(cut, 0.265f); // the strip's top, where the radar's rim and numbers are, is left out
+    mcRadarBars(0.4f, 0.6f, 1.25f, &h, &s, &cut); // narrower than wide: by as much less of the width as it is wider
+    NEAR(h, 0.4f + 0.0288f);
+    NEAR(s, 0.6f - 0.008f);
+    cut = -1;
+    mcRadarBars(0.4f, 0.6f, 1.39f, &h, &s, &cut);
     CHECK(h > 0.4f && s < 0.6f);
+    NEAR(cut, 0.265f);
     CHECK(!mcRadarAlone(strip, 0.0f, &a, &b) && !mcRadarAlone(strip, NAN, &a, &b)); // no picture yet
     CHECK(a == strip[0] && b == strip[2]);
     const float flat[4] = {0.3f, 0.9f, 0.7f, 0.9f}, up[4] = {0.3f, 0.9f, 0.7f, 0.8f};

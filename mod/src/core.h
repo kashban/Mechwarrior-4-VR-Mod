@@ -534,21 +534,26 @@ static inline bool mcRadarAlone(const float *strip, float aspect, float *u0, flo
 // Where the bars' parts end beside the radar's square u0..u1. In a wide picture (a screen's, from MC_RADAR_WIDE on)
 // the bars stand far out: heat and coolant end where the square begins, the speed begins where it ends. In a
 // picture about as wide as high (the headset's) the bars stand on the radar's rim, inside the square: their parts
-// reach into it - by 0.038 and 0.014 of a square picture's width, as measured there - and the radar's monitor
-// shows the bars on its rim as well.
-static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, float *speedFrom) {
+// reach into it - by 0.036 and 0.010 of a square picture's width, as measured there - and the radar's monitor
+// shows the bars on its rim as well. The bars are lower than the radar: there the parts leave out the strip's top
+// (cut: so much of its height), where they showed the radar's upper rim and its numbers.
+static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, float *speedFrom, float *cut) {
     const bool wide = aspect >= MC_RADAR_WIDE;
-    *heatTo = wide ? u0 : u0 + 0.038f / aspect;
-    *speedFrom = wide ? u1 : u1 - 0.014f / aspect;
+    *heatTo = wide ? u0 : u0 + 0.036f / aspect;
+    *speedFrom = wide ? u1 : u1 - 0.010f / aspect;
+    *cut = wide ? 0.0f : 0.265f;
 }
 
 // The eye's turn in the mech's torso (radians about its upright axis) without what the steps add: a glance of the
 // game's is a quarter turn to a side (or none), panned into over some frames, and with every step the eye turns a
-// degree to and fro about that. Within a degree and a half of a quarter turn's multiple: that multiple; else (in
-// the pan) as it is.
+// degree to and fro about that. Within a degree and a half of a quarter turn's multiple: that multiple. Between
+// two of them (the pan): from the one to the other evenly, without a step at either end - a step there was a
+// jerk of the whole picture as a glance began and ended.
 static inline float mcGlanceOnly(float yaw) {
-    const float quarter = 1.5707963f, whole = roundf(yaw / quarter) * quarter;
-    return fabsf(yaw - whole) < 0.02618f ? whole : yaw;
+    const float quarter = 1.5707963f, edge = 0.02618f;
+    const float from = floorf(yaw / quarter) * quarter, in = yaw - from; // (alike to both sides)
+    const float part = fminf(fmaxf((in - edge) / (quarter - 2 * edge), 0.0f), 1.0f);
+    return from + part * quarter;
 }
 
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),

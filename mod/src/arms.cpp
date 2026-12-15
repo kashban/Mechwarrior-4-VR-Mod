@@ -734,9 +734,9 @@ void armsPlace(int swing, int turn, float ahead, float *m) {
     memcpy(m, none, sizeof none);
     float g[12];
     if (turn && armsTurn(turn > 0 ? 1 : 0, g)) memcpy(m, g, sizeof g);
-    // (an arm turned out does not go forth and back: it is held to the side the pilot looks to - less of the way
-    // the further it is turned, none from 70 degrees on)
-    m[11] += ahead * (float)swing * min(1.0f, max(0.0f, (m[0] - 0.34f) / 0.66f));
+    // (turned out it goes forth and back as before, along the mech's way, not its own: with the way taken from it
+    // as it turned, the arm slid to its middle and back - by how much, the step it was in said)
+    m[11] += ahead * (float)swing;
 }
 
 // ---- the file ----
