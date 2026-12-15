@@ -3066,7 +3066,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                 MC_GLASS) { // on the cockpit's glass: where its part's middle is seen from the seat, facing the seat
                 bool solid = rc[i][4] >= MC_GLASS_OPAQUE;
                 const GlassItem &it = gi[(int)rc[i][4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
-                float gp[3], gq[4], gd = it.dist;
+                float gp[3], gq[4], gd = it.fixed ? far_ : it.dist;
                 mcGlassPose(it.right, it.up, gd, gp, gq);
                 float mu = mcGlassScale(it.width, gd, it.base[2] - it.base[0]), mv = mu * (float)g_vr.h / (float)g_vr.w;
                 XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
@@ -3074,7 +3074,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                                                      -mv * 0.5f * (v0 + v1 - it.base[1] - it.base[3]), 0});
                 XrVector3f local = {gp[0] + off.x, gp[1] + off.y, gp[2] + off.z};
                 XrQuaternionf qo = qmul(g_vr.ref.orientation, lq);
-                if (g_swayValid) { // it moves with the cockpit
+                if (g_swayValid && !it.fixed) { // it moves with the cockpit
                     XrVector3f l2 = qrot(swq, local);
                     local = {l2.x + swt.x, l2.y + swt.y, l2.z + swt.z};
                     qo = qmul(g_vr.ref.orientation, qmul(swq, lq));
@@ -3735,8 +3735,8 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
     static CrossPart part[MC_RECTS];
     static CrossQuad quad[MC_RECTS];
     vrHudParts(cam, nCam, rects, gi, MC_RECTS);
-    float m[12], pv[4];
-    const bool seen = mw5FlatView(m, pv); // (no cockpit drawn - the page of keys is up: the parts stay flat)
+    float cm[12], pv[4];
+    const bool seen = mw5FlatView(cm, pv); // (no cockpit drawn - the page of keys is up: the parts stay flat)
     D3D11_TEXTURE2D_DESC d;
     copy->GetDesc(&d);
     // A part's place and width are the headset's, where the head turns to it: on a screen it is a small thing at
@@ -3783,6 +3783,10 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
                                                      -mv * ((k & 2 ? r[3] : r[1]) - 0.5f * (it.base[1] + it.base[3])),
                                                      0});
             const float s[3] = {gp[0] + o.x, gp[1] + o.y, -(gp[2] + o.z)};
+            // (fixed: with the cross-hair, which stays where the game draws it - straight before the camera, not
+            // through the cockpit's place, which sways and turns with a glance)
+            static const float still[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            const float *m = it.fixed ? still : cm;
             const float x = m[0] * s[0] + m[1] * s[1] + m[2] * s[2] + m[3],
                         y = m[4] * s[0] + m[5] * s[1] + m[6] * s[2] + m[7],
                         z = m[8] * s[0] + m[9] * s[1] + m[10] * s[2] + m[11];
@@ -3907,15 +3911,16 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
             const bool solid = r[4] >= MC_GLASS_OPAQUE;
             const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
             float gp[3], gq[4];
-            mcGlassPose(it.right, it.up, it.dist, gp, gq);
-            const float mu = mcGlassScale(it.width, it.dist, it.base[2] - it.base[0]),
+            const float gd = it.fixed ? far_ : it.dist; // (fixed: with the cross-hair - state.h)
+            mcGlassPose(it.right, it.up, gd, gp, gq);
+            const float mu = mcGlassScale(it.width, gd, it.base[2] - it.base[0]),
                         mv = mu * (float)g_apiHudSc.h / (float)g_apiHudSc.w;
             const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
             const XrVector3f off = qrot(lq, XrVector3f{mu * 0.5f * (u0 + u1 - it.base[0] - it.base[2]),
                                                        -mv * 0.5f * (v0 + v1 - it.base[1] - it.base[3]), 0});
-            quad(u0, v0, u1, v1, swayed(XrVector3f{gp[0] + off.x, gp[1] + off.y, gp[2] + off.z}), mu * (u1 - u0),
-                 mv * (v1 - v0), !solid);
-            hq[n - 1].pose.orientation = qmul(ref.orientation, sway ? qmul(swq, lq) : lq);
+            const XrVector3f at = {gp[0] + off.x, gp[1] + off.y, gp[2] + off.z};
+            quad(u0, v0, u1, v1, it.fixed ? at : swayed(at), mu * (u1 - u0), mv * (v1 - v0), !solid);
+            hq[n - 1].pose.orientation = qmul(ref.orientation, sway && !it.fixed ? qmul(swq, lq) : lq);
             continue;
         }
         const bool nearPart = r[4] == MC_NEAR || r[4] == MC_NEAR_OPAQUE;

@@ -987,6 +987,7 @@ int mw5GlassItems(GlassItem *out) {
         if (p == 4) it.rc[0] = g_m5WeaponsLeft, it.rc[3] = g_m5LanceMenu; // the list is as long as the mech has weapons
         if (p == 5) it.base[3] = it.rc[3] = g_vr.hudTop, it.rc[2] = g_m5WeaponsLeft;
         it.right = g[0], it.up = g[1], it.width = g[2], it.dist = g[3];
+        it.fixed = p >= M5_HEAT;
     }
     return n;
 }
