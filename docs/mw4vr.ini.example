@@ -5,8 +5,34 @@
 ; list; the settings window (mw4vr_settings.cmd) shows them so behind a setting's "i".
 
 [vr]
-; 1 = start OpenXR (the active 32-bit runtime) and play in the headset; 0 = the mod does nothing
+; How the game is played.
+;
+; - 1 = in the headset: OpenXR is started (the active 32-bit runtime)
+; - 2 = on the monitor, without a headset (a trial): a MechWarrior 5 cockpit in the game's normal picture, the
+;   HUD on its monitors. Needs MW4Engine DX11 v1.0.8 or later and converted cockpits. The field of view is
+;   fov in mw4hook.ini (100 shows a cockpit's monitors at 16:9); the menus stay flat
+; - 3 = by itself (a trial): in the headset where one is connected when the game starts, else on the monitor as
+;   with 2. A headset switched on later is not looked for again. mw4hook.ini's settings are read before that and
+;   hold for both: the setup writes the monitor's with vsync=0 and a window
+; - 0 = the mod does nothing
+;
+; Read at the start.
 enabled=1
+; On the monitor (enabled=2, or 3 without a headset): where the head sits against the seat's place in the headset - metres to the right,
+; up and back. Farther back and lower shows more of the dashboard; from about 0.45 back the head is in the wall
+; behind the seat. Read at the start.
+flat_seat=0 -0.10 0.30
+; On the monitor: the HUD's parts on the cockpit's glass (a cockpit's glass_<part>) have the headset's place and
+; width, where the head turns to them; on a screen they are small. So many times as wide, and so many degrees
+; higher, all of them (0.25..4, -30..30). Read again every two seconds. (Heat and coolant, and the speed, are
+; parts of their own while a monitor shows the radar - glass_heat, glass_speed in the cockpit's file. On the
+; monitor they stay with the cross-hair and do not sway with the cockpit.)
+flat_glass=1.5 4
+; enabled=3: mw4hook reads its window's kind at the start ([display] mode in mw4hook.ini), before MW4VR has looked
+; for a headset. 1 = MW4VR sets it as the start turns out - borderless (the whole screen) on the monitor, windowed
+; ([display] resolution) in the headset - and, where it had to change it, starts the game anew once; a mode other
+; than these two is left alone. 0 = mw4hook.ini stays as it is. Read at the start.
+auto_display=1
 ; 1 = head tracking: the game's camera follows the headset (Ctrl+Home recentres); 0 = a fixed stereo screen
 tracking=1
 ; The height the game renders at, whatever the size of its window (the width follows the window's shape).
@@ -207,6 +233,11 @@ mw5_paint_wear=0.5
 arms=1
 ; how far (m) the arms go forth and back with the mech's steps (0: not)
 arms_swing=0.25
+; 1: a glance to the side (the game's keys) turns the arm of that side out, as the game itself turns it (0: not).
+; In the headset the glance turns nothing else: world and cockpit stay (the pilot looks there himself), and the
+; cross-hair and the target marks lie to that side. On the monitor the view turns in the cockpit. With 0 the
+; headset's picture turns with the game's glance as it did before.
+arms_turn=1
 ; mechs whose arms have no joints and stay put (their names as in mw4vr_arms, with commas)
 arms_rigid=urbanmech,urbanmech_iic,rifleman,catapult,catapultk2,jenner2c,locust2c,raven,stalker,madcat_mkii
 ; 1 = the cockpit's monitors show parts of the HUD (each cockpit's own file says which; Ctrl+Alt+9 in a battle

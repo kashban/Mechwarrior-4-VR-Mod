@@ -30,13 +30,21 @@ static volatile int g_m5Looked; // the monitor the pilot looks at (n + 1; 0: non
 // The parts of the HUD image (u0 v0 u1 v1): radar, target, damage, lance list, weapons; and the top strip between
 // the last two (compass, mission texts; its lower edge is [vr] hud_top). What no monitor shows of them is shown on
 // the cockpit's glass: [cockpit] glass_<name> = degrees right, degrees up, width in degrees (width 0: not shown).
-#define M5_PARTS 6
-static const wchar_t *const g_m5PartKey[M5_PARTS] = {L"radar", L"target", L"damage", L"lance", L"weapons", L"top"};
-static const wchar_t *const g_m5PartName[M5_PARTS] = {L"radar",      L"target",  L"damage",
-                                                      L"lance list", L"weapons", L"top strip"};
+// The radar's part is a strip: heat and coolant left of the radar, the speed right of it. In a wide picture (a
+// screen's; core.h, mcRadarAlone) those stand far from the radar, and a monitor showed it at a third of its width:
+// there a monitor given the strip shows the radar alone, and what is left of the strip on either side are two
+// parts more (heat, speed: on the glass, or on monitors of their own) - while a monitor shows the radar.
+#define M5_PARTS 8
+enum { M5_TOP = 5, M5_HEAT = 6, M5_SPEED = 7 };
+static const wchar_t *const g_m5PartKey[M5_PARTS] = {L"radar", L"target", L"damage", L"lance",
+                                                     L"weapons", L"top",  L"heat",   L"speed"};
+static const wchar_t *const g_m5PartName[M5_PARTS] = {L"radar",   L"target",    L"damage",           L"lance list",
+                                                      L"weapons", L"top strip", L"heat and coolant", L"speed"};
+// (heat, speed: as in a picture of 16:9 - what they are now: mw5PartNow)
 static const float g_m5Part[M5_PARTS][4] = {{0.320f, 0.770f, 0.690f, 0.990f}, {0.000f, 0.772f, 0.180f, 1.000f},
                                             {0.820f, 0.772f, 1.005f, 1.000f}, {0.000f, 0.000f, 0.243f, 0.108f},
-                                            {0.716f, 0.000f, 1.000f, 0.124f}, {0.243f, 0.000f, 0.716f, 0.120f}};
+                                            {0.716f, 0.000f, 1.000f, 0.124f}, {0.243f, 0.000f, 0.716f, 0.120f},
+                                            {0.320f, 0.770f, 0.438f, 0.990f}, {0.562f, 0.770f, 0.690f, 0.990f}};
 static const float g_m5LanceMenu = 0.435f; // the lance list with its open orders menu reaches this far down
 // ... or further: under a list of seven mechs the menu begins lower, and its last orders hung below the part - they
 // stood far ahead in the view, cut off from the rest. How far down the menu reaches now, as found in the HUD image
@@ -68,8 +76,8 @@ void mw5WeaponsDown(float v) {
         logf("mw5: the weapon list drawn reaches down to %.3f - a monitor that shows it as it comes shows that much",
              g_m5WeaponsDown);
 }
-static const float g_m5GlassDef[M5_PARTS][3] = {{0, -17, 11}, {-26, -14, 8}, {26, -14, 8},
-                                                {-32, 20, 9}, {32, 20, 11},  {0, 22, 15}};
+static const float g_m5GlassDef[M5_PARTS][3] = {{0, -17, 11}, {-26, -14, 8}, {26, -14, 8}, {-32, 20, 9},
+                                                {32, 20, 11}, {0, 22, 15},   {-15, -2.5f, 5}, {15, -2.5f, 5}};
 static float g_m5Glass[M5_PARTS][4];  // degrees right, up, width; metres away
 static bool g_m5GlassSaved[M5_PARTS]; // set by hand (in the cockpit's file); the others are placed automatically
 static float g_m5GlassDistDef = 1.2f; // [cockpit] glass_distance_m: a part's distance where nothing else says
@@ -125,9 +133,29 @@ static float g_m5Alt[MW5_SCREENS][6];  // a second part (u0 v0 u1 v1) and its pr
 // It opens over the middle and reaches into the parts beside it: its corner stood on the lance list's monitor. A
 // monitor leaves it out, unless the window's middle lies in its part.
 static float g_m5Hole[4];
-// a monitor's part as shown now: the weapon list's is as long as the list drawn
+// the HUD picture's width / height (0: none yet)
+static float mw5HudAspect() {
+    const float pw = g_hudW ? (float)g_hudW : (float)g_m5HudW;
+    return g_m5HudH ? pw / (float)g_m5HudH : 0;
+}
+// a part's piece of the HUD image now: heat and speed are what the radar alone leaves of its strip (empty: nothing,
+// the strip is one thing)
+static void mw5PartNow(int p, float *r) {
+    memcpy(r, g_m5Part[p], sizeof g_m5Part[p]);
+    if (p < M5_HEAT) return;
+    float u0, u1, heatTo, speedFrom, cut;
+    const bool alone = mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1);
+    mcRadarBars(u0, u1, mw5HudAspect(), &heatTo, &speedFrom, &cut);
+    if (p == M5_HEAT) r[2] = alone ? heatTo : r[0];
+    if (p == M5_SPEED) r[0] = alone ? speedFrom : r[2];
+    r[1] += cut * (r[3] - r[1]);
+}
+// a monitor's part as shown now: the weapon list's is as long as the list drawn, the radar's strip (as it comes:
+// nobody changed it by hand) is the radar alone in a wide picture
 static void mw5RectNow(int s, float *r) {
     memcpy(r, g_m5Rect[s], sizeof g_m5Rect[s]);
+    float u0, u1;
+    if (mcRectIs(r, g_m5Part[0]) && mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1)) r[0] = u0, r[2] = u1;
     r[3] = mcListBottom(r, g_m5Part[4], g_m5WeaponsDown, g_m5LanceMenu);
 }
 static void mw5AltNow(int s, float *a) {
@@ -295,8 +323,10 @@ float4 ps(VSOut i) : SV_Target {
 // below the view ahead ([vr] hud_part_<name> = degrees right, up, width, metres away), moved with the same keys.
 // The top strip (the compass) not: it is above the view, in the picture's upper quarter, as the game has it.
 static bool g_m5PlainOn = true;
+// (heat, speed: never parts of their own in the row - the radar's strip is one thing there)
 static const float g_m5PlainDef[M5_PARTS][4] = {{0, -24, 11, 1.2f},  {-15, -24, 8, 1.2f}, {15, -24, 8, 1.2f},
-                                                {-27, -24, 9, 1.2f}, {28, -24, 11, 1.2f}, {0, 28, 15, 1.2f}};
+                                                {-27, -24, 9, 1.2f}, {28, -24, 11, 1.2f}, {0, 28, 15, 1.2f},
+                                                {-8, -24, 4, 1.2f},  {8, -24, 4, 1.2f}};
 static float g_m5Plain[M5_PARTS][4];
 // Seen from outside (the third-person view, a mission's intro) the row has places of its own, the same for every
 // mech ([vr] hud_out_<name>): what was set for a cockpit - its console, its windows - means nothing out there, and
@@ -901,23 +931,31 @@ static void mw5Load() {
 // the monitors show the HUD (the near HUD quads are then left out, vr.cpp)
 bool mw5ScreensOn() { return mw5Active() && g_mw5ScreensWanted && g_m5Screens > 0 && g_m5HudSrv; }
 
-// a monitor shows this part of the HUD (its middle)
-static bool mw5PartOnMonitor(int p) {
-    const float *r = g_m5Part[p];
-    for (int i = 0; i < g_m5N && mw5ScreensOn(); ++i)
-        if (g_m5[i].screen && mcHolds(g_m5Rect[g_m5[i].screen - 1], 0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3])))
-            return true;
-    return false;
-}
-
-// the monitor that shows this part (0..MW5_SCREENS-1; -1: none)
+// the monitor that shows this part of the HUD - its middle (0..MW5_SCREENS-1; -1: none). Heat and speed: by what
+// the monitors show now (the radar's, given the strip, shows the radar alone).
 static int mw5MonitorOf(int p) {
-    const float *r = g_m5Part[p];
-    for (int i = 0; i < g_m5N && mw5ScreensOn(); ++i)
-        if (g_m5[i].screen && mcHolds(g_m5Rect[g_m5[i].screen - 1], 0.5f * (r[0] + r[2]), 0.5f * (r[1] + r[3])))
-            return g_m5[i].screen - 1;
+    float pr[4];
+    mw5PartNow(p, pr);
+    if (!(pr[2] > pr[0])) return -1;
+    for (int i = 0; i < g_m5N && mw5ScreensOn(); ++i) {
+        if (!g_m5[i].screen) continue;
+        float r[4];
+        if (p >= M5_HEAT)
+            mw5RectNow(g_m5[i].screen - 1, r);
+        else
+            memcpy(r, g_m5Rect[g_m5[i].screen - 1], sizeof r);
+        if (mcHolds(r, 0.5f * (pr[0] + pr[2]), 0.5f * (pr[1] + pr[3]))) return g_m5[i].screen - 1;
+    }
     return -1;
 }
+static bool mw5PartOnMonitor(int p) { return mw5MonitorOf(p) >= 0; }
+// Heat and speed are parts of their own: in a wide picture, while a monitor shows the radar. (On the glass the
+// strip stays one thing: fewer parts, and nothing there makes it small.)
+static bool mw5BarsOwn() {
+    float u0, u1;
+    return mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1) && mw5MonitorOf(0) >= 0;
+}
+static bool mw5PartIs(int p) { return p < M5_HEAT || mw5BarsOwn(); }
 
 // a monitor's piece of the HUD image that reaches below the top strip (a list set longer by hand): the far HUD
 // does not show that again
@@ -939,15 +977,19 @@ int mw5GlassItems(GlassItem *out) {
     if (!(mw5Active() && g_m5GlassOn) && !mw5Plain()) return 0;
     int n = 0;
     for (int p = 0; p < M5_PARTS; ++p) {
-        const float *r = g_m5Part[p], *g = mw5G(p);
+        if (!mw5PartIs(p)) continue;
+        float r[4];
+        mw5PartNow(p, r);
+        const float *g = mw5G(p);
         if (!(g[2] > 0.5f)) continue;
         if (mw5PartOnMonitor(p)) continue;
         GlassItem &it = out[n++];
-        memcpy(it.base, r, sizeof it.base), memcpy(it.rc, r, sizeof it.rc);
+        memcpy(it.base, r, sizeof r), memcpy(it.rc, r, sizeof r);
         if (p == 3) it.rc[3] = mw5LanceBottom();
         if (p == 4) it.rc[0] = g_m5WeaponsLeft, it.rc[3] = g_m5LanceMenu; // the list is as long as the mech has weapons
         if (p == 5) it.base[3] = it.rc[3] = g_vr.hudTop, it.rc[2] = g_m5WeaponsLeft;
         it.right = g[0], it.up = g[1], it.width = g[2], it.dist = g[3];
+        it.fixed = p >= M5_HEAT && g_flat; // (in the headset they are on the glass as the other parts are)
     }
     return n;
 }
@@ -1689,7 +1731,7 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
         // The mech's own arms and weapon pods (arms.cpp): shapes in the game camera's space, at the world's scale
         // and at the world's depth - what the world draws later (a shot's beam) lies before or behind them rightly.
         // They go with the cockpit's sway; the monitors' glow does not reach them.
-        if (g_armsOn && g_armN) {
+        if (g_armsOn && g_armN && !armsGameDraws()) {
             float ob[3];
             for (int i = 0; i < 3; ++i) ob[i] = d[i] - T[i];
             for (int i = 0; i < 3; ++i) {
@@ -1701,7 +1743,8 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
             mcEyeInMesh(cb, 1, cb + 52);
             cb[18] = view ? view->nearD : g_near, cb[23] = 0, cb[27] = 0, cb[55] = 0;
             for (int i = 0; i < 8; ++i) cb[92 + i * 4 + 3] = 0;
-            const float m3[3] = {cb[3], cb[7], cb[11]};
+            float base[12];
+            memcpy(base, cb, sizeof base);
             const float sw = armsSwing();
             memcpy(g_m5ArmM[e], cb, 12 * sizeof(float)); // (for the cockpit's mask)
             g_m5ArmM[e][12] = view ? view->p00 : g_P00, g_m5ArmM[e][13] = view ? view->p11 : g_P11;
@@ -1712,9 +1755,12 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
                 int shifted = 0;
                 for (int i = 0; i < g_armN; ++i) {
                     const ArmPart &a = g_arm[i];
-                    if (a.swing != shifted) { // (an arm ahead of or behind its place: along the mesh's forward axis)
-                        shifted = a.swing;
-                        for (int r = 0; r < 3; ++r) cb[r * 4 + 3] = m3[r] + cb[r * 4 + 2] * sw * (float)shifted;
+                    const int how = a.swing * 3 + a.turn;
+                    if (how != shifted) { // (an arm ahead of or behind its place, and turned to a glance's side)
+                        shifted = how;
+                        float place[12];
+                        armsPlace(a.swing, a.turn, sw, place);
+                        mcMul34(base, place, cb);
                         mcEyeInMesh(cb, 1, cb + 52);
                         if (!put()) continue;
                     }
@@ -1770,6 +1816,84 @@ void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
     D3D11_VIEWPORT vp = {0, 0, (float)info->width, (float)info->height, 0, 1};
     c->RSSetViewports(1, &vp);
     mw5DrawMesh(c, mw5DrawIdx, e, &v);
+}
+
+// On the monitor: where a point of the cockpit's lies in the picture, as mw5DrawFlat drew the cockpit last. m: from
+// the seat's place (metres; x right, y up, z ahead) into the camera's view (the same axes), 3 x 4, with the
+// cockpit's sway; view: p00, p11, ox, oy (clip x = p00 x + ox z, clip y = p11 y + oy z). false: no cockpit was
+// drawn in this frame.
+static float g_m5FlatM[12], g_m5FlatP[4];
+static unsigned g_m5FlatFrame = ~0u;
+bool mw5FlatView(float *m, float *view) {
+    if (g_m5FlatFrame != g_frame) return false;
+    memcpy(m, g_m5FlatM, sizeof g_m5FlatM), memcpy(view, g_m5FlatP, sizeof g_m5FlatP);
+    return true;
+}
+
+// On the monitor ([vr] enabled=2): the cockpit in the game's one picture. The head is the game's camera - no turn,
+// no way of its own - and the view is the camera's own projection.
+void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *turn) {
+    if (!c || !g_mw5On || mw5Waiting() || g_helpOn) return;
+    if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
+    if (g_mw5State != 1 || !info->cameraValid || !info->colourRtv || !info->depthDsv || !info->width) return;
+    const float *P = info->mainCamera.projection;
+    if (!(P[0] > 0 && P[5] > 0)) return;
+    // (the head in the cockpit: the transpose of the cockpit's turn against the camera)
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) g_vrR[0][i * 3 + j] = turn[j * 3 + i];
+    // The head against the seat's place as the headset has it: at a screen's field of view the dashboard and its
+    // monitors lay below the picture's lower edge (found by trial: at 16:9 none of them seen below 105 degrees). So
+    // the head sits farther back and a little lower, as a game for the screen has it - 0.3 m and 0.1 m, tried with
+    // the Timber Wolf's cockpit at 16:9: all its monitors are in the picture from 90 degrees on; from 0.45 m back the
+    // head is in the wall behind the seat. [vr] flat_seat: metres right, up, back.
+    static float seat[3] = {0, -0.10f, 0.30f};
+    static bool seatRead;
+    if (!seatRead) {
+        seatRead = true;
+        wchar_t t[64];
+        GetPrivateProfileStringW(L"vr", L"flat_seat", L"", t, 64, (g_dir + L"mw4vr.ini").c_str());
+        float x, y, z;
+        if (swscanf_s(t, L"%f %f %f", &x, &y, &z) == 3 && fabsf(x) <= 2 && fabsf(y) <= 2 && fabsf(z) <= 2)
+            seat[0] = x, seat[1] = y, seat[2] = z;
+        logf("mw5: on the monitor - the head sits %.2f m right, %.2f m up, %.2f m back of the seat's place", seat[0],
+             seat[1], seat[2]);
+    }
+    // (glancing to the side the head is back at the seat's own place, by as much as it looks away from the nose:
+    // 0.3 m back it had the wall behind the seat across a third of the picture)
+    // (As in the headset the head's way is told at two scales - the world's, and what the cockpit's is more: the
+    // cockpit goes by its own scale, the mech's arms beside it by the world's. With the whole way at the cockpit's
+    // scale the arms stood too high and too far ahead of the cockpit, by metres.)
+    const float back = g_mw5Scale * (turn[8] > 0 ? turn[8] : 0);
+    const float raw[3] = {seat[0] * back, seat[1] * back, -seat[2] * back};
+    for (int i = 0; i < 3; ++i) g_vrRaw[0][i] = raw[i], g_vrT[0][i] = raw[i] * g_vr.worldScale;
+    Mw5View v;
+    // (the camera looks along -z, the mesh's view along +z: a shift of the picture's middle changes its sign)
+    v.p00 = P[0], v.ox = -P[2];
+    v.p11 = P[5], v.oy = -P[6];
+    { // (for what else is fixed to the cockpit - the HUD's parts on its glass: view = turn (sway p - head))
+        float D[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, d[3] = {0, 0, 0};
+        const float cs = g_vr.cockpitScale > 0.01f ? g_vr.cockpitScale : 1.0f;
+        if (g_swayValid && g_swayOn) {
+            memcpy(D, g_swayR, sizeof D);
+            for (int i = 0; i < 3; ++i) d[i] = g_swayT[i] * g_swayGain / cs;
+        }
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j)
+                g_m5FlatM[i * 4 + j] = turn[i * 3] * D[j] + turn[i * 3 + 1] * D[3 + j] + turn[i * 3 + 2] * D[6 + j];
+            float head[3]; // (the head's way at the cockpit's scale)
+            for (int k = 0; k < 3; ++k) head[k] = (g_vrT[0][k] + raw[k] * g_cockpitDelta) / cs;
+            g_m5FlatM[i * 4 + 3] = turn[i * 3] * (d[0] - head[0]) + turn[i * 3 + 1] * (d[1] - head[1]) +
+                                   turn[i * 3 + 2] * (d[2] - head[2]);
+        }
+        g_m5FlatP[0] = v.p00, g_m5FlatP[1] = v.p11, g_m5FlatP[2] = v.ox, g_m5FlatP[3] = v.oy;
+        g_m5FlatFrame = g_frame;
+    }
+    v.nearD = info->viewNearDistance > 0 ? info->viewNearDistance : info->nearDistance > 0 ? info->nearDistance : 0.1f;
+    v.rev = info->reversedDepth ? 1 : 0;
+    c->OMSetRenderTargets(1, &info->colourRtv, info->depthDsv);
+    D3D11_VIEWPORT vp = {0, 0, (float)info->width, (float)info->height, 0, 1};
+    c->RSSetViewports(1, &vp);
+    mw5DrawMesh(c, mw5DrawIdx, 0, &v);
 }
 
 // another cockpit file: what is loaded goes, the new one is loaded at its first use
@@ -1931,7 +2055,9 @@ static void mw5CockpitPutStr(const wchar_t *key, const wchar_t *val) {
 
 // a part's height / width as shown (its base: the lance list without its menu)
 static float mw5GlassAspect(int p) {
-    const float *r = g_m5Part[p];
+    float r[4];
+    mw5PartNow(p, r);
+    if (!(r[2] > r[0])) memcpy(r, g_m5Part[p], sizeof r);
     float v1 = p == 5 ? g_vr.hudTop : r[3];
     float px = g_vr.w && g_vr.h ? (float)g_vr.h / (float)g_vr.w : 1.0f;
     return (v1 - r[1]) / (r[2] - r[0]) * px;
@@ -1966,15 +2092,15 @@ static void mw5GlassFit() {
     int nt = 1, fitted = 0, failed = 0;
     for (int p = 0; p < M5_PARTS; ++p) { // those set by hand keep their places
         const float *g = g_m5Glass[p];
-        if (!g_m5GlassSaved[p] || !(g[2] > 0.5f) || mw5PartOnMonitor(p)) continue;
+        if (!g_m5GlassSaved[p] || !(g[2] > 0.5f) || !mw5PartIs(p) || mw5PartOnMonitor(p)) continue;
         float w = g[2], h = w * mw5GlassAspect(p);
         float *t = taken[nt++];
         t[0] = g[0] - 0.5f * w, t[1] = g[1] - 0.5f * h, t[2] = g[0] + 0.5f * w, t[3] = g[1] + 0.5f * h;
     }
-    static const int order[M5_PARTS] = {0, 5, 1, 2, 3, 4}; // the wide ones first: radar, top strip
+    static const int order[M5_PARTS] = {0, 5, 1, 2, 3, 4, 6, 7}; // the wide ones first: radar, top strip
     for (int oi = 0; oi < M5_PARTS; ++oi) {
         int p = order[oi];
-        if (g_m5GlassSaved[p] || mw5PartOnMonitor(p)) continue;
+        if (g_m5GlassSaved[p] || !mw5PartIs(p) || mw5PartOnMonitor(p)) continue;
         const float *def = g_m5GlassDef[p];
         float *g = g_m5Glass[p];
         float a = mw5GlassAspect(p), r = def[0], u = def[1], w = def[2];
@@ -2004,7 +2130,7 @@ static void mw5GlassFit() {
              "usually are)",
              g_mw5Name, fitted, failed);
         for (int p = 0; p < M5_PARTS; ++p)
-            if (!mw5PartOnMonitor(p))
+            if (mw5PartIs(p) && !mw5PartOnMonitor(p))
                 logf("mw5:   %ls %s: %.0f right, %.0f up, %.1f wide, %.2f m away", g_m5PartName[p],
                      g_m5GlassSaved[p] ? "(set by hand)" : "(automatic)", g_m5Glass[p][0], g_m5Glass[p][1],
                      g_m5Glass[p][2], g_m5Glass[p][3]);
@@ -2049,7 +2175,7 @@ static void mw5GlassPut(int p) {
 // the HUD picture of this frame - seen wherever the part is shown, on a monitor, on the glass or in the row.
 void mw5HighlightDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *into) {
     int p = g_m5GlassLast;
-    if (p < 0 || p >= M5_PARTS || !g_m5HiUntil || !c) return;
+    if (p < 0 || p >= M5_PARTS || !g_m5HiUntil || !c || !mw5PartIs(p)) return;
     if (GetTickCount64() > g_m5HiUntil) {
         g_m5HiUntil = 0;
         return;
@@ -2057,12 +2183,12 @@ void mw5HighlightDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *into) {
     ID3D11RenderTargetView *rtv = into ? into : g_hudRtv; // (into: the HUD's picture as mw4hook's interface gave it)
     if (!(mw5Active() || mw5Plain()) || !rtv || !g_hudW || !g_hudH) return;
     float rc[4];
-    int mon = p < 5 ? mw5MonitorOf(p) : -1;
+    int mon = p != M5_TOP ? mw5MonitorOf(p) : -1;
     if (mon >= 0) {
         mw5RectNow(mon, rc);
     } else {
         if (!(mw5G(p)[2] > 0.5f)) return; // hidden
-        memcpy(rc, g_m5Part[p], sizeof rc);
+        mw5PartNow(p, rc);
         if (p == 3) rc[3] = mw5LanceBottom();
         if (p == 4) rc[0] = g_m5WeaponsLeft, rc[3] = g_m5LanceMenu;
         if (p == 5) rc[3] = g_vr.hudTop, rc[2] = g_m5WeaponsLeft;
@@ -2092,6 +2218,13 @@ static void mw5Assign(int part, bool shift) {
     const bool plain = !mw5Active(), outside = mw5Outside();
     int n = plain ? -1 : g_m5Looked - 1, p = part - 1;
     wchar_t note[200], k[32];
+    // Heat and speed have no key of their own: they belong to the radar's. While one of the three is framed (chosen
+    // a moment ago), Ctrl+Alt+Shift+1 chooses the next of them - and Ctrl+Alt+1 places the one framed.
+    const bool framed = g_m5HiUntil && GetTickCount64() <= g_m5HiUntil && mw5BarsOwn();
+    if (part == 1 && framed && shift && (g_m5GlassLast == 0 || g_m5GlassLast >= M5_HEAT))
+        p = g_m5GlassLast == 0 ? M5_HEAT : g_m5GlassLast == M5_HEAT ? M5_SPEED : 0;
+    else if (part == 1 && framed && g_m5GlassLast >= M5_HEAT)
+        p = g_m5GlassLast;
     if (part == 8) { // with Shift: all parts together - in the row without a cockpit of ours (the game's cockpits, seen
                      // from outside)
         if (!shift) return;
@@ -2150,7 +2283,7 @@ static void mw5Assign(int part, bool shift) {
     }
     if (part == 9) { // the chosen part leaves its monitor and goes onto the glass
         p = g_m5GlassLast;
-        int mon = p >= 0 && p < 5 ? mw5MonitorOf(p) : -1;
+        int mon = p >= 0 && p != M5_TOP ? mw5MonitorOf(p) : -1;
         if (mon < 0) {
             noteShow(p < 0 ? L"Choose a part first: Ctrl+Alt+Shift+1..5 (radar, target, damage, lance, weapons)"
                            : L"That part is not on a monitor",
@@ -2177,22 +2310,23 @@ static void mw5Assign(int part, bool shift) {
     if (shift && p >= 0) {
         g_m5All = false;
         g_m5GlassLast = p, mw5HiTouch();
-        if (p < 5 && mw5MonitorOf(p) >= 0)
+        if (p != M5_TOP && mw5MonitorOf(p) >= 0)
             swprintf(note, 200,
                      L"%ls (on a monitor) chosen: Ctrl+Alt+Shift + arrows move what it shows, PgUp/PgDn nearer/more, "
                      L"Ins/Del longer/shorter",
                      g_m5PartName[p]);
         else
             swprintf(note, 200,
-                     L"%ls chosen: Ctrl+Alt+Shift + arrows move it, PgUp/PgDn size, Ins/Del depth, 0 removes",
-                     g_m5PartName[p]);
+                     L"%ls chosen: Ctrl+Alt+Shift + arrows move it, PgUp/PgDn size, Ins/Del depth, 0 removes%ls",
+                     g_m5PartName[p],
+                     (p == 0 || p >= M5_HEAT) && mw5BarsOwn() ? L" - 1 again: the next of radar, heat, speed" : L"");
         noteShow(note, 5);
         Beep(900, 40);
         return;
     }
     if (shift) {
         p = g_m5GlassLast;
-        if (p < 0) {
+        if (p < 0 || !mw5PartIs(p)) {
             noteShow(L"Choose a part first: Ctrl+Alt+Shift+1..6 (radar, target, damage, lance, weapons, top strip)", 4);
             Beep(300, 150);
             return;
@@ -2205,7 +2339,7 @@ static void mw5Assign(int part, bool shift) {
         Beep(600, 40);
         return;
     }
-    bool onMonitor = n >= 0 && n < MW5_SCREENS && p != 5;
+    bool onMonitor = n >= 0 && n < MW5_SCREENS && p != M5_TOP;
     float right = 0, up = 0;
     if (!onMonitor && (p < 0 || !g_m5GlassOn || !mw5GlassAim(mw5G(p)[3], &right, &up))) {
         noteShow(L"Ctrl+Alt+1..6 (radar, target, damage, lance, weapons, top strip): onto the monitor or the glass you "
@@ -2214,8 +2348,15 @@ static void mw5Assign(int part, bool shift) {
         Beep(300, 150);
         return;
     }
-    for (int i = 0; i < MW5_SCREENS && p >= 0 && p < 5 && !plain; ++i) { // the part leaves the monitor that showed it
-        const float *r = g_m5Rect[i], *want = g_m5Part[p];
+    float want[4] = {};
+    if (p >= 0) mw5PartNow(p, want);
+    // the part leaves the monitor that showed it
+    for (int i = 0; i < MW5_SCREENS && p >= 0 && p != M5_TOP && !plain; ++i) {
+        float r[4]; // (heat and speed: by what the monitor shows now - the radar's strip holds their places too)
+        if (p >= M5_HEAT)
+            mw5RectNow(i, r);
+        else
+            memcpy(r, g_m5Rect[i], sizeof r);
         if (i == n || !mcHolds(r, 0.5f * (want[0] + want[2]), 0.5f * (want[1] + want[3]))) continue;
         swprintf(k, 32, L"screen_%d", i);
         mw5CockpitPutStr(k, nullptr);
@@ -2224,8 +2365,7 @@ static void mw5Assign(int part, bool shift) {
     }
     if (onMonitor) {
         wchar_t b[96] = L"";
-        if (p >= 0)
-            swprintf(b, 96, L"%.3f %.3f %.3f %.3f", g_m5Part[p][0], g_m5Part[p][1], g_m5Part[p][2], g_m5Part[p][3]);
+        if (p >= 0) swprintf(b, 96, L"%.3f %.3f %.3f %.3f", want[0], want[1], want[2], want[3]);
         swprintf(k, 32, L"screen_%d", n);
         mw5CockpitPutStr(k, p >= 0 ? b : nullptr);
         swprintf(k, 32, L"screen_%d_alt", n);
@@ -2254,7 +2394,7 @@ static void mw5Assign(int part, bool shift) {
 
 // Ctrl+Alt+Shift + Home / End: the picture of the chosen part's monitor is turned (step degrees, clockwise)
 static void mw5MonitorTurn(float step) {
-    int p = g_m5GlassLast, mon = p >= 0 && p < 5 ? mw5MonitorOf(p) : -1;
+    int p = g_m5GlassLast, mon = p >= 0 && p != M5_TOP ? mw5MonitorOf(p) : -1;
     if (mon < 0) {
         noteShow(p < 0 ? L"Choose a part first: Ctrl+Alt+Shift+1..5 (radar, target, damage, lance, weapons)"
                        : L"That part is not on a monitor",
@@ -2278,7 +2418,7 @@ static void mw5MonitorTurn(float step) {
 static void mw5GlassAdjust(int k) {
     if (g_m5All && !mw5Active()) { // all parts of the row together: they keep their places against each other
         int n = 0;
-        for (int i = 0; i < M5_PARTS; ++i) {
+        for (int i = 0; i < M5_HEAT; ++i) { // (heat and speed are no parts of the row's)
             float *g = mw5G(i);
             if (!(g[2] > 0.5f)) continue; // (hidden: stays hidden)
             if (k == 0) g[1] += 1;
@@ -2306,13 +2446,13 @@ static void mw5GlassAdjust(int k) {
         return;
     }
     int p = g_m5GlassLast;
-    if (p < 0) {
+    if (p < 0 || !mw5PartIs(p)) {
         noteShow(L"Choose a part first: Ctrl+Alt+Shift+1..6 (radar, target, damage, lance, weapons, top strip)", 4);
         Beep(300, 150);
         return;
     }
     mw5HiTouch();
-    int mon = p < 5 ? mw5MonitorOf(p) : -1;
+    int mon = p != M5_TOP ? mw5MonitorOf(p) : -1;
     if (mon >= 0) { // on a monitor: which piece of the HUD image it shows
         float *r = g_m5Rect[mon], was[4];
         memcpy(was, r, sizeof was);
@@ -2330,7 +2470,8 @@ static void mw5GlassAdjust(int k) {
         }
         if (k == 6) r[3] += 0.02f; // Ins: longer downwards (a list with more lines), Del: shorter
         if (k == 7) r[3] -= 0.02f;
-        const float *d = g_m5Part[p];
+        float d[4];
+        mw5PartNow(p, d);
         bool ok = r[0] >= -0.02f && r[1] >= -0.02f && r[2] <= 1.06f && r[3] <= 1.02f && r[2] - r[0] >= 0.03f &&
                   r[3] - r[1] >= 0.03f && mcHolds(r, 0.5f * (d[0] + d[2]), 0.5f * (d[1] + d[3]));
         wchar_t note[200], key[32], b[96];

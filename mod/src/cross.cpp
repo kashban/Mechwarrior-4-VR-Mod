@@ -168,20 +168,47 @@ float4 ps_menu(V i) : SV_Target {
     float m = under.a < 0.9 ? saturate((c.a - under.a) / (1 - under.a)) : saturate(2 * far_);
     return out4(saturate(c - under * (1 - m)), i.lin);
 }
+// the picture as it is: a part of the HUD's that stays in it ([vr] enabled=2, on the monitor)
+float4 ps_plain(V i) : SV_Target { return out4(at(i.uv), i.lin); }
+// A part of the HUD's on the cockpit's glass ([vr] enabled=2): a rectangle in the cockpit, seen through the game's
+// camera. qp: its corners in the picture (top left, top right, bottom left, bottom right; clip space), quv: the
+// part's left, top, right, bottom in the HUD's picture. Smaller or larger than drawn: between four pixels.
+cbuffer Quad : register(b0) { float4 qp[4]; float4 quv; };
+V vs_quad(uint id : SV_VertexID) {
+    static const uint corner[6] = {0, 1, 2, 2, 1, 3};
+    uint k = corner[id % 6];
+    V o;
+    o.lin = 0;
+    o.uv = float2((k & 1) ? quv.z : quv.x, (k & 2) ? quv.w : quv.y);
+    o.p = qp[k];
+    return o;
+}
+float4 ps_quad(V i) : SV_Target {
+    uint w, h;
+    t.GetDimensions(w, h);
+    float2 f = i.uv * float2(w, h) - 0.5;
+    int2 p = int2(floor(f)), hi = int2(w - 1, h - 1);
+    f -= floor(f);
+    float4 a = t.Load(int3(clamp(p, int2(0, 0), hi), 0)), b = t.Load(int3(clamp(p + int2(1, 0), int2(0, 0), hi), 0)),
+           c = t.Load(int3(clamp(p + int2(0, 1), int2(0, 0), hi), 0)),
+           d = t.Load(int3(clamp(p + int2(1, 1), int2(0, 0), hi), 0));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
 )HLSL";
 
-static ID3D11VertexShader *g_crVS;
-static ID3D11PixelShader *g_crPS[3];
-static ID3D11BlendState *g_crBlend;
+static ID3D11VertexShader *g_crVS, *g_crVSQuad;
+static ID3D11PixelShader *g_crPS[5];
+static ID3D11BlendState *g_crBlend, *g_crOver; // (g_crOver: over what is there - the HUD's colours are times alpha)
+static ID3D11Buffer *g_crQuadCb;               // a rectangle's corners and its part of the picture (vs_quad)
 static ID3D11DepthStencilState *g_crDepth;
-static ID3D11RasterizerState *g_crRaster;
+static ID3D11RasterizerState *g_crRaster, *g_crCut; // (g_crCut: within the scissor's rectangle alone)
 static int g_crState; // 0: not made yet, 1: ready, -1: failed (the whole part goes into the cross-hair's image)
 
 static bool crCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[4] = {}, *err[4] = {};
+    ID3DBlob *code[7] = {}, *err[7] = {};
     // (each call written out: tests/test_shaders.py finds them and compiles the same text with fxc)
-    HRESULT hr[4];
+    HRESULT hr[7];
     hr[0] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_cross", "ps_5_0", 1 << 15, 0,
@@ -190,8 +217,14 @@ static bool crCreate() {
                       &code[2], &err[2]);
     hr[3] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_menu", "ps_5_0", 1 << 15, 0,
                       &code[3], &err[3]);
+    hr[4] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_plain", "ps_5_0", 1 << 15, 0,
+                      &code[4], &err[4]);
+    hr[5] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "vs_quad", "vs_5_0", 1 << 15, 0,
+                      &code[5], &err[5]);
+    hr[6] = g_compile(g_crHlsl, sizeof(g_crHlsl) - 1, "cross", nullptr, nullptr, "ps_quad", "ps_5_0", 1 << 15, 0,
+                      &code[6], &err[6]);
     bool ok = true;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 7; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("hud: the cross-hair's shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -207,7 +240,13 @@ static bool crCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
                  g_dev, code[2]->GetBufferPointer(), code[2]->GetBufferSize(), nullptr, (void **)&g_crPS[1])) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_crPS[2]));
+                 g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_crPS[2])) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[4]->GetBufferPointer(), code[4]->GetBufferSize(), nullptr, (void **)&g_crPS[3])) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreateVertexShader)(
+                 g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_crVSQuad)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_crPS[4]));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -216,9 +255,22 @@ static bool crCreate() {
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_RASTERIZER_DESC rd = {};
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = FALSE;
-    return SUCCEEDED(g_dev->CreateBlendState(&bd, &g_crBlend)) &&
+    D3D11_RASTERIZER_DESC cut = rd;
+    cut.ScissorEnable = TRUE;
+    D3D11_BLEND_DESC over = bd;
+    over.RenderTarget[0].BlendEnable = TRUE;
+    over.RenderTarget[0].SrcBlend = over.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    over.RenderTarget[0].DestBlend = over.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    over.RenderTarget[0].BlendOp = over.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    D3D11_BUFFER_DESC qd = {};
+    qd.ByteWidth = 20 * sizeof(float), qd.Usage = D3D11_USAGE_DYNAMIC;
+    qd.BindFlags = D3D11_BIND_CONSTANT_BUFFER, qd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    return SUCCEEDED(g_dev->CreateBlendState(&over, &g_crOver)) &&
+           SUCCEEDED(g_dev->CreateBuffer(&qd, nullptr, &g_crQuadCb)) &&
+           SUCCEEDED(g_dev->CreateBlendState(&bd, &g_crBlend)) &&
            SUCCEEDED(g_dev->CreateDepthStencilState(&dd, &g_crDepth)) &&
-           SUCCEEDED(g_dev->CreateRasterizerState(&rd, &g_crRaster));
+           SUCCEEDED(g_dev->CreateRasterizerState(&rd, &g_crRaster)) &&
+           SUCCEEDED(g_dev->CreateRasterizerState(&cut, &g_crCut));
 }
 
 // A view to draw into a layer's image. The layers' swap chains are sRGB, the HUD picture copied into them is not
@@ -405,5 +457,73 @@ bool crossMenu(ID3D11DeviceContext *c, ID3D11ShaderResourceView *now, ID3D11Shad
     ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_crPS[2], nullptr, 0);
     crDraw3(c, lin ? 3 : 0);
     bound.back(c);
+    return true;
+}
+
+// [vr] enabled=2, on the monitor: the renderer lays its picture of the HUD over the game's. What the cockpit's
+// monitors show goes out of it here: the picture is emptied and gets back, from a copy, the parts that stay.
+// One triangle over the whole picture for each part, cut to the part's rectangle - a pixel stays where it was.
+// After them the parts on the cockpit's glass, each a rectangle in the cockpit, over what is there.
+bool crossFlat(ID3D11DeviceContext *c, ID3D11Texture2D *dst, ID3D11ShaderResourceView *hud, const CrossPart *part,
+               int n, const CrossQuad *quad, int nq) {
+    if (g_crState == 0) g_crState = crCreate() ? 1 : -1;
+    if (g_crState != 1 || !dst || !hud) return false;
+    D3D11_TEXTURE2D_DESC d;
+    dst->GetDesc(&d);
+    if (!(d.BindFlags & D3D11_BIND_RENDER_TARGET) || d.SampleDesc.Count != 1) return false;
+    if (d.Format != DXGI_FORMAT_B8G8R8A8_UNORM && d.Format != DXGI_FORMAT_R8G8B8A8_UNORM) return false;
+    // (a view of its own, kept while the picture is the same one: it is the renderer's, and may be made anew)
+    static ID3D11Texture2D *viewOf;
+    static ID3D11RenderTargetView *rt;
+    if (viewOf != dst) {
+        if (rt) rt->Release();
+        rt = nullptr, viewOf = dst;
+        if (FAILED(g_dev->CreateRenderTargetView(dst, nullptr, &rt))) rt = nullptr;
+    }
+    if (!rt) return false;
+    D3D11_RECT was[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    UINT nWas = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    c->RSGetScissorRects(&nWas, was);
+    CrBound bound(c);
+    const float W = (float)d.Width, H = (float)d.Height;
+    const float none[4] = {};
+    c->ClearRenderTargetView(rt, none);
+    c->PSSetShaderResources(0, 1, &hud);
+    c->RSSetState(g_crCut);
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rt, nullptr);
+    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_crPS[3], nullptr, 0);
+    for (int i = 0; i < n; ++i) {
+        const CrossPart &p = part[i];
+        const D3D11_VIEWPORT vp = {0, p.dv * H, W, H, 0, 1};
+        const D3D11_RECT cut = {(LONG)(p.u0 * W + 0.5f), (LONG)((p.v0 + p.dv) * H + 0.5f), (LONG)(p.u1 * W + 0.5f),
+                                (LONG)((p.v1 + p.dv) * H + 0.5f)};
+        ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+        c->RSSetScissorRects(1, &cut);
+        crDraw3(c, 0);
+    }
+    if (nq > 0) {
+        ID3D11Buffer *cbWas = nullptr;
+        c->VSGetConstantBuffers(0, 1, &cbWas);
+        const D3D11_VIEWPORT vp = {0, 0, W, H, 0, 1};
+        const float one[4] = {1, 1, 1, 1};
+        ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+        c->RSSetState(g_crRaster);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_crVSQuad, nullptr, 0);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_crPS[4], nullptr, 0);
+        ORIG(PFN_SetCB, c, VT_Ctx_VSSetConstantBuffers)(c, 0, 1, &g_crQuadCb);
+        for (int i = 0; i < nq; ++i) {
+            D3D11_MAPPED_SUBRESOURCE m;
+            if (FAILED(c->Map(g_crQuadCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) continue;
+            memcpy(m.pData, quad[i].p, 16 * sizeof(float));
+            memcpy((float *)m.pData + 16, quad[i].uv, 4 * sizeof(float));
+            c->Unmap(g_crQuadCb, 0);
+            c->OMSetBlendState(quad[i].solid ? g_crBlend : g_crOver, one, 0xffffffff);
+            crDrawN(c, 6, 0);
+        }
+        ORIG(PFN_SetCB, c, VT_Ctx_VSSetConstantBuffers)(c, 0, 1, &cbWas);
+        if (cbWas) cbWas->Release();
+    }
+    bound.back(c);
+    c->RSSetScissorRects(nWas, nWas ? was : nullptr);
     return true;
 }

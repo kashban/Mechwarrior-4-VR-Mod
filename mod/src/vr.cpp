@@ -3066,7 +3066,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                 MC_GLASS) { // on the cockpit's glass: where its part's middle is seen from the seat, facing the seat
                 bool solid = rc[i][4] >= MC_GLASS_OPAQUE;
                 const GlassItem &it = gi[(int)rc[i][4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
-                float gp[3], gq[4], gd = it.dist;
+                float gp[3], gq[4], gd = it.fixed ? far_ : it.dist;
                 mcGlassPose(it.right, it.up, gd, gp, gq);
                 float mu = mcGlassScale(it.width, gd, it.base[2] - it.base[0]), mv = mu * (float)g_vr.h / (float)g_vr.w;
                 XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
@@ -3074,7 +3074,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
                                                      -mv * 0.5f * (v0 + v1 - it.base[1] - it.base[3]), 0});
                 XrVector3f local = {gp[0] + off.x, gp[1] + off.y, gp[2] + off.z};
                 XrQuaternionf qo = qmul(g_vr.ref.orientation, lq);
-                if (g_swayValid) { // it moves with the cockpit
+                if (g_swayValid && !it.fixed) { // it moves with the cockpit
                     XrVector3f l2 = qrot(swq, local);
                     local = {l2.x + swt.x, l2.y + swt.y, l2.z + swt.z};
                     qo = qmul(g_vr.ref.orientation, qmul(swq, lq));
@@ -3243,18 +3243,69 @@ void vrAfterBuildK() {
 // the session for that, a frame's beginning (the wait for the headset's rhythm, the eyes' views, the images) and
 // its end (the images go to the headset).
 
+// [vr] enabled=3: mw4hook reads its window's kind (mw4hook.ini, [display] mode) at the start, before anybody knows
+// whether a headset is there - and the two want it differently: on the monitor the picture over the whole screen
+// (borderless), in the headset a window of the shape the HUD's parts are laid out for (windowed, [display]
+// resolution). A window made larger afterwards keeps the resolution's shape (tried: 2160 x 2160 on a screen of
+// 3840 x 2160). So where the kind is the other one's, it is written and the game started anew, once: the first
+// frame, an intro at most is lost. [vr] auto_display=0: not. Not in a run started by code (a test's).
+static void vrAutoDisplay(bool headset, const std::wstring &ini) {
+    wchar_t t[32];
+    if (g_e2eOn || GetEnvironmentVariableW(L"MW4HOOK_IA", t, 32) || GetLastError() != ERROR_ENVVAR_NOT_FOUND) return;
+    if (!GetPrivateProfileIntW(L"vr", L"auto_display", 1, ini.c_str())) return;
+    const std::wstring hook = g_dir + L"mw4hook.ini";
+    const wchar_t *want = headset ? L"windowed" : L"borderless", *other = headset ? L"borderless" : L"windowed";
+    GetPrivateProfileStringW(L"display", L"mode", L"", t, 32, hook.c_str());
+    if (_wcsicmp(t, other) != 0) return; // (as wanted already, or a kind of the user's own: left alone)
+    if (GetEnvironmentVariableW(L"MW4VR_RESTARTED", t, 32)) {
+        logf("vr: [vr] auto_display - mw4hook.ini's [display] mode is still '%ls' after a start anew: left as it is",
+             other);
+        return;
+    }
+    wchar_t exe[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    if (!WritePrivateProfileStringW(L"display", L"mode", want, hook.c_str())) {
+        logf("vr: [vr] auto_display - mw4hook.ini cannot be written (error %lu): the window stays '%ls'", GetLastError(),
+             other);
+        return;
+    }
+    std::wstring cmd = GetCommandLineW();
+    STARTUPINFOW si = {sizeof si};
+    PROCESS_INFORMATION pi = {};
+    SetEnvironmentVariableW(L"MW4VR_RESTARTED", L"1");
+    if (!CreateProcessW(exe, &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        logf("vr: [vr] auto_display - mw4hook.ini's [display] mode is '%ls' now, but the game could not be started "
+             "anew (error %lu): it takes effect at the next start",
+             want, GetLastError());
+        return;
+    }
+    logf("vr: [vr] auto_display - %s: mw4hook.ini's [display] mode set from '%ls' to '%ls', the game starts anew",
+         headset ? "a headset is there" : "no headset", other, want);
+    CloseHandle(pi.hThread), CloseHandle(pi.hProcess);
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+
 static bool s_apiAuto; // [vr] render_height=auto: the eyes' pictures as large as the runtime recommends
 bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (g_vr.tried) return g_vr.ok;
     g_vr.tried = true;
     const std::wstring ini = g_dir + L"mw4vr.ini";
-    if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str())) return false;
+    const int enabled = GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str());
+    if (!enabled) return false;
     g_dev = dev, g_imm = ctx;
     if (!g_compile) { // (on the mod's own way the shaders' hook finds it; a cockpit of ours needs it here as well)
         wchar_t sys[MAX_PATH];
         GetSystemDirectoryW(sys, MAX_PATH);
         wcscat_s(sys, L"\\d3dcompiler_47.dll");
         if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+    }
+    if (enabled == 3) logf("vr: [vr] enabled=3 - a headset is looked for; without one the game is played on the monitor");
+    if (enabled == 2) { // on the monitor: the settings a cockpit of ours goes by, and no headset's runtime
+        vrReadIni();
+        logf("vr: [vr] enabled=2 - on the monitor: no headset is looked for, a cockpit of ours is drawn into the "
+             "game's own picture");
+        return false;
     }
     // an eye's picture: as high as [vr] render_height says, and as wide (0: 2600); auto, or none given: what the
     // runtime recommends - the resolution set in Virtual Desktop or SteamVR -, as on the mod's own way
@@ -3272,9 +3323,19 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     if (side < 512 || side > 8192) side = 2600;
     g_vr.ok = vrInitSized((UINT)side, (UINT)side);
     g_vrInitRunning = false;
+    if (enabled == 3) vrAutoDisplay(g_vr.ok, ini);
     if (g_vr.ok) {
         g_vrActive = true;
         if (s_tdDev) turnStart(); // ([vr] world_turn: a thread of our own hands the frames over)
+    } else if (enabled == 3) {
+        // [vr] enabled=3, by itself: no headset answered - a runtime without one, or none at all - so the game is
+        // played on the monitor, as with enabled=2. (Decided once, at the first frame: a headset switched on
+        // later is not looked for again.)
+        g_flat = true;
+        g_labOn = 0; // (a menu is the game's flat picture there)
+        vrReadIni();
+        logf("vr: [vr] enabled=3 - no headset was found (the lines above tell why): on the monitor, a cockpit of ours "
+             "is drawn into the game's own picture");
     } else {
         logf("vr: not started");
     }
@@ -3603,6 +3664,143 @@ static void vrApiQuad(XrCompositionLayerQuad &q, const ApiScreen &s, float dist,
     q.size = {width, height};
 }
 
+// Which part of the HUD's picture goes where (core.h, mcHudRects), with the cockpit of ours as it is now: what its
+// monitors show is left out, what lies on its glass is told (gi: MC_GLASSES of them). cam: the small cameras'
+// windows of this frame. shown: no more parts than that.
+static void vrHudParts(const float (*cam)[4], int nCam, McRects &rects, GlassItem *gi, int shown) {
+    McHud h = {};
+    h.T = g_vr.hudTop, h.B = g_vr.hudBottom, h.L = g_vr.hudLeft, h.R = g_vr.hudRight, h.UR = 1;
+    for (int i = 0; i < nCam && i < MC_CAMS; ++i) memcpy(h.cam[h.nCam++], cam[i], sizeof h.cam[0]);
+    h.margin = g_vr.zoomWinMargin;
+    if (g_wideFrame != ~0u && g_frame - g_wideFrame <= 3) h.wide[0] = g_wideBand[0], h.wide[1] = g_wideBand[1];
+    // a cockpit of our own: its monitors show the near frame, its glass what no monitor shows; the rest stays, far
+    const int ng = mw5GlassItems(gi);
+    h.screens = mw5ScreensOn() || ng > 0;
+    if (h.screens) {
+        const float T = h.T;
+        h.nSpan = mw5ScreensOn() ? mw5TopSpans(T, h.span) : 0;
+        h.leftAlt = mw5ScreensOn() ? mw5LeftAltBottom(h.L) : 0;
+        mw5MonitorLists(h, T);
+        for (int g = 0; g < ng; ++g) {
+            float *r = gi[g].rc;
+            if (r[2] > h.UR)
+                r[2] = h.UR; // (a part's rectangle may reach past the picture's edge: the picture ends there)
+            memcpy(h.glass[h.nGlass++], r, sizeof h.glass[0]);
+            mcTopSpan(h.span, h.nSpan, r, T);
+            if (r[1] < T) {
+                if (r[3] > T + 0.01f && r[0] > 0.5f && r[0] < h.R) h.R = r[0];
+                if (r[3] > T + 0.01f && r[2] < 0.5f && r[2] > h.L) h.L = r[2];
+                h.leftAlt = mcLeftAlt(r, h.L, h.leftAlt);
+                h.rightAlt = mcRightAlt(r, h.R, h.rightAlt);
+            }
+        }
+        h.leftAlt = max(h.leftAlt, mw5LanceHold()); // (a menu just opened: mw5.h)
+    }
+    memcpy(h.twist, g_vr.twist, sizeof h.twist);
+    h.twistDv = g_vr.twistDv;
+    // (the page of keys lies in the far middle: nothing of that is moved or taken out while it is up - the torso
+    // mark's part, shown higher, took a piece out of the page's lower end)
+    if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
+    mcHudRects(h, rects, shown);
+}
+
+// [vr] enabled=2, on the monitor: a paused battle's menu. The renderer's picture (into) holds the menu over the HUD
+// as it stood, darkened - all of the HUD flat over a cockpit whose monitors show it too. It gets the menu alone,
+// as the headset's screen does. copy: the HUD's picture of this frame, each frame's (a battle's is kept for the
+// pause). false: into is as it was (a battle's frame; a screen of another shape - the options').
+bool vrFlatMenu(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, bool paused) {
+    ID3D11Texture2D *menu = vrApiMenuOnly(ctx, copy, paused);
+    if (!paused || menu == copy || !into) return false;
+    D3D11_TEXTURE2D_DESC a, b;
+    into->GetDesc(&a), menu->GetDesc(&b);
+    if (a.Width != b.Width || a.Height != b.Height || a.Format != b.Format || a.SampleDesc.Count != 1) return false;
+    ctx->CopyResource(into, menu);
+    return true;
+}
+
+// [vr] enabled=2, on the monitor: the HUD's picture (into; hud is a copy of it) keeps what the cockpit's monitors
+// do not show, each part where the game has it - the torso mark higher, clear of the dashboard, as in the headset.
+// What lies on the cockpit's glass in the headset lies there here too: a rectangle in the cockpit, seen through the
+// game's camera - it turns with a glance and sways with the steps as the cockpit does. (Flat, where the game has
+// it, it was the game's whole HUD again over a cockpit made to show it: found with a cockpit whose parts are all
+// on its glass.) The renderer lays the picture over the game's own after that. copy: the HUD's picture as it was
+// drawn, hud: the same for a shader. false: not done, the picture is as it was.
+bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D *copy, ID3D11ShaderResourceView *hud,
+               const float (*cam)[4], int nCam) {
+    // (how long the weapon list and the lance orders' menu are, a hint's band: read from the picture as for the
+    // headset - a monitor's part is as long as its list, and the rest of the list does not stay in the picture)
+    wideProbe(ctx, copy);
+    static GlassItem gi[MC_GLASSES];
+    static McRects rects;
+    static CrossPart part[MC_RECTS];
+    static CrossQuad quad[MC_RECTS];
+    vrHudParts(cam, nCam, rects, gi, MC_RECTS);
+    float cm[12], pv[4];
+    const bool seen = mw5FlatView(cm, pv); // (no cockpit drawn - the page of keys is up: the parts stay flat)
+    D3D11_TEXTURE2D_DESC d;
+    copy->GetDesc(&d);
+    // A part's place and width are the headset's, where the head turns to it: on a screen it is a small thing at
+    // the picture's edge. [vr] flat_glass: so many times as wide, and so many degrees higher, for all of them
+    // (read again every two seconds - it is set by eye, with the game running).
+    static float wider = 1.5f, higher = 4.0f;
+    static unsigned readFrame = ~0u;
+    if (readFrame == ~0u || g_frame - readFrame >= 240) {
+        const bool first = readFrame == ~0u;
+        readFrame = g_frame;
+        wchar_t t[64];
+        GetPrivateProfileStringW(L"vr", L"flat_glass", L"", t, 64, (g_dir + L"mw4vr.ini").c_str());
+        float a, b;
+        if (swscanf_s(t, L"%f %f", &a, &b) == 2 && a >= 0.25f && a <= 4 && fabsf(b) <= 30) {
+            if (!first && (a != wider || b != higher))
+                logf("hud: [vr] flat_glass read again - the glass's parts %.2f times as wide, %.1f degrees higher", a, b);
+            wider = a, higher = b;
+        }
+        if (first)
+            logf("hud: on the monitor the parts on the cockpit's glass are %.2f times as wide and %.1f degrees higher "
+                 "than in the headset ([vr] flat_glass)",
+                 wider, higher);
+    }
+    int np = 0, nq = 0;
+    for (int i = 0; i < rects.n; ++i) {
+        const float *r = rects.rc[i];
+        if (r[4] < MC_GLASS || !seen) {
+            part[np++] = {r[0], r[1], r[2], r[3], r[4] == MC_FAR_UP ? g_vr.twistDv : 0};
+            continue;
+        }
+        if (r[2] - r[0] < 0.005f || r[3] - r[1] < 0.005f) continue;
+        const bool solid = r[4] >= MC_GLASS_OPAQUE;
+        const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
+        float gp[3], gq[4];
+        mcGlassPose(it.right, it.up + higher, it.dist, gp, gq);
+        const float mu = mcGlassScale(it.width * wider, it.dist, it.base[2] - it.base[0]),
+                    mv = mu * (float)d.Height / (float)d.Width;
+        const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
+        CrossQuad &q = quad[nq];
+        bool ahead = true;
+        for (int k = 0; k < 4; ++k) {
+            // (the runtime's axes, z back, as the headset's layers have them -> the game's, z ahead)
+            const XrVector3f o = qrot(lq, XrVector3f{mu * ((k & 1 ? r[2] : r[0]) - 0.5f * (it.base[0] + it.base[2])),
+                                                     -mv * ((k & 2 ? r[3] : r[1]) - 0.5f * (it.base[1] + it.base[3])),
+                                                     0});
+            const float s[3] = {gp[0] + o.x, gp[1] + o.y, -(gp[2] + o.z)};
+            // (fixed: with the cross-hair, which stays where the game draws it - straight before the camera, not
+            // through the cockpit's place, which sways and turns with a glance)
+            static const float still[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+            const float *m = it.fixed ? still : cm;
+            const float x = m[0] * s[0] + m[1] * s[1] + m[2] * s[2] + m[3],
+                        y = m[4] * s[0] + m[5] * s[1] + m[6] * s[2] + m[7],
+                        z = m[8] * s[0] + m[9] * s[1] + m[10] * s[2] + m[11];
+            if (z < 0.05f) ahead = false; // (behind the head, a glance away from it: not in the picture)
+            q.p[k][0] = pv[0] * x + pv[2] * z, q.p[k][1] = pv[1] * y + pv[3] * z, q.p[k][2] = 0.5f * z, q.p[k][3] = z;
+        }
+        if (!ahead) continue;
+        q.uv[0] = r[0], q.uv[1] = r[1], q.uv[2] = r[2], q.uv[3] = r[3];
+        q.solid = solid;
+        ++nq;
+    }
+    return crossFlat(ctx, into, hud, part, np, quad, nq);
+}
+
 // The HUD's parts as layers fixed to the seat (core.h, mcHudRects, says which part of the picture goes where): the
 // middle far ahead, as wide as the game camera's view - a mark on a target lies on the target; the frame around
 // it (panels, radar) near and smaller; the cross-hair's part far, smaller about its own middle. A paused
@@ -3702,42 +3900,11 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
         const XrVector3f r = qrot(swq, l);
         return XrVector3f{r.x + swt.x, r.y + swt.y, r.z + swt.z};
     };
-    McHud h = {};
-    h.T = g_vr.hudTop, h.B = g_vr.hudBottom, h.L = g_vr.hudLeft, h.R = g_vr.hudRight, h.UR = 1;
-    for (int i = 0; i < end.nCam && i < MC_CAMS; ++i) memcpy(h.cam[h.nCam++], end.cam[i], sizeof h.cam[0]);
-    h.margin = g_vr.zoomWinMargin;
-    if (g_wideFrame != ~0u && g_frame - g_wideFrame <= 3) h.wide[0] = g_wideBand[0], h.wide[1] = g_wideBand[1];
-    // a cockpit of our own: its monitors show the near frame, its glass what no monitor shows; the rest stays, far
     static GlassItem gi[MC_GLASSES];
-    const int ng = mw5GlassItems(gi);
-    h.screens = mw5ScreensOn() || ng > 0;
-    if (h.screens) {
-        const float T = h.T;
-        h.nSpan = mw5ScreensOn() ? mw5TopSpans(T, h.span) : 0;
-        h.leftAlt = mw5ScreensOn() ? mw5LeftAltBottom(h.L) : 0;
-        mw5MonitorLists(h, T);
-        for (int g = 0; g < ng; ++g) {
-            float *r = gi[g].rc;
-            if (r[2] > h.UR)
-                r[2] = h.UR; // (a part's rectangle may reach past the picture's edge: the picture ends there)
-            memcpy(h.glass[h.nGlass++], r, sizeof h.glass[0]);
-            mcTopSpan(h.span, h.nSpan, r, T);
-            if (r[1] < T) {
-                if (r[3] > T + 0.01f && r[0] > 0.5f && r[0] < h.R) h.R = r[0];
-                if (r[3] > T + 0.01f && r[2] < 0.5f && r[2] > h.L) h.L = r[2];
-                h.leftAlt = mcLeftAlt(r, h.L, h.leftAlt);
-                h.rightAlt = mcRightAlt(r, h.R, h.rightAlt);
-            }
-        }
-        h.leftAlt = max(h.leftAlt, mw5LanceHold()); // (a menu just opened: mw5.h)
-    }
-    memcpy(h.twist, g_vr.twist, sizeof h.twist);
-    h.twistDv = g_vr.twistDv;
-    // (the page of keys lies in the far middle: nothing of that is moved or taken out while it is up - the torso
-    // mark's part, shown higher, took a piece out of the page's lower end)
-    if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
     static McRects rects;
-    mcHudRects(h, rects, (int)room);
+    vrHudParts(end.cam, end.nCam, rects, gi, (int)room);
+    const float glance = apiGlanceTaken(); // (about the upright axis; the runtime's axes: x right, y up, z back)
+    const XrQuaternionf glanceQ = {0, sinf(0.5f * glance), 0, cosf(0.5f * glance)};
     for (int i = 0; i < rects.n && n < room; ++i) {
         const float *r = rects.rc[i];
         const float u0 = r[0], v0 = r[1], u1 = r[2], v1 = r[3];
@@ -3746,40 +3913,67 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
             const bool solid = r[4] >= MC_GLASS_OPAQUE;
             const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
             float gp[3], gq[4];
-            mcGlassPose(it.right, it.up, it.dist, gp, gq);
-            const float mu = mcGlassScale(it.width, it.dist, it.base[2] - it.base[0]),
+            const float gd = it.fixed ? far_ : it.dist; // (fixed: with the cross-hair - state.h)
+            mcGlassPose(it.right, it.up, gd, gp, gq);
+            const float mu = mcGlassScale(it.width, gd, it.base[2] - it.base[0]),
                         mv = mu * (float)g_apiHudSc.h / (float)g_apiHudSc.w;
             const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};
             const XrVector3f off = qrot(lq, XrVector3f{mu * 0.5f * (u0 + u1 - it.base[0] - it.base[2]),
                                                        -mv * 0.5f * (v0 + v1 - it.base[1] - it.base[3]), 0});
-            quad(u0, v0, u1, v1, swayed(XrVector3f{gp[0] + off.x, gp[1] + off.y, gp[2] + off.z}), mu * (u1 - u0),
-                 mv * (v1 - v0), !solid);
-            hq[n - 1].pose.orientation = qmul(ref.orientation, sway ? qmul(swq, lq) : lq);
+            const XrVector3f at = {gp[0] + off.x, gp[1] + off.y, gp[2] + off.z};
+            quad(u0, v0, u1, v1, it.fixed ? at : swayed(at), mu * (u1 - u0), mv * (v1 - v0), !solid);
+            hq[n - 1].pose.orientation = qmul(ref.orientation, sway && !it.fixed ? qmul(swq, lq) : lq);
             continue;
         }
         const bool nearPart = r[4] == MC_NEAR || r[4] == MC_NEAR_OPAQUE;
         const bool opaque = r[4] == MC_NEAR_OPAQUE || r[4] == MC_FAR_OPAQUE; // (a small camera's window)
         const float D = nearPart ? g_vr.hudNear : far_, sc = nearPart ? g_vr.hudPanelScale : 1.0f;
         const float W = sc * 2 * D / p0, H = sc * 2 * D / p1;
-        XrVector3f local = {0.5f * W * ((u0 + u1) - 1), 0.5f * H * (1 - (v0 + v1)), -D};
-        if (nearPart) local.x += g_vr.panelX, local.y += g_vr.panelY;
-        // (the torso mark: with the cross-hair shown smaller, as much smaller and nearer to it - as on the mod's
-        // own way; otherwise higher, clear of the dashboard)
-        const bool twistSmall = r[4] == MC_FAR_UP && g_crossShown && g_crossSc != XR_NULL_HANDLE && !(g_fadeA > 0) &&
-                                g_vr.crossScale < 0.995f && g_apiHudSc.w && g_apiHudSc.h;
-        if (twistSmall) {
-            const float cu = ((float)g_crossX + 0.5f * (float)g_crossW) / (float)g_apiHudSc.w,
-                        cv = ((float)g_crossY + 0.5f * (float)g_crossH) / (float)g_apiHudSc.h;
-            const float cx = 0.5f * W * (2 * cu - 1), cy = 0.5f * H * (1 - 2 * cv);
-            local.x = cx + (local.x - cx) * g_vr.crossScale, local.y = cy + (local.y - cy) * g_vr.crossScale;
-        } else if (r[4] == MC_FAR_UP) {
-            local.y -= g_vr.twistDv * H;
+        // (aimed: where the game's glance looks - see below)
+        auto part = [&](float pu0, float pv0, float pu1, float pv1, bool aimed) {
+            if (n >= room) return;
+            XrVector3f local = {0.5f * W * ((pu0 + pu1) - 1), 0.5f * H * (1 - (pv0 + pv1)), -D};
+            if (nearPart) local.x += g_vr.panelX, local.y += g_vr.panelY;
+            // (the torso mark: with the cross-hair shown smaller, as much smaller and nearer to it - as on the mod's
+            // own way; otherwise higher, clear of the dashboard)
+            const bool twistSmall = r[4] == MC_FAR_UP && g_crossShown && g_crossSc != XR_NULL_HANDLE &&
+                                    !(g_fadeA > 0) && g_vr.crossScale < 0.995f && g_apiHudSc.w && g_apiHudSc.h;
+            if (twistSmall) {
+                const float cu = ((float)g_crossX + 0.5f * (float)g_crossW) / (float)g_apiHudSc.w,
+                            cv = ((float)g_crossY + 0.5f * (float)g_crossH) / (float)g_apiHudSc.h;
+                const float cx = 0.5f * W * (2 * cu - 1), cy = 0.5f * H * (1 - 2 * cv);
+                local.x = cx + (local.x - cx) * g_vr.crossScale, local.y = cy + (local.y - cy) * g_vr.crossScale;
+            } else if (r[4] == MC_FAR_UP) {
+                local.y -= g_vr.twistDv * H;
+            }
+            const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
+                                 : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
+                                                                    : 1.0f;
+            if (aimed) local = qrot(glanceQ, local);
+            quad(pu0, pv0, pu1, pv1, nearPart ? swayed(local) : local, W * (pu1 - pu0) * shrink,
+                 H * (pv1 - pv0) * shrink, !opaque);
+            if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
+            if (aimed) hq[n - 1].pose.orientation = qmul(ref.orientation, glanceQ);
+        };
+        // A glance of the game's to a side is taken out of the eyes (api.cpp): the pilot looks there himself. The
+        // game aims there, and drew the cross-hair and the marks on targets for its turned camera: the far middle
+        // lies where that camera looks - seen when the pilot looks there, and each mark on its target. What is
+        // read rather than aimed with stays ahead: the top strip, the side columns, a hint's band. With monitors
+        // the middle and the columns are one part, right across the picture: for a glance the middle is cut out
+        // of it. (Left whole and ahead, the cross-hair stayed there, and only the torso mark went to the side.)
+        const bool turned = !nearPart && glance != 0;
+        const float mid[4] = {g_vr.hudLeft, g_vr.hudTop, g_vr.hudRight, g_vr.hudBottom};
+        const bool band = g_wideFrame != ~0u && g_frame - g_wideFrame <= 3 && v0 == g_wideBand[0] && v1 == g_wideBand[1];
+        if (turned && r[4] == MC_FAR && !band && mcMeet(mid, u0, v0, u1, v1)) {
+            McRects around;
+            around.n = 0;
+            mcAddCut(around, mid, u0, v0, u1, v1, MC_FAR);
+            for (int k = 0; k < around.n; ++k)
+                part(around.rc[k][0], around.rc[k][1], around.rc[k][2], around.rc[k][3], false);
+            part(fmaxf(u0, mid[0]), fmaxf(v0, mid[1]), fminf(u1, mid[2]), fminf(v1, mid[3]), true);
+        } else {
+            part(u0, v0, u1, v1, turned && r[4] != MC_FAR);
         }
-        const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
-                             : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
-                                                                : 1.0f;
-        quad(u0, v0, u1, v1, nearPart ? swayed(local) : local, W * (u1 - u0) * shrink, H * (v1 - v0) * shrink, !opaque);
-        if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
     }
     return n;
 }
@@ -3882,8 +4076,13 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                                 u1 = (float)(g_crossX + g_crossW) / g_apiHudSc.w,
                                 v1 = (float)(g_crossY + g_crossH) / g_apiHudSc.h;
                     const float W = 2 * far_ / end.p00, H = 2 * far_ / end.p11;
-                    const XrVector3f wpos = qrot(g_vr.ref.orientation, XrVector3f{0.5f * W * ((u0 + u1) - 1),
-                                                                                  0.5f * H * (1 - (v0 + v1)), -far_});
+                    // (with a glance of the game's it lies where the glance looks, as the far middle does -
+                    // vrApiHud: its own layer stayed ahead, and the pilot looking to the arm's side had none)
+                    const float glance = apiGlanceTaken();
+                    const XrQuaternionf glanceQ = {0, sinf(0.5f * glance), 0, cosf(0.5f * glance)};
+                    const XrVector3f wpos =
+                        qrot(g_vr.ref.orientation, qrot(glanceQ, XrVector3f{0.5f * W * ((u0 + u1) - 1),
+                                                                             0.5f * H * (1 - (v0 + v1)), -far_}));
                     XrCompositionLayerQuad &cq = hq[n];
                     cq = {XR_TYPE_COMPOSITION_LAYER_QUAD};
                     cq.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -3891,7 +4090,7 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                     cq.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                     cq.subImage.swapchain = g_crossSc;
                     cq.subImage.imageRect.extent = {(int32_t)g_crossW, (int32_t)g_crossH};
-                    cq.pose.orientation = g_vr.ref.orientation;
+                    cq.pose.orientation = qmul(g_vr.ref.orientation, glanceQ);
                     cq.pose.position = {g_vr.ref.position.x + wpos.x, g_vr.ref.position.y + wpos.y,
                                         g_vr.ref.position.z + wpos.z};
                     cq.size = {W * (u1 - u0) * g_vr.crossScale, H * (v1 - v0) * g_vr.crossScale};

@@ -13,6 +13,13 @@
 #include "mod.h"
 
 bool g_apiMode, g_apiPaused, g_apiMenu;
+bool g_flat;
+// On the monitor the HUD is drawn into a picture of ours, as for the headset: the cockpit's monitors show their
+// parts of it. Without eyes the renderer still lays its own picture of the HUD over the game's (found by trial:
+// HUD_BEGIN lends that picture, empty; HUD_DONE ours, a copy of it): the monitors' parts are taken out of that
+// one at HUD_DONE (vrFlatHud) - else every part showed a second time, flat over the dashboard.
+static bool g_flatHud;             // this frame's HUD goes into our picture too (the renderer took the target)
+static ID3D11Texture2D *g_flatOwn; // the renderer's own picture of the HUD, as HUD_BEGIN lent it (held for the frame)
 static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
@@ -20,6 +27,33 @@ static bool g_apiFar;        // the host has SetFarDistance (the extended interf
 // Fields the extended interface appended to the frame's information: an older host's structure ends before them.
 #define API_HAS(info, field) ((info)->size >= offsetof(MW4FrameInfo, field) + sizeof((info)->field))
 // what WORLD_DONE told for the left eye in this frame
+// A glance to the side (the game's keys) turns the camera in the cockpit. turn: the cockpit's turn against the
+// camera about its upright axis (3x3) - its pose against the camera, less what it is looking straight ahead
+// (found by trial: x mirrored, else none). The game pans into a glance over some frames: the turn is taken anew in
+// every frame (held until it was some degrees off, the cockpit went round in jumps under a world that panned
+// smoothly). rest: the pose without that turn (3x4) - what is left for the sway. Returns the turn, radians.
+// In the headset the pilot looks to the side himself: a glance of the game's is taken out of the eyes (the world
+// and the cockpit stay where they are, the arm alone turns out). Until v13.3 the world went round under a cockpit
+// that got the turn through the sway, the wrong way round, and the turned arm pointed backwards.
+static float g_apiYawUsed; // the glance taken out of the eyes in this frame (radians, the pose's sign)
+float apiGlanceTaken() { return g_flat ? 0 : g_apiYawUsed; }
+static float g_apiYawEl;   // the eye's own turn as read at the frame's beginning (the element's sign)
+static float g_apiYawPose; // the glance the cockpit's pose told in the frame before
+static int g_apiYawSign = 1; // the element's sign against the pose's (as found with MekPak 3.1c; checked at a glance)
+static float apiGlance(const MW4FrameInfo *info, float *turn, float *rest) {
+    const float *v = info->mainCamera.view;
+    const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
+    float rel[12];
+    mcMul34(view, info->cockpitToWorld, rel);
+    const float q[9] = {-rel[0], rel[1], rel[2], -rel[4], rel[5], rel[6], -rel[8], rel[9], rel[10]};
+    const float yaw = atan2f(q[2], q[8]), cy = cosf(yaw), sy = sinf(yaw);
+    const float about[9] = {cy, 0, sy, 0, 1, 0, -sy, 0, cy};
+    memcpy(turn, about, sizeof about);
+    for (int i = 0; i < 3; ++i) // turn^T rel
+        for (int c = 0; c < 4; ++c)
+            rest[i * 4 + c] = turn[i] * rel[c] + turn[3 + i] * rel[4 + c] + turn[6 + i] * rel[8 + c];
+    return yaw;
+}
 static bool g_apiCkKnown, g_apiCkView; // the host tells whether the camera sits in the cockpit; it does
 static LONGLONG g_apiT;                // when the part of the frame that is being timed began (perf.cpp)
 // The game camera's projection as the frame began: what the HUD's picture spans. (At the frame's end the camera
@@ -87,10 +121,68 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
     } else {
         base00 = base11 = 0;
     }
+    // (the game's own mech is kept out of a glance's picture before the scene is walked - arms.cpp: done at the
+    // cockpit's draw, the game's arm stood in the glance's first picture, a jerk of the arm)
+    armsFrameBegin();
+    if (g_flat) { // on the monitor: no eyes are told - the renderer draws its one picture as ever
+        vrApiInit(info->device, info->context);
+        g_apiCkKnown = g_apiCkView = false;
+        if (mw5Active() && g_api->SetCockpitVisible) g_api->SetCockpitVisible(0);
+        // (a battle's HUD and its paused menu: a film stays the game's)
+        g_flatHud = false;
+        if ((info->screen == MW4_BATTLE || info->screen == MW4_PAUSED) && g_api->SetHudTarget) {
+            ID3D11Texture2D *target = apiHudTarget(info, 0);
+            g_flatHud = target && g_api->SetHudTarget(target);
+            static int told = -1;
+            if (target && told != (int)g_flatHud) {
+                told = g_flatHud;
+                logf("api: frame %u: on the monitor - a picture of ours for the HUD: %s", g_frame,
+                     g_flatHud ? "taken" : "NOT TAKEN, the game draws its HUD itself");
+            }
+        }
+        return;
+    }
     if (!vrApiInit(info->device, info->context)) return;
-    vrApiCamera(info->cameraValid ? info->mainCamera.view : nullptr); // (for [vr] world_turn)
+    // The game's glance, as it is now: the eye's own turn, exact and of this frame (the cockpit's pose tells it a
+    // frame late, and with the sway's turn in it - the world would sway). Before it is known which side its sign
+    // is: the pose's of the frame before.
+    const bool seat = g_apiCkKnown && g_apiCkView; // (as the frame before told)
+    float el = 0;
+    // (the glance alone: with the steps the eye turns a degree to and fro, and that stays the camera's - taken out
+    // too, the cross-hair and the pilot's head swayed against the world. core.h, mcGlanceStep, tells them apart.)
+    static McGlance glance;
+    static LONGLONG glanceAt;
+    const LONGLONG tNow = perfNow();
+    const float dt = glanceAt ? fminf(fmaxf((float)((double)(tNow - glanceAt) / (double)perfFreq()), 0.002f), 0.1f) : 0.01f;
+    glanceAt = tNow;
+    if (seat && armsEyeYaw(&el)) {
+        g_apiYawEl = mcGlanceStep(glance, el, dt);
+    } else {
+        g_apiYawEl = 0;
+        glance = McGlance{}; // (seen from outside, no mech: begun anew in the seat)
+    }
+    g_apiYawUsed = !seat ? 0 : g_apiYawSign ? (float)g_apiYawSign * g_apiYawEl : fabsf(g_apiYawPose) > 0.05f ? g_apiYawPose : 0;
+    // (the interface's axes: x right, y up, -z ahead - the pose's turn with z the other way round)
+    const float gc = cosf(g_apiYawUsed), gs = sinf(g_apiYawUsed);
+    const float G[9] = {gc, 0, -gs, 0, 1, 0, gs, 0, gc};
+    float base[16];
+    if (info->cameraValid) { // the camera without the glance: G^T view
+        memcpy(base, info->mainCamera.view, sizeof base);
+        for (int c = 0; c < 4; ++c)
+            for (int i = 0; i < 3; ++i)
+                base[i * 4 + c] = G[i] * info->mainCamera.view[c] + G[3 + i] * info->mainCamera.view[4 + c] +
+                                  G[6 + i] * info->mainCamera.view[8 + c];
+    }
+    vrApiCamera(info->cameraValid ? base : nullptr); // (for [vr] world_turn)
     MW4Eye eyes[2] = {};
     if (vrApiBegin(eyes, info->cameraValid != 0) != 2) return;
+    for (int e = 0; e < 2 && g_apiYawUsed != 0; ++e) { // the eye against the camera as it is, glance and all: G eye
+        float m[12];
+        memcpy(m, eyes[e].fromCamera, sizeof m);
+        for (int i = 0; i < 3; ++i)
+            for (int c = 0; c < 4; ++c)
+                eyes[e].fromCamera[i * 4 + c] = G[i * 3] * m[c] + G[i * 3 + 1] * m[4 + c] + G[i * 3 + 2] * m[8 + c];
+    }
     static unsigned refused;
     if (!g_api->SetEyes(eyes, 2) && refused++ < 8) logf("api: frame %u: the renderer did not take the eyes", g_frame);
     // Nothing is drawn beyond the fog: the far plane where the map's fog is whole, as the mod's own way has it
@@ -131,6 +223,7 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
 // The HUD's picture is lent for HUD_DONE alone: a copy of our own is kept for the frame's end.
 static ID3D11Texture2D *g_apiHud;
 static ID3D11RenderTargetView *g_apiHudRtv; // (the chosen part's frame is drawn into the copy)
+static ID3D11ShaderResourceView *g_apiHudSrv; // (on the monitor: laid into the game's picture)
 static bool g_apiHudNow;                    // this frame has one
 static void apiHudKeep(const MW4FrameInfo *info) {
     if (!info->colour || !info->device || !info->context) return;
@@ -140,6 +233,8 @@ static void apiHudKeep(const MW4FrameInfo *info) {
     if (!g_apiHud || have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) {
         if (g_apiHudRtv) g_apiHudRtv->Release();
         g_apiHudRtv = nullptr;
+        if (g_apiHudSrv) g_apiHudSrv->Release();
+        g_apiHudSrv = nullptr;
         if (g_apiHud) g_apiHud->Release();
         g_apiHud = nullptr;
         D3D11_TEXTURE2D_DESC n = d;
@@ -147,6 +242,8 @@ static void apiHudKeep(const MW4FrameInfo *info) {
         n.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, n.CPUAccessFlags = 0, n.MiscFlags = 0;
         if (FAILED(info->device->CreateTexture2D(&n, nullptr, &g_apiHud)) || !g_apiHud) return;
         if (FAILED(info->device->CreateRenderTargetView(g_apiHud, nullptr, &g_apiHudRtv))) g_apiHudRtv = nullptr;
+        if (g_flat && FAILED(info->device->CreateShaderResourceView(g_apiHud, nullptr, &g_apiHudSrv)))
+            g_apiHudSrv = nullptr;
         logf("api: the HUD's picture is %u x %u, format %d (separate: %d)", d.Width, d.Height, (int)d.Format,
              info->hudSeparate);
     }
@@ -232,7 +329,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         info->colour->GetDesc(&dd);
         g_apiDeskW = dd.Width, g_apiDeskH = dd.Height;
     }
-    const bool battle = stereo && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
+    const bool battle = (stereo || g_flat) && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
     // A screen opened from the paused battle's menu (the options) comes as the HUD's picture too, in a shape of its
     // own; the test's record tells it from the menu by that.
     static UINT battleW, battleH;
@@ -368,6 +465,35 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         }
         g_apiT = perfNow();
         g_perfEye = 0;
+    } else if (phase == MW4_WORLD_DONE && g_flat) {
+        // On the monitor: the world's one picture is whole - our cockpit into it, where the game has its own (not
+        // seen from outside, not in a small camera's window).
+        const bool known = API_HAS(info, cockpitPoseValid);
+        if (known) g_apiCkKnown = true, g_apiCkView = info->cockpitView != 0;
+        static unsigned told, drawnFrame = ~0u;
+        if (told < 12 && info->screen >= MW4_BATTLE) {
+            ++told;
+            logf("api: frame %u: on the monitor - the world is done: eye %d, stereo %d, screen %d, small camera %d, "
+                 "picture %u x %u, colour view %s, depth view %s, camera %s, cockpit in the view: %s",
+                 g_frame, eye, info->stereo, (int)info->screen, info->smallCamera, info->width, info->height,
+                 info->colourRtv ? "yes" : "NO", info->depthDsv ? "yes" : "NO", info->cameraValid ? "valid" : "NOT VALID",
+                 !known ? "not told" : info->cockpitView ? "yes" : "no");
+        }
+        // A glance to the side (the game's keys) turns the camera in the cockpit: ours turns as the game's does
+        // (apiGlance).
+        // The cockpit sways with the mech's steps as in the headset (sway.cpp): its pose against the camera, the
+        // glance taken out of it, is told every frame. (Not told at first: our cockpit stood still while the
+        // game's own swayed.)
+        static float turn[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (known && info->cockpitPoseValid && info->cameraValid) {
+            float rest[12];
+            apiGlance(info, turn, rest);
+            if (!info->smallCamera) swayPoseTold(rest);
+        }
+        if (!info->smallCamera && drawnFrame != info->frame && (!known || info->cockpitView)) {
+            drawnFrame = info->frame;
+            mw5DrawFlat(info->context, info, turn);
+        }
     } else if (phase == MW4_WORLD_DONE) {
         const bool known = API_HAS(info, cockpitPoseValid);
         if (eye == 0 && known) {
@@ -384,11 +510,34 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         // the cockpit against the game's camera: what our cockpit and the arms sway by (sway.cpp). The camera's view
         // looks along -z; the mod's along +z.
         if (eye == 0 && known && info->cockpitPoseValid && info->cameraValid) {
+            // (the glance taken out of the eyes at the frame's beginning is taken out here too: the cockpit against
+            // the camera the eyes were told against)
+            float turn[9], rest[12];
+            const float poseYaw = apiGlance(info, turn, rest);
+            const float cy = cosf(g_apiYawUsed), sy = sinf(g_apiYawUsed);
+            const float used[9] = {cy, 0, sy, 0, 1, 0, -sy, 0, cy};
             const float *v = info->mainCamera.view;
             const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
-            float rel[12];
+            float rel[12], out[12];
             mcMul34(view, info->cockpitToWorld, rel);
-            swayPoseTold(rel);
+            for (int i = 0; i < 3; ++i) // used^T rel
+                for (int c = 0; c < 4; ++c)
+                    out[i * 4 + c] = used[i] * rel[c] + used[3 + i] * rel[4 + c] + used[6 + i] * rel[8 + c];
+            swayPoseTold(out);
+            // which side the eye's own turn is to (arms.cpp tells it in the element's sign): found once, when both
+            // tell a turn of some size
+            g_apiYawPose = info->cockpitView ? poseYaw : 0;
+            if (info->cockpitView && fabsf(poseYaw) > 0.3f && fabsf(g_apiYawEl) > 0.3f) {
+                const int sgn = (poseYaw > 0) == (g_apiYawEl > 0) ? 1 : -1;
+                if (sgn != g_apiYawSign)
+                    logf("api: frame %u: a glance to the side - the eye's own turn (%.0f degrees) is the camera's "
+                         "(%.0f degrees)%s; in the headset it is taken out of the eyes: the pilot looks there himself, "
+                         "the arm alone turns out",
+                         g_frame, g_apiYawEl * 57.2958f, poseYaw * 57.2958f, sgn > 0 ? "" : " the other way round");
+                g_apiYawSign = sgn;
+            }
+        } else if (eye == 0) {
+            g_apiYawPose = 0;
         }
         // the sun: towards it in the camera's space (the mod's: +z ahead), and how much of the light is its own
         if (eye == 0 && API_HAS(info, ambientColour) && info->environmentValid && info->cameraValid) {
@@ -483,8 +632,43 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
     } else if (phase == MW4_SMALL_CAMERA_BEGIN) {
         const float *r = info->smallRect;
         if (g_apiCamN < 4 && r[2] > r[0] && r[3] > r[1]) memcpy(g_apiCam[g_apiCamN++], r, sizeof g_apiCam[0]);
+    } else if (phase == MW4_HUD_BEGIN) {
+        if (g_flat) {
+            if (g_flatOwn) g_flatOwn->Release();
+            g_flatOwn = g_flatHud && info->colour != g_apiHudTarget ? info->colour : nullptr;
+            if (g_flatOwn) g_flatOwn->AddRef();
+        }
     } else if (phase == MW4_HUD_DONE) {
-        apiHudKeep(info);
+        // (on the monitor the picture is the HUD's alone only where our target was taken: else it is the game's
+        // whole picture, and the monitors would show the world)
+        if (!g_flat || g_flatHud) apiHudKeep(info);
+        // The renderer lays the picture over the game's itself after this: what the cockpit's monitors show is
+        // taken out of it here (the copy keeps it for them). Seen from outside, without monitors: all of it stays.
+        const bool ours = g_flat && g_flatHud && g_apiHudNow && g_apiHudSrv && g_flatOwn && info->colour == g_apiHudTarget;
+        // (a cockpit without monitors may still have parts on its glass)
+        static GlassItem glass[MC_GLASSES];
+        const bool seat = (mw5ScreensOn() || mw5GlassItems(glass) > 0) && (!g_apiCkKnown || g_apiCkView);
+        // (the menu alone only where the HUD is on the monitors: else the game's picture is right as it is)
+        if (ours && vrFlatMenu(info->context, seat ? g_flatOwn : nullptr, g_apiHud, info->screen == MW4_PAUSED)) {
+            static bool told;
+            if (!told) logf("api: frame %u: on the monitor - a paused battle's menu alone, without the HUD under it", g_frame);
+            told = true;
+        } else if (ours && seat && info->screen == MW4_BATTLE) {
+            const bool ok = vrFlatHud(info->context, g_flatOwn, g_apiHud, g_apiHudSrv, g_apiCamN ? g_apiCam : g_apiCamWas,
+                                      g_apiCamN ? g_apiCamN : g_apiCamWasN);
+            static int told = -1;
+            if (told != (int)ok) {
+                told = ok;
+                logf("api: frame %u: on the monitor - what the cockpit's monitors show %s the HUD's picture", g_frame,
+                     ok ? "is taken out of" : "could NOT be taken out of");
+            }
+        } else if (g_flat && g_flatHud && info->colour != g_apiHudTarget) {
+            static bool told;
+            if (!told) logf("api: frame %u: on the monitor - the HUD's picture is not the target of ours", g_frame);
+            told = true;
+        }
+        if (g_flatOwn) g_flatOwn->Release();
+        g_flatOwn = nullptr;
     } else if (phase == MW4_BEFORE_PRESENT) {
         apiFrameEnd(info);
     }
@@ -514,6 +698,7 @@ bool apiProbe() {
     }
     g_api = a;
     g_apiMode = true;
+    g_flat = GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str()) == 2;
     g_apiFar = a->size >= offsetof(MW4HookApi, SetFarDistance) + sizeof a->SetFarDistance && a->SetFarDistance;
     g_apiFog = GetPrivateProfileIntW(L"vr", L"fog_cull", 1, ini.c_str()) != 0;
     g_apiHold = GetPrivateProfileIntW(L"vr", L"load_hold", 1, ini.c_str()) != 0;

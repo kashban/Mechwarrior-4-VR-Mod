@@ -1757,6 +1757,142 @@ static void testAltBottom() {
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
 }
 
+static void testGlanceOnly() {
+    const float deg = 0.01745329252f, q = 1.5707963f, dt = 1.0f / 97;
+    McGlance s = {};
+    CHECK(mcGlanceStep(s, 0.0f, dt) == 0.0f && s.has && s.prev == 0.0f); // the first: none
+    // standing in the steps: a degree to and fro, once a second - no glance
+    for (int i = 1; i <= 200; ++i) CHECK(mcGlanceStep(s, sinf(6.2832f * (float)i * dt) * deg, dt) == 0.0f);
+    // a glance: a degree and a half a frame for 60 frames, the steps' turn on top - taken step by step as it comes
+    float el = s.prev, g = 0;
+    for (int i = 1; i <= 60; ++i) {
+        const float was = el, gWas = g;
+        el = -1.5f * deg * (float)i + sinf(6.2832f * (float)(200 + i) * dt) * deg;
+        g = mcGlanceStep(s, el, dt);
+        NEAR(g - gWas, el - was); // (no step of its own in it)
+    }
+    CHECK(fabsf(g + q) < 2.1f * deg && g != -q); // what the steps added in the pan is still in it
+    // ... and goes out of it standing, slowly: two degrees a second
+    const float off = g + q;
+    float g1 = mcGlanceStep(s, el, dt);
+    NEAR(fabsf(g1 - g), MC_GLANCE_EASE * dt);
+    CHECK(fabsf(g1 + q) < fabsf(off));
+    for (int i = 0; i < 97; ++i) g1 = mcGlanceStep(s, el + 0.2f * deg * sinf((float)i * 0.1f), dt);
+    CHECK(g1 == -q); // (and stays there, the steps' turn left out)
+    for (int i = 0; i < 20; ++i) CHECK(mcGlanceStep(s, el + sinf((float)i * 0.05f) * 0.5f * deg, dt) == -q);
+    // back: the same the other way
+    for (int i = 1; i <= 60; ++i) el += 1.5f * deg, g = mcGlanceStep(s, el, dt);
+    CHECK(fabsf(g) < 1.6f * deg);
+    for (int i = 0; i < 200; ++i) g = mcGlanceStep(s, el, dt);
+    CHECK(g == 0.0f);
+    // the first call in a glance, or in its pan
+    McGlance a = {}, b = {}, c = {}, e = {};
+    NEAR(mcGlanceStep(a, 89.0f * deg, dt), q);
+    NEAR(mcGlanceStep(b, -91.0f * deg, dt), -q);
+    NEAR(mcGlanceStep(c, 40.0f * deg, dt), 40.0f * deg);
+    CHECK(mcGlanceStep(e, 2.99f * deg, dt) == 0.0f);
+    McGlance f = {};
+    NEAR(mcGlanceStep(f, 3.01f * deg, dt), 3.01f * deg); // (from three degrees on: a pan)
+    McGlance f2 = {}, f3 = {};
+    CHECK(mcGlanceStep(f2, MC_GLANCE_NEAR, dt) == MC_GLANCE_NEAR); // (the edge itself: a pan)
+    NEAR(mcGlanceStep(f3, q - 0.2f, dt), q - 0.2f);                // (short of a quarter turn by more: a pan too)
+    // what is a pan: faster than MC_GLANCE_PAN (0.7 a second: at a tenth of a second, 0.07 a call)
+    McGlance h = {};
+    mcGlanceStep(h, 0.5f, 0.1f); // (in a pan, far from a quarter turn: nothing eased)
+    CHECK(mcGlanceStep(h, 0.5f + 0.0699f, 0.1f) == 0.5f && h.prev == 0.5f + 0.0699f); // slower: the steps'
+    NEAR(mcGlanceStep(h, h.prev + 0.0701f, 0.1f), 0.5701f);                            // faster: taken
+    NEAR(mcGlanceStep(h, h.prev - 0.0701f, 0.1f), 0.5f);                               // (to either side)
+    CHECK(mcGlanceStep(h, h.prev - 0.0699f, 0.1f) == h.g && fabsf(h.g - 0.5f) < 1e-6f);
+    McGlance k = {};
+    k.has = true, k.prev = 0, k.g = 0;
+    CHECK(mcGlanceStep(k, 0.07f, 0.1f) == 0.0f); // (the edge itself: not faster)
+    // the easing: only within MC_GLANCE_NEAR of a quarter turn's multiple, never past it, to either side
+    McGlance m = {};
+    m.has = true, m.prev = 1.0f, m.g = q + 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q + 0.052f - 0.0035f);
+    m.g = q - 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q - 0.052f + 0.0035f);
+    m.g = q + 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q + 0.053f); // (too far: a pan that stopped half-way stays)
+    m.g = q - 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q - 0.053f);
+    m.g = MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == MC_GLANCE_NEAR); // (the edge itself: stays)
+    m.g = -MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -MC_GLANCE_NEAR);
+    m.g = q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q); // (the last of it: to the multiple, not past)
+    m.g = q - 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q);
+    m.g = -q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -q);
+    m.g = 2 * q + 0.03f;
+    NEAR(mcGlanceStep(m, 1.0f, 1.0f), 2 * q); // (a second: 0.035, more than was left)
+    // no time told: every change is taken (nothing is held back, nothing eased)
+    McGlance z = {};
+    z.has = true, z.prev = 0.1f, z.g = 0.01f;
+    NEAR(mcGlanceStep(z, 0.1001f, 0.0f), 0.0101f);
+    CHECK(mcGlanceStep(z, 0.1001f, 0.0f) == z.g && fabsf(z.g - 0.0101f) < 1e-6f);
+}
+static void testRadarAlone() {
+    const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
+    float a = -1, b = -1;
+    CHECK(mcRadarAlone(strip, 16.0f / 9.0f, &a, &b)); // a screen's picture: the radar alone, a square about 0.5
+    NEAR(a, 0.5f - 0.061875f);
+    NEAR(b, 0.5f + 0.061875f);
+    NEAR((b - a) * 16.0f / 9.0f, strip[3] - strip[1]); // as wide as high, in the picture's points
+    a = b = -1;
+    CHECK(mcRadarAlone(strip, 1.0f, &a, &b)); // the headset's square picture: the radar's square is wider in it
+    NEAR(a, 0.39f);
+    NEAR(b, 0.61f);
+    a = b = -1;
+    CHECK(!mcRadarAlone(strip, 0.89f, &a, &b) && a == strip[0] && b == strip[2]); // much higher than wide: one thing
+    CHECK(mcRadarAlone(strip, 0.9f, &a, &b)); // from here on
+    NEAR(a, 0.5f - 0.11f / 0.9f);
+    NEAR(b, 0.5f + 0.11f / 0.9f);
+    // the bars' parts: in a wide picture up to the square, in a square one into it (the bars stand on the rim)
+    float h = -1, s = -1, cut = -1;
+    mcRadarBars(0.44f, 0.56f, 16.0f / 9.0f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    cut = -1;
+    mcRadarBars(0.44f, 0.56f, 1.4f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    mcRadarBars(0.39f, 0.61f, 1.0f, &h, &s, &cut);
+    NEAR(h, 0.426f);
+    NEAR(s, 0.600f);
+    NEAR(cut, 0.265f); // the strip's top, where the radar's rim and numbers are, is left out
+    mcRadarBars(0.4f, 0.6f, 1.25f, &h, &s, &cut); // narrower than wide: by as much less of the width as it is wider
+    NEAR(h, 0.4f + 0.0288f);
+    NEAR(s, 0.6f - 0.008f);
+    cut = -1;
+    mcRadarBars(0.4f, 0.6f, 1.39f, &h, &s, &cut);
+    CHECK(h > 0.4f && s < 0.6f);
+    NEAR(cut, 0.265f);
+    CHECK(!mcRadarAlone(strip, 0.0f, &a, &b) && !mcRadarAlone(strip, NAN, &a, &b)); // no picture yet
+    CHECK(a == strip[0] && b == strip[2]);
+    const float flat[4] = {0.3f, 0.9f, 0.7f, 0.9f}, up[4] = {0.3f, 0.9f, 0.7f, 0.8f};
+    CHECK(!mcRadarAlone(flat, 2.0f, &a, &b) && !mcRadarAlone(up, 2.0f, &a, &b)); // no strip
+    CHECK(a == 0.3f && b == 0.7f);
+    // a strip the square fills (but for less than a hundredth on a side): nothing to part
+    const float tightL[4] = {0.395f, 0.8f, 0.9f, 1.0f}, tightR[4] = {0.1f, 0.8f, 0.605f, 1.0f};
+    a = b = -1;
+    CHECK(mcRadarAlone(tightL, 2.0f, &a, &b)); // half 0.05: 0.45 lies inside 0.395
+    NEAR(a, 0.45f);
+    NEAR(b, 0.55f);
+    const float edgeL[4] = {0.445f, 0.8f, 0.9f, 1.0f}, edgeR[4] = {0.1f, 0.8f, 0.555f, 1.0f};
+    CHECK(!mcRadarAlone(edgeL, 2.0f, &a, &b) && a == 0.445f && b == 0.9f);  // 0.45 is not 0.01 inside 0.445
+    CHECK(!mcRadarAlone(edgeR, 2.0f, &a, &b) && a == 0.1f && b == 0.555f); // nor 0.55 inside 0.555
+    CHECK(mcRadarAlone(tightR, 2.0f, &a, &b) && nearly(a, 0.45f) && nearly(b, 0.55f));
+    // exactly a hundredth left on a side is not enough (half 0.0625: the square is 0.4375..0.5625, to the bit)
+    float l = 0.4375f - 0.01f, r = 0.5625f + 0.01f;
+    for (int i = 0; i < 8 && l + 0.01f != 0.4375f; ++i) l = nextafterf(l, l + 0.01f < 0.4375f ? 1.0f : 0.0f);
+    for (int i = 0; i < 8 && r - 0.01f != 0.5625f; ++i) r = nextafterf(r, r - 0.01f < 0.5625f ? 1.0f : 0.0f);
+    CHECK(l + 0.01f == 0.4375f && r - 0.01f == 0.5625f);
+    const float justL[4] = {l, 0.5f, 0.9f, 0.75f}, justR[4] = {0.1f, 0.5f, r, 0.75f};
+    CHECK(!mcRadarAlone(justL, 2.0f, &a, &b) && a == l && b == 0.9f);
+    CHECK(!mcRadarAlone(justR, 2.0f, &a, &b) && a == 0.1f && b == r);
+}
+
 static void testListBottom() {
     // the weapon list on a monitor: the part as it comes ends where the list drawn ends
     const float def[4] = {0.716f, 0, 1.0f, 0.124f}, hand[4] = {0.716f, 0, 1.0f, 0.224f};
@@ -2696,7 +2832,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();

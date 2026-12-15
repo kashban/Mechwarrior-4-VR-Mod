@@ -69,6 +69,9 @@ extern volatile bool g_menuMode;
 struct GlassItem {
     float rc[4], base[4];
     float right, up, width, dist;
+    // with the cross-hair, not with the cockpit: as far away as the far HUD, and it does not sway with the steps
+    // (heat and speed stand beside the cross-hair - two things that near, one swaying and one not, irritate)
+    bool fixed;
 };
 extern bool g_renderOverride;        // the game renders larger than its window ([vr] render_height)
 extern void *volatile g_foreignDev;  // the VR runtime's device (shares the vtable with the game's)

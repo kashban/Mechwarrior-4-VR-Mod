@@ -517,6 +517,63 @@ static inline float mcListBottom(const float *r, const float *def, float found, 
     if (!mcRectIs(r, def) || !(found > 0)) return r[3];
     return fminf(fmaxf(found, 0.5f * (def[1] + def[3]) + 0.01f), most);
 }
+// The radar's strip of the HUD image (u0 v0 u1 v1; the picture is `aspect` times as wide as high): heat and coolant
+// left of the radar, the speed right of it. The radar itself is round, as high as the strip, in the picture's
+// middle. A monitor that shows the whole strip shows the radar small (in a screen's wide picture at a third of its
+// width): the strip is three parts - the radar alone (u0..u1 of it, the square about u = 0.5), and what is left of
+// the strip on either side. false: one thing (u0, u1: the strip's) - no picture yet, or one much higher than wide.
+static const float MC_RADAR_WIDE = 1.4f, MC_RADAR_MIN = 0.9f;
+static inline bool mcRadarAlone(const float *strip, float aspect, float *u0, float *u1) {
+    *u0 = strip[0], *u1 = strip[2];
+    if (!(aspect >= MC_RADAR_MIN) || !(strip[3] > strip[1])) return false;
+    const float half = 0.5f * (strip[3] - strip[1]) / aspect;
+    if (!(0.5f - half > strip[0] + 0.01f && 0.5f + half < strip[2] - 0.01f)) return false; // (nothing left beside it)
+    *u0 = 0.5f - half, *u1 = 0.5f + half;
+    return true;
+}
+// Where the bars' parts end beside the radar's square u0..u1. In a wide picture (a screen's, from MC_RADAR_WIDE on)
+// the bars stand far out: heat and coolant end where the square begins, the speed begins where it ends. In a
+// picture about as wide as high (the headset's) the bars stand on the radar's rim, inside the square: their parts
+// reach into it - by 0.036 and 0.010 of a square picture's width, as measured there - and the radar's monitor
+// shows the bars on its rim as well. The bars are lower than the radar: there the parts leave out the strip's top
+// (cut: so much of its height), where they showed the radar's upper rim and its numbers.
+static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, float *speedFrom, float *cut) {
+    const bool wide = aspect >= MC_RADAR_WIDE;
+    *heatTo = wide ? u0 : u0 + 0.036f / aspect;
+    *speedFrom = wide ? u1 : u1 - 0.010f / aspect;
+    *cut = wide ? 0.0f : 0.265f;
+}
+
+// The eye's turn in the mech's torso (radians about its upright axis) without what the steps add: a glance of the
+// game's is a quarter turn to a side (or none), panned into quickly (some 145 degrees a second), and with every
+// step the eye turns a degree to and fro about that, slowly (below 10 degrees a second). The two are told apart by
+// their speed: a change faster than MC_GLANCE_PAN is the glance's and is taken as it comes; a slower one is the
+// steps' and is left out. What the steps added while the glance panned stays in it - two degrees at most: standing
+// within MC_GLANCE_NEAR of a quarter turn's multiple, the glance goes to that multiple, MC_GLANCE_EASE a second
+// (too slowly to be seen). (Told apart by their size - a glance from a degree and a half on - the picture jerked
+// as a glance began and ended: the pan's first step is as large as that.)
+// s: kept between the calls (zeroed: nothing known yet). el: the eye's turn now. dt: seconds since the call before.
+struct McGlance {
+    float g, prev;
+    bool has;
+};
+static const float MC_GLANCE_PAN = 0.7f, MC_GLANCE_EASE = 0.035f, MC_GLANCE_NEAR = 0.0524f;
+static inline float mcGlanceStep(McGlance &s, float el, float dt) {
+    const float quarter = 1.5707963f;
+    if (!s.has) { // the first: at a quarter turn's multiple, or panning
+        const float whole = roundf(el / quarter) * quarter;
+        s.has = true, s.prev = el;
+        s.g = fabsf(el - whole) < MC_GLANCE_NEAR ? whole : el;
+        return s.g;
+    }
+    const float d = el - s.prev;
+    s.prev = el;
+    if (fabsf(d) > MC_GLANCE_PAN * dt) return s.g += d;
+    const float off = roundf(s.g / quarter) * quarter - s.g, step = MC_GLANCE_EASE * dt;
+    if (fabsf(off) < MC_GLANCE_NEAR) s.g += fminf(fmaxf(off, -step), step);
+    return s.g;
+}
+
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
 // shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
 // picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
