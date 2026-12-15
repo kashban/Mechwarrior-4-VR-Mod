@@ -77,7 +77,7 @@ void mw5WeaponsDown(float v) {
              g_m5WeaponsDown);
 }
 static const float g_m5GlassDef[M5_PARTS][3] = {{0, -17, 11}, {-26, -14, 8}, {26, -14, 8}, {-32, 20, 9},
-                                                {32, 20, 11}, {0, 22, 15},   {-15, -6, 5}, {15, -6, 5}};
+                                                {32, 20, 11}, {0, 22, 15},   {-15, -2.5f, 5}, {15, -2.5f, 5}};
 static float g_m5Glass[M5_PARTS][4];  // degrees right, up, width; metres away
 static bool g_m5GlassSaved[M5_PARTS]; // set by hand (in the cockpit's file); the others are placed automatically
 static float g_m5GlassDistDef = 1.2f; // [cockpit] glass_distance_m: a part's distance where nothing else says
