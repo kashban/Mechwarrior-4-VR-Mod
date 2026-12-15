@@ -1772,6 +1772,7 @@ static void testGlanceOnly() {
     NEAR(mcGlanceOnly(-91.6f * deg), -91.6f * deg);
     NEAR(mcGlanceOnly(179.0f * deg), 2 * q);
     CHECK(mcGlanceOnly(0.02617f) == 0.0f && mcGlanceOnly(0.02619f) == 0.02619f);
+    CHECK(mcGlanceOnly(0.02618f) == 0.02618f && mcGlanceOnly(-0.02618f) == -0.02618f); // (the edge itself: a pan)
 }
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
