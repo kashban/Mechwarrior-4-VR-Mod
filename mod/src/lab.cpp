@@ -1595,6 +1595,12 @@ static void labScreen(ID3D11DeviceContext *c) {
             // line may fill the only cells that would tell of the list: the list was not seen then, and the line
             // over a frame's edge stood out for as long as the pointer was on it.)
             if (b >= g + 12 && g >= r && b < 130 && wb < wg + 6) on[i] = 255, any = true;
+            // (a cell full of the list's lines: black with white text is no darker than the dull green it lies over,
+            // and that green has little colour - but the list has none at all, which no part of a screen's art has
+            // that had some. Without this the list's left part, where its texts stand, was told by the marked line
+            // alone: with the pointer on the list's scroll bar no line is marked, and the line over a frame's edge
+            // stood out again.)
+            if (hi < 90 && hi - lo <= 3 && whi - wlo >= hi - lo + 6) on[i] = 255, any = true;
         }
         { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
             unsigned n = 0;
