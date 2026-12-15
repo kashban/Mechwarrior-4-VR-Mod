@@ -73,6 +73,10 @@ Without MechWarrior 5 the game's own cockpits are used, and the HUD's parts - ra
 weapons, the top strip - float as panes of their own before you, below the view ahead (the compass above it). Move them with the
 Ctrl+Alt keys below.
 
+In a MechWarrior 5 cockpit the radar has its monitor to itself. Heat and coolant, and the speed, which the game
+draws beside it, are two parts of their own: on the monitor they stand beside the cross-hair and stay with it, in
+the headset they lie on the cockpit's glass left and right of it.
+
 ## Keys (in a battle)
 
 | Key | |
@@ -82,6 +86,7 @@ Ctrl+Alt keys below.
 | Ctrl+F11 | own cockpit mesh on / off |
 | Ctrl+Alt+F11 (with Shift: back) | the next cockpit mesh; remembered for the mech you sit in |
 | Ctrl+Alt+1 … 6 | radar / target / damage / lance list / weapons / top strip: onto the monitor you look at or, looking elsewhere, to where you look (0: the monitor goes dark); remembered per cockpit |
+| Ctrl+Alt+Shift+1, pressed again | with the radar on a monitor: its heat and coolant, pressed once more its speed - two parts of their own, moved and placed like any other |
 | Ctrl+Alt+7 | all floating parts back to their automatic places (in the cockpit's windows; without a cockpit of our own: their row) |
 | Ctrl+Alt+9 | this cockpit's monitors off / on (off: all of the HUD on the glass) |
 | Ctrl+Alt+Shift+9 | the chosen part leaves its monitor and goes onto the glass |
@@ -176,7 +181,11 @@ parts once, the first time you look at it from outside (`V`; stand still, torso 
 weapon pods, a gun on the roof. The arms go forth and back with the mech's steps (`arms_swing`, metres; 0: not).
 Mechs whose arms have no joints - guns fixed to the body, as the Rifleman's or the Urban Mech's - are named in
 `arms_rigid`; theirs stay put.
-They do not follow the game's glance keys, and they do not recoil. The files of all MekPak 3.1c mechs are a download
+With the game's glance keys the arm of that side turns out as the game turns it (`arms_turn=0`: not), and the game aims
+there: cross-hair and target marks lie to that side. In the headset the glance turns nothing else - you look there
+yourself; on the monitor the view turns in the cockpit. The game draws its own mech in a glance; where the mod has the
+mech's arms, that is left out and the mod's are shown. A mech's arm turns as far as its joint allows, which can be
+less than the quarter turn the game aims at: shots then leave it at an angle. The arms do not recoil. The files of all MekPak 3.1c mechs are a download
 of their own, [`MW4VR-arms.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip) (the release `build-data-arms-1`): put the zip beside the unpacked package (or
 unpack it there as `arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
 (no lines in `mw4vr.ini` - write them under `[vr]`; their values are at the end of `mw4vr.ini.example`);

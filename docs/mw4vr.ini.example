@@ -24,7 +24,9 @@ enabled=1
 flat_seat=0 -0.10 0.30
 ; On the monitor: the HUD's parts on the cockpit's glass (a cockpit's glass_<part>) have the headset's place and
 ; width, where the head turns to them; on a screen they are small. So many times as wide, and so many degrees
-; higher, all of them (0.25..4, -30..30). Read again every two seconds.
+; higher, all of them (0.25..4, -30..30). Read again every two seconds. (Heat and coolant, and the speed, are
+; parts of their own while a monitor shows the radar - glass_heat, glass_speed in the cockpit's file. On the
+; monitor they stay with the cross-hair and do not sway with the cockpit.)
 flat_glass=1.5 4
 ; enabled=3: mw4hook reads its window's kind at the start ([display] mode in mw4hook.ini), before MW4VR has looked
 ; for a headset. 1 = MW4VR sets it as the start turns out - borderless (the whole screen) on the monitor, windowed
@@ -231,7 +233,10 @@ mw5_paint_wear=0.5
 arms=1
 ; how far (m) the arms go forth and back with the mech's steps (0: not)
 arms_swing=0.25
-; 1: a glance to the side (the game's keys) turns the arm of that side out, as the game itself turns it (0: not)
+; 1: a glance to the side (the game's keys) turns the arm of that side out, as the game itself turns it (0: not).
+; In the headset the glance turns nothing else: world and cockpit stay (the pilot looks there himself), and the
+; cross-hair and the target marks lie to that side. On the monitor the view turns in the cockpit. With 0 the
+; headset's picture turns with the game's glance as it did before.
 arms_turn=1
 ; mechs whose arms have no joints and stay put (their names as in mw4vr_arms, with commas)
 arms_rigid=urbanmech,urbanmech_iic,rifleman,catapult,catapultk2,jenner2c,locust2c,raven,stalker,madcat_mkii

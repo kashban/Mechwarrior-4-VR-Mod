@@ -163,7 +163,9 @@ so beside a cockpit with side windows the arms' weapons fire out of thin air. Th
 reads the mech's parts the first time you look at it from outside (V; stand still, torso ahead),
 keeps them in mw4vr_arms\<mech>.mwa and draws the arms, weapon pods and a gun on the roof from then
 on. The arms go forth and back with the steps (arms_swing, metres). With the glance keys the arm of
-that side turns out as the game turns it (arms_turn=0: not). They do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
+that side turns out as the game turns it (arms_turn=0: not) and the game aims there: in the headset
+world and cockpit stay as they are - you look there yourself - and the cross-hair lies to that side;
+on the monitor the view turns in the cockpit. They do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
 MW4VR-arms.zip:
   https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
 Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
@@ -284,7 +286,7 @@ The cockpit is too large or small, you sit wrong      Ctrl+Ins / Del and Ctrl+ar
 A new build of MW4Engine      Parts of MW4VR switch themselves off until MW4VR is updated.
 
 Known limits: no motion controllers; with the arrow keys' side view the mech's own hull can cut into a
-MechWarrior 5 cockpit.
+MechWarrior 5 cockpit (not where the mod has the mech's arms: there the game's mech is left out).
 
 
 SHARE YOUR SETTINGS, REPORT FAULTS
@@ -480,7 +482,9 @@ eigenen Mech, neben einem Cockpit mit Seitenfenstern feuern die Armwaffen darum 
 Der Mod liest die Teile des Mechs beim ersten Blick von außen (V; stehen bleiben, Torso nach
 vorn), legt sie in mw4vr_arms\<mech>.mwa ab und zeichnet von da an Arme, Waffengondeln und eine
 Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Bei den
-Seitenblick-Tasten schwenkt der Arm dieser Seite aus, wie das Spiel ihn dreht (arms_turn=0: nicht).
+Seitenblick-Tasten schwenkt der Arm dieser Seite aus, wie das Spiel ihn dreht (arms_turn=0: nicht),
+und das Spiel zielt dorthin: im Headset bleiben Welt und Cockpit stehen - du schaust selbst hin - und
+das Fadenkreuz liegt auf dieser Seite; am Monitor dreht sich der Blick im Cockpit.
 Rückstoß haben sie keinen. Die Dateien aller Mechs des MekPak 3.1c sind ein
 eigener Download, MW4VR-arms.zip:
   https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
@@ -606,7 +610,8 @@ Cockpit zu groß oder klein, Sitz falsch       Strg+Einfg / Entf und Strg+Pfeile
 Neuer Build von MW4Engine     Teile von MW4VR schalten sich ab, bis MW4VR angepasst ist.
 
 Bekannte Grenzen: keine Bewegungs-Controller; Menüs und Filme sind eine Leinwand vor dir; beim
-Seitenblick per Pfeiltasten kann der eigene Mech in ein MechWarrior-5-Cockpit ragen.
+Seitenblick per Pfeiltasten kann der eigene Mech in ein MechWarrior-5-Cockpit ragen (nicht, wo der Mod
+die Arme des Mechs hat: dort wird der Mech des Spiels weggelassen).
 
 
 EINSTELLUNGEN TEILEN, FEHLER MELDEN
