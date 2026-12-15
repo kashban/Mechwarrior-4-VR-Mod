@@ -3929,34 +3929,51 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
         const bool opaque = r[4] == MC_NEAR_OPAQUE || r[4] == MC_FAR_OPAQUE; // (a small camera's window)
         const float D = nearPart ? g_vr.hudNear : far_, sc = nearPart ? g_vr.hudPanelScale : 1.0f;
         const float W = sc * 2 * D / p0, H = sc * 2 * D / p1;
-        XrVector3f local = {0.5f * W * ((u0 + u1) - 1), 0.5f * H * (1 - (v0 + v1)), -D};
-        if (nearPart) local.x += g_vr.panelX, local.y += g_vr.panelY;
-        // (the torso mark: with the cross-hair shown smaller, as much smaller and nearer to it - as on the mod's
-        // own way; otherwise higher, clear of the dashboard)
-        const bool twistSmall = r[4] == MC_FAR_UP && g_crossShown && g_crossSc != XR_NULL_HANDLE && !(g_fadeA > 0) &&
-                                g_vr.crossScale < 0.995f && g_apiHudSc.w && g_apiHudSc.h;
-        if (twistSmall) {
-            const float cu = ((float)g_crossX + 0.5f * (float)g_crossW) / (float)g_apiHudSc.w,
-                        cv = ((float)g_crossY + 0.5f * (float)g_crossH) / (float)g_apiHudSc.h;
-            const float cx = 0.5f * W * (2 * cu - 1), cy = 0.5f * H * (1 - 2 * cv);
-            local.x = cx + (local.x - cx) * g_vr.crossScale, local.y = cy + (local.y - cy) * g_vr.crossScale;
-        } else if (r[4] == MC_FAR_UP) {
-            local.y -= g_vr.twistDv * H;
-        }
-        const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
-                             : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
-                                                                : 1.0f;
+        // (aimed: where the game's glance looks - see below)
+        auto part = [&](float pu0, float pv0, float pu1, float pv1, bool aimed) {
+            if (n >= room) return;
+            XrVector3f local = {0.5f * W * ((pu0 + pu1) - 1), 0.5f * H * (1 - (pv0 + pv1)), -D};
+            if (nearPart) local.x += g_vr.panelX, local.y += g_vr.panelY;
+            // (the torso mark: with the cross-hair shown smaller, as much smaller and nearer to it - as on the mod's
+            // own way; otherwise higher, clear of the dashboard)
+            const bool twistSmall = r[4] == MC_FAR_UP && g_crossShown && g_crossSc != XR_NULL_HANDLE &&
+                                    !(g_fadeA > 0) && g_vr.crossScale < 0.995f && g_apiHudSc.w && g_apiHudSc.h;
+            if (twistSmall) {
+                const float cu = ((float)g_crossX + 0.5f * (float)g_crossW) / (float)g_apiHudSc.w,
+                            cv = ((float)g_crossY + 0.5f * (float)g_crossH) / (float)g_apiHudSc.h;
+                const float cx = 0.5f * W * (2 * cu - 1), cy = 0.5f * H * (1 - 2 * cv);
+                local.x = cx + (local.x - cx) * g_vr.crossScale, local.y = cy + (local.y - cy) * g_vr.crossScale;
+            } else if (r[4] == MC_FAR_UP) {
+                local.y -= g_vr.twistDv * H;
+            }
+            const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
+                                 : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
+                                                                    : 1.0f;
+            if (aimed) local = qrot(glanceQ, local);
+            quad(pu0, pv0, pu1, pv1, nearPart ? swayed(local) : local, W * (pu1 - pu0) * shrink,
+                 H * (pv1 - pv0) * shrink, !opaque);
+            if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
+            if (aimed) hq[n - 1].pose.orientation = qmul(ref.orientation, glanceQ);
+        };
         // A glance of the game's to a side is taken out of the eyes (api.cpp): the pilot looks there himself. The
         // game aims there, and drew the cross-hair and the marks on targets for its turned camera: the far middle
         // lies where that camera looks - seen when the pilot looks there, and each mark on its target. What is
-        // read rather than aimed with stays ahead: the top strip, the side columns, a hint's band.
-        const bool aimed = !nearPart && glance != 0 &&
-                           (r[4] != MC_FAR || (u0 >= g_vr.hudLeft && u1 <= g_vr.hudRight && v0 >= g_vr.hudTop &&
-                                               v1 <= g_vr.hudBottom));
-        if (aimed) local = qrot(glanceQ, local);
-        quad(u0, v0, u1, v1, nearPart ? swayed(local) : local, W * (u1 - u0) * shrink, H * (v1 - v0) * shrink, !opaque);
-        if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
-        if (aimed) hq[n - 1].pose.orientation = qmul(ref.orientation, glanceQ);
+        // read rather than aimed with stays ahead: the top strip, the side columns, a hint's band. With monitors
+        // the middle and the columns are one part, right across the picture: for a glance the middle is cut out
+        // of it. (Left whole and ahead, the cross-hair stayed there, and only the torso mark went to the side.)
+        const bool turned = !nearPart && glance != 0;
+        const float mid[4] = {g_vr.hudLeft, g_vr.hudTop, g_vr.hudRight, g_vr.hudBottom};
+        const bool band = g_wideFrame != ~0u && g_frame - g_wideFrame <= 3 && v0 == g_wideBand[0] && v1 == g_wideBand[1];
+        if (turned && r[4] == MC_FAR && !band && mcMeet(mid, u0, v0, u1, v1)) {
+            McRects around;
+            around.n = 0;
+            mcAddCut(around, mid, u0, v0, u1, v1, MC_FAR);
+            for (int k = 0; k < around.n; ++k)
+                part(around.rc[k][0], around.rc[k][1], around.rc[k][2], around.rc[k][3], false);
+            part(fmaxf(u0, mid[0]), fmaxf(v0, mid[1]), fminf(u1, mid[2]), fminf(v1, mid[3]), true);
+        } else {
+            part(u0, v0, u1, v1, turned && r[4] != MC_FAR);
+        }
     }
     return n;
 }
