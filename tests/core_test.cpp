@@ -1786,6 +1786,14 @@ static void testRadarAlone() {
     CHECK(!mcRadarAlone(edgeL, 2.0f, &a, &b) && a == 0.445f && b == 0.9f);  // 0.45 is not 0.01 inside 0.445
     CHECK(!mcRadarAlone(edgeR, 2.0f, &a, &b) && a == 0.1f && b == 0.555f); // nor 0.55 inside 0.555
     CHECK(mcRadarAlone(tightR, 2.0f, &a, &b) && nearly(a, 0.45f) && nearly(b, 0.55f));
+    // exactly a hundredth left on a side is not enough (half 0.0625: the square is 0.4375..0.5625, to the bit)
+    float l = 0.4375f - 0.01f, r = 0.5625f + 0.01f;
+    for (int i = 0; i < 8 && l + 0.01f != 0.4375f; ++i) l = nextafterf(l, l + 0.01f < 0.4375f ? 1.0f : 0.0f);
+    for (int i = 0; i < 8 && r - 0.01f != 0.5625f; ++i) r = nextafterf(r, r - 0.01f < 0.5625f ? 1.0f : 0.0f);
+    CHECK(l + 0.01f == 0.4375f && r - 0.01f == 0.5625f);
+    const float justL[4] = {l, 0.5f, 0.9f, 0.75f}, justR[4] = {0.1f, 0.5f, r, 0.75f};
+    CHECK(!mcRadarAlone(justL, 2.0f, &a, &b) && a == l && b == 0.9f);
+    CHECK(!mcRadarAlone(justR, 2.0f, &a, &b) && a == 0.1f && b == r);
 }
 
 static void testListBottom() {
