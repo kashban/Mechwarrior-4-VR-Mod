@@ -26,6 +26,11 @@ struct CrossQuad {
     float uv[4];
     bool solid;
 };
+// On the monitor, a mission's first pictures held back (api.cpp). crossSheet: the HUD's picture (premultiplied; the
+// renderer lays it over the world) is a black sheet this dense and nothing else. crossDark: a finished picture of
+// w x h is made this much darker, 1 = black. false: the picture is as it was.
+bool crossSheet(ID3D11DeviceContext *c, ID3D11Texture2D *hud, float a);
+bool crossDark(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, UINT w, UINT h, float a);
 // dst is emptied and gets these parts of hud (a copy of it), each at its own place, and then the nq rectangles of
 // quad over them. false: dst is as it was.
 bool crossFlat(ID3D11DeviceContext *c, ID3D11Texture2D *dst, ID3D11ShaderResourceView *hud, const CrossPart *part,

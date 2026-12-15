@@ -464,6 +464,53 @@ bool crossMenu(ID3D11DeviceContext *c, ID3D11ShaderResourceView *now, ID3D11Shad
 // monitors show goes out of it here: the picture is emptied and gets back, from a copy, the parts that stay.
 // One triangle over the whole picture for each part, cut to the part's rectangle - a pixel stays where it was.
 // After them the parts on the cockpit's glass, each a rectangle in the cockpit, over what is there.
+bool crossSheet(ID3D11DeviceContext *c, ID3D11Texture2D *hud, float a) {
+    if (!hud || !g_dev) return false;
+    D3D11_TEXTURE2D_DESC d;
+    hud->GetDesc(&d);
+    if (!(d.BindFlags & D3D11_BIND_RENDER_TARGET) || d.SampleDesc.Count != 1) return false;
+    ID3D11RenderTargetView *rt = nullptr; // (the picture is the renderer's, lent for the frame: no view is kept)
+    if (FAILED(g_dev->CreateRenderTargetView(hud, nullptr, &rt)) || !rt) return false;
+    const float sheet[4] = {0, 0, 0, a < 1 ? a : 1};
+    c->ClearRenderTargetView(rt, sheet);
+    rt->Release();
+    return true;
+}
+
+bool crossDark(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, UINT w, UINT h, float a) {
+    if (!rt || !w || !h) return false;
+    if (a >= 1) {
+        const float black[4] = {0, 0, 0, 1};
+        c->ClearRenderTargetView(rt, black);
+        return true;
+    }
+    if (g_crState == 0) g_crState = crCreate() ? 1 : -1;
+    if (g_crState != 1) return false;
+    // (what is there times the blend's factor: whatever the shader gives is not looked at)
+    static ID3D11BlendState *times;
+    if (!times) {
+        D3D11_BLEND_DESC bd = {};
+        D3D11_RENDER_TARGET_BLEND_DESC &t = bd.RenderTarget[0];
+        t.BlendEnable = TRUE;
+        t.SrcBlend = t.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        t.DestBlend = D3D11_BLEND_BLEND_FACTOR, t.DestBlendAlpha = D3D11_BLEND_ONE;
+        t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        t.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(g_dev->CreateBlendState(&bd, &times))) times = nullptr;
+    }
+    if (!times) return false;
+    CrBound bound(c);
+    const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
+    const float k[4] = {1 - a, 1 - a, 1 - a, 1};
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rt, nullptr);
+    ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_crPS[4], nullptr, 0);
+    c->OMSetBlendState(times, k, 0xffffffff);
+    crDraw3(c, 0);
+    bound.back(c);
+    return true;
+}
+
 bool crossFlat(ID3D11DeviceContext *c, ID3D11Texture2D *dst, ID3D11ShaderResourceView *hud, const CrossPart *part,
                int n, const CrossQuad *quad, int nq) {
     if (g_crState == 0) g_crState = crCreate() ? 1 : -1;
