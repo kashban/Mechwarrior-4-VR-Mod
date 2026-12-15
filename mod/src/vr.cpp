@@ -4076,8 +4076,13 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                                 u1 = (float)(g_crossX + g_crossW) / g_apiHudSc.w,
                                 v1 = (float)(g_crossY + g_crossH) / g_apiHudSc.h;
                     const float W = 2 * far_ / end.p00, H = 2 * far_ / end.p11;
-                    const XrVector3f wpos = qrot(g_vr.ref.orientation, XrVector3f{0.5f * W * ((u0 + u1) - 1),
-                                                                                  0.5f * H * (1 - (v0 + v1)), -far_});
+                    // (with a glance of the game's it lies where the glance looks, as the far middle does -
+                    // vrApiHud: its own layer stayed ahead, and the pilot looking to the arm's side had none)
+                    const float glance = apiGlanceTaken();
+                    const XrQuaternionf glanceQ = {0, sinf(0.5f * glance), 0, cosf(0.5f * glance)};
+                    const XrVector3f wpos =
+                        qrot(g_vr.ref.orientation, qrot(glanceQ, XrVector3f{0.5f * W * ((u0 + u1) - 1),
+                                                                             0.5f * H * (1 - (v0 + v1)), -far_}));
                     XrCompositionLayerQuad &cq = hq[n];
                     cq = {XR_TYPE_COMPOSITION_LAYER_QUAD};
                     cq.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -4085,7 +4090,7 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                     cq.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
                     cq.subImage.swapchain = g_crossSc;
                     cq.subImage.imageRect.extent = {(int32_t)g_crossW, (int32_t)g_crossH};
-                    cq.pose.orientation = g_vr.ref.orientation;
+                    cq.pose.orientation = qmul(g_vr.ref.orientation, glanceQ);
                     cq.pose.position = {g_vr.ref.position.x + wpos.x, g_vr.ref.position.y + wpos.y,
                                         g_vr.ref.position.z + wpos.z};
                     cq.size = {W * (u1 - u0) * g_vr.crossScale, H * (v1 - v0) * g_vr.crossScale};
