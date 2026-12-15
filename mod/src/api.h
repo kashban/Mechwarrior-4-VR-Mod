@@ -11,6 +11,9 @@ extern bool g_apiMode;
 // [vr] enabled=2: on the monitor, without a headset - a cockpit of our own in the game's one picture (api.cpp).
 // With enabled=3 too, once no headset was found (vr.cpp, vrApiInit).
 extern bool g_flat;
+// in the headset: the game's glance to a side that was taken out of the eyes in this frame (radians; 0: none) -
+// what the game drew for its turned camera (the cross-hair, the marks on targets) lies that far to the side
+float apiGlanceTaken();
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
 extern int g_apiHold;    // [vr] load_hold: a mission's first pictures are held back until all of it is loaded
 extern bool g_apiMenu;   // this frame is a menu's own screen, one flat picture (no battle, cutscene or loading screen)

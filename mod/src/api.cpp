@@ -36,6 +36,7 @@ static bool g_apiFar;        // the host has SetFarDistance (the extended interf
 // and the cockpit stay where they are, the arm alone turns out). Until v13.3 the world went round under a cockpit
 // that got the turn through the sway, the wrong way round, and the turned arm pointed backwards.
 static float g_apiYawUsed; // the glance taken out of the eyes in this frame (radians, the pose's sign)
+float apiGlanceTaken() { return g_flat ? 0 : g_apiYawUsed; }
 static float g_apiYawEl;   // the eye's own turn as read at the frame's beginning (the element's sign)
 static float g_apiYawPose; // the glance the cockpit's pose told in the frame before
 static int g_apiYawSign = 1; // the element's sign against the pose's (as found with MekPak 3.1c; checked at a glance)

@@ -3903,6 +3903,8 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
     static GlassItem gi[MC_GLASSES];
     static McRects rects;
     vrHudParts(end.cam, end.nCam, rects, gi, (int)room);
+    const float glance = apiGlanceTaken(); // (about the upright axis; the runtime's axes: x right, y up, z back)
+    const XrQuaternionf glanceQ = {0, sinf(0.5f * glance), 0, cosf(0.5f * glance)};
     for (int i = 0; i < rects.n && n < room; ++i) {
         const float *r = rects.rc[i];
         const float u0 = r[0], v0 = r[1], u1 = r[2], v1 = r[3];
@@ -3944,8 +3946,17 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
         const float shrink = r[4] == MC_FAR_SMALL || twistSmall ? g_vr.crossScale
                              : r[4] == MC_FAR_OPAQUE            ? g_vr.zoomWinScale
                                                                 : 1.0f;
+        // A glance of the game's to a side is taken out of the eyes (api.cpp): the pilot looks there himself. The
+        // game aims there, and drew the cross-hair and the marks on targets for its turned camera: the far middle
+        // lies where that camera looks - seen when the pilot looks there, and each mark on its target. What is
+        // read rather than aimed with stays ahead: the top strip, the side columns, a hint's band.
+        const bool aimed = !nearPart && glance != 0 &&
+                           (r[4] != MC_FAR || (u0 >= g_vr.hudLeft && u1 <= g_vr.hudRight && v0 >= g_vr.hudTop &&
+                                               v1 <= g_vr.hudBottom));
+        if (aimed) local = qrot(glanceQ, local);
         quad(u0, v0, u1, v1, nearPart ? swayed(local) : local, W * (u1 - u0) * shrink, H * (v1 - v0) * shrink, !opaque);
         if (nearPart && sway) hq[n - 1].pose.orientation = qmul(ref.orientation, swq);
+        if (aimed) hq[n - 1].pose.orientation = qmul(ref.orientation, glanceQ);
     }
     return n;
 }
