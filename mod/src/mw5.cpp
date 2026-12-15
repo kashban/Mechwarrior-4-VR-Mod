@@ -1729,7 +1729,7 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
         // The mech's own arms and weapon pods (arms.cpp): shapes in the game camera's space, at the world's scale
         // and at the world's depth - what the world draws later (a shot's beam) lies before or behind them rightly.
         // They go with the cockpit's sway; the monitors' glow does not reach them.
-        if (g_armsOn && g_armN) {
+        if (g_armsOn && g_armN && !armsGameDraws()) {
             float ob[3];
             for (int i = 0; i < 3; ++i) ob[i] = d[i] - T[i];
             for (int i = 0; i < 3; ++i) {

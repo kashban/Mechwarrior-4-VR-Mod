@@ -564,6 +564,7 @@ static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye
 }
 
 // side 0: the left arm, 1: the right. false: no turn known (no such joint, not a mech, another build of the game)
+static bool g_armsGlance; // this frame the eye is turned to a side (the game's keys)
 static bool armsTurn(int side, float *g) {
     static unsigned at = ~0u;
     static bool ok[2];
@@ -573,6 +574,7 @@ static bool armsTurn(int side, float *g) {
     if (at != g_frame) {
         at = g_frame;
         ok[0] = ok[1] = false;
+        g_armsGlance = false;
         const uintptr_t veh = g_armsTurn ? gmPlayerVehicle() : 0;
         uint32_t slot = 0, t[TORSO_EYE / 4 + 1];
         const bool torso = veh && camRead((const void *)(veh + VEH_TORSO_SLOT), &slot, 4) && slot >= 0x10000 &&
@@ -583,6 +585,7 @@ static bool armsTurn(int side, float *g) {
         float eyeL[16][12], armL[16][12];
         int eyeN = 0, armN = 0;
         if (torso && armsChain(t[TORSO_EYE / 4], eyeEl, eyeL, &eyeN)) {
+            g_armsGlance = eyeL[0][0] + eyeL[0][5] + eyeL[0][10] < 2.999f;
             for (int s = 0; s < 2; ++s) {
                 if (!armsChain(t[(s ? TORSO_ARM_RIGHT : TORSO_ARM_LEFT) / 4], armEl, armL, &armN)) continue;
                 int ia = -1, ie = -1; // the first element above the joint that is above the eye too
@@ -638,6 +641,15 @@ static bool armsTurn(int side, float *g) {
     }
     if (ok[side]) memcpy(g, turn[side], sizeof turn[side]);
     return ok[side];
+}
+
+// With a glance to the side the game draws its mech itself - the arm turned out, where its weapons fire from. Ours
+// over it were two arms in one place: the game's goes up and down with the torso's roll, ours went forth and back
+// with the steps as well. While the eye is turned ours are left out.
+bool armsGameDraws() {
+    float g[12];
+    armsTurn(0, g);
+    return g_armsGlance;
 }
 
 void armsPlace(int swing, int turn, float ahead, float *m) {
