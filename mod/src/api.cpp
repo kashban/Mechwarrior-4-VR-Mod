@@ -31,8 +31,15 @@ static bool g_apiFar;        // the host has SetFarDistance (the extended interf
 // camera about its upright axis (3x3) - its pose against the camera, less what it is looking straight ahead
 // (found by trial: x mirrored, else none). The game pans into a glance over some frames: the turn is taken anew in
 // every frame (held until it was some degrees off, the cockpit went round in jumps under a world that panned
-// smoothly). rest: the pose without that turn (3x4) - what is left for the sway.
-static void apiGlance(const MW4FrameInfo *info, float *turn, float *rest) {
+// smoothly). rest: the pose without that turn (3x4) - what is left for the sway. Returns the turn, radians.
+// In the headset the pilot looks to the side himself: a glance of the game's is taken out of the eyes (the world
+// and the cockpit stay where they are, the arm alone turns out). Until v13.3 the world went round under a cockpit
+// that got the turn through the sway, the wrong way round, and the turned arm pointed backwards.
+static float g_apiYawUsed; // the glance taken out of the eyes in this frame (radians, the pose's sign)
+static float g_apiYawEl;   // the eye's own turn as read at the frame's beginning (the element's sign)
+static float g_apiYawPose; // the glance the cockpit's pose told in the frame before
+static int g_apiYawSign;   // the element's sign against the pose's (0: not known yet)
+static float apiGlance(const MW4FrameInfo *info, float *turn, float *rest) {
     const float *v = info->mainCamera.view;
     const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
     float rel[12];
@@ -44,6 +51,7 @@ static void apiGlance(const MW4FrameInfo *info, float *turn, float *rest) {
     for (int i = 0; i < 3; ++i) // turn^T rel
         for (int c = 0; c < 4; ++c)
             rest[i * 4 + c] = turn[i] * rel[c] + turn[3 + i] * rel[4 + c] + turn[6 + i] * rel[8 + c];
+    return yaw;
 }
 static bool g_apiCkKnown, g_apiCkView; // the host tells whether the camera sits in the cockpit; it does
 static LONGLONG g_apiT;                // when the part of the frame that is being timed began (perf.cpp)
@@ -131,9 +139,34 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
         return;
     }
     if (!vrApiInit(info->device, info->context)) return;
-    vrApiCamera(info->cameraValid ? info->mainCamera.view : nullptr); // (for [vr] world_turn)
+    // The game's glance, as it is now: the eye's own turn, exact and of this frame (the cockpit's pose tells it a
+    // frame late, and with the sway's turn in it - the world would sway). Before it is known which side its sign
+    // is: the pose's of the frame before.
+    const bool seat = g_apiCkKnown && g_apiCkView; // (as the frame before told)
+    float el = 0;
+    g_apiYawEl = seat && armsEyeYaw(&el) ? el : 0;
+    g_apiYawUsed = !seat ? 0 : g_apiYawSign ? (float)g_apiYawSign * g_apiYawEl : fabsf(g_apiYawPose) > 0.05f ? g_apiYawPose : 0;
+    // (the interface's axes: x right, y up, -z ahead - the pose's turn with z the other way round)
+    const float gc = cosf(g_apiYawUsed), gs = sinf(g_apiYawUsed);
+    const float G[9] = {gc, 0, -gs, 0, 1, 0, gs, 0, gc};
+    float base[16];
+    if (info->cameraValid) { // the camera without the glance: G^T view
+        memcpy(base, info->mainCamera.view, sizeof base);
+        for (int c = 0; c < 4; ++c)
+            for (int i = 0; i < 3; ++i)
+                base[i * 4 + c] = G[i] * info->mainCamera.view[c] + G[3 + i] * info->mainCamera.view[4 + c] +
+                                  G[6 + i] * info->mainCamera.view[8 + c];
+    }
+    vrApiCamera(info->cameraValid ? base : nullptr); // (for [vr] world_turn)
     MW4Eye eyes[2] = {};
     if (vrApiBegin(eyes, info->cameraValid != 0) != 2) return;
+    for (int e = 0; e < 2 && g_apiYawUsed != 0; ++e) { // the eye against the camera as it is, glance and all: G eye
+        float m[12];
+        memcpy(m, eyes[e].fromCamera, sizeof m);
+        for (int i = 0; i < 3; ++i)
+            for (int c = 0; c < 4; ++c)
+                eyes[e].fromCamera[i * 4 + c] = G[i * 3] * m[c] + G[i * 3 + 1] * m[4 + c] + G[i * 3 + 2] * m[8 + c];
+    }
     static unsigned refused;
     if (!g_api->SetEyes(eyes, 2) && refused++ < 8) logf("api: frame %u: the renderer did not take the eyes", g_frame);
     // Nothing is drawn beyond the fog: the far plane where the map's fog is whole, as the mod's own way has it
@@ -461,17 +494,34 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         // the cockpit against the game's camera: what our cockpit and the arms sway by (sway.cpp). The camera's view
         // looks along -z; the mod's along +z.
         if (eye == 0 && known && info->cockpitPoseValid && info->cameraValid) {
-            // (A glance to the side turns the game's camera in the cockpit, in the headset as on the monitor: the
-            // world goes round, and our cockpit goes round with it - it stood still before the pilot while the
-            // world turned, and the arm turned out to the glance's side pointed backwards. The sway is what is
-            // left without that turn.)
+            // (the glance taken out of the eyes at the frame's beginning is taken out here too: the cockpit against
+            // the camera the eyes were told against)
             float turn[9], rest[12];
-            apiGlance(info, turn, rest);
-            mw5GlanceTurn(turn);
-            swayPoseTold(rest);
+            const float poseYaw = apiGlance(info, turn, rest);
+            const float cy = cosf(g_apiYawUsed), sy = sinf(g_apiYawUsed);
+            const float used[9] = {cy, 0, sy, 0, 1, 0, -sy, 0, cy};
+            const float *v = info->mainCamera.view;
+            const float view[12] = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], -v[8], -v[9], -v[10], -v[11]};
+            float rel[12], out[12];
+            mcMul34(view, info->cockpitToWorld, rel);
+            for (int i = 0; i < 3; ++i) // used^T rel
+                for (int c = 0; c < 4; ++c)
+                    out[i * 4 + c] = used[i] * rel[c] + used[3 + i] * rel[4 + c] + used[6 + i] * rel[8 + c];
+            swayPoseTold(out);
+            // which side the eye's own turn is to (arms.cpp tells it in the element's sign): found once, when both
+            // tell a turn of some size
+            g_apiYawPose = info->cockpitView ? poseYaw : 0;
+            if (info->cockpitView && fabsf(poseYaw) > 0.3f && fabsf(g_apiYawEl) > 0.3f) {
+                const int sgn = (poseYaw > 0) == (g_apiYawEl > 0) ? 1 : -1;
+                if (sgn != g_apiYawSign)
+                    logf("api: frame %u: a glance to the side - the eye's own turn (%.0f degrees) is the camera's "
+                         "(%.0f degrees)%s; in the headset it is taken out of the eyes: the pilot looks there himself, "
+                         "the arm alone turns out",
+                         g_frame, g_apiYawEl * 57.2958f, poseYaw * 57.2958f, sgn > 0 ? "" : " the other way round");
+                g_apiYawSign = sgn;
+            }
         } else if (eye == 0) {
-            static const float none[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-            mw5GlanceTurn(none);
+            g_apiYawPose = 0;
         }
         // the sun: towards it in the camera's space (the mod's: +z ahead), and how much of the light is its own
         if (eye == 0 && API_HAS(info, ambientColour) && info->environmentValid && info->cameraValid) {

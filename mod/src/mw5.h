@@ -63,8 +63,6 @@ void mw5Late(ID3D11DeviceContext *c);
 void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info);
 // the same into the game's one picture, with the game camera's own view ([vr] enabled=2, on the monitor)
 // turn: the cockpit's turn against the camera (3x3; a glance to the side), cockpit -> view
-// the same turn in the headset, told once a frame: our cockpit goes round with the world
-void mw5GlanceTurn(const float *turn);
 void mw5DrawFlat(ID3D11DeviceContext *c, const MW4FrameInfo *info, const float *turn);
 // where a point of the cockpit's lies in that picture (mw5.cpp); false: no cockpit of ours in this frame
 bool mw5FlatView(float *m, float *view);

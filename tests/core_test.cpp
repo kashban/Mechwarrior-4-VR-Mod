@@ -1765,12 +1765,28 @@ static void testRadarAlone() {
     NEAR(b, 0.5f + 0.061875f);
     NEAR((b - a) * 16.0f / 9.0f, strip[3] - strip[1]); // as wide as high, in the picture's points
     a = b = -1;
-    CHECK(!mcRadarAlone(strip, 1.0f, &a, &b)); // the headset's: the bars stand at the radar - one thing
-    CHECK(a == strip[0] && b == strip[2]);
-    CHECK(!mcRadarAlone(strip, 1.39f, &a, &b) && a == strip[0] && b == strip[2]);
-    CHECK(mcRadarAlone(strip, 1.4f, &a, &b)); // from here on
-    NEAR(a, 0.5f - 0.11f / 1.4f);
-    NEAR(b, 0.5f + 0.11f / 1.4f);
+    CHECK(mcRadarAlone(strip, 1.0f, &a, &b)); // the headset's square picture: the radar's square is wider in it
+    NEAR(a, 0.39f);
+    NEAR(b, 0.61f);
+    a = b = -1;
+    CHECK(!mcRadarAlone(strip, 0.89f, &a, &b) && a == strip[0] && b == strip[2]); // much higher than wide: one thing
+    CHECK(mcRadarAlone(strip, 0.9f, &a, &b)); // from here on
+    NEAR(a, 0.5f - 0.11f / 0.9f);
+    NEAR(b, 0.5f + 0.11f / 0.9f);
+    // the bars' parts: in a wide picture up to the square, in a square one into it (the bars stand on the rim)
+    float h = -1, s = -1;
+    mcRadarBars(0.44f, 0.56f, 16.0f / 9.0f, &h, &s);
+    CHECK(h == 0.44f && s == 0.56f);
+    mcRadarBars(0.44f, 0.56f, 1.4f, &h, &s);
+    CHECK(h == 0.44f && s == 0.56f);
+    mcRadarBars(0.39f, 0.61f, 1.0f, &h, &s);
+    NEAR(h, 0.428f);
+    NEAR(s, 0.596f);
+    mcRadarBars(0.4f, 0.6f, 1.25f, &h, &s); // narrower than wide: by as much less of the width as it is wider
+    NEAR(h, 0.4f + 0.0304f);
+    NEAR(s, 0.6f - 0.0112f);
+    mcRadarBars(0.4f, 0.6f, 1.39f, &h, &s);
+    CHECK(h > 0.4f && s < 0.6f);
     CHECK(!mcRadarAlone(strip, 0.0f, &a, &b) && !mcRadarAlone(strip, NAN, &a, &b)); // no picture yet
     CHECK(a == strip[0] && b == strip[2]);
     const float flat[4] = {0.3f, 0.9f, 0.7f, 0.9f}, up[4] = {0.3f, 0.9f, 0.7f, 0.8f};

@@ -567,6 +567,25 @@ static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye
 
 // side 0: the left arm, 1: the right. false: no turn known (no such joint, not a mech, another build of the game)
 static bool g_armsGlance; // this frame the eye is turned to a side (the game's keys)
+// The glance as the game has it now: the eye's own turn in the mech's torso, radians about its upright axis (the
+// sign is the element's - api.cpp finds out which side that is). Read where it is asked for, not once a frame:
+// the eyes are told of it before the frame is drawn. false: no mech, no eye, or the mod's arms are off.
+bool armsEyeYaw(float *yaw) {
+    *yaw = 0;
+    const uintptr_t veh = g_armsTurn ? gmPlayerVehicle() : 0;
+    uint32_t slot = 0, t[TORSO_EYE / 4 + 1], e = 0;
+    float m[12];
+    if (!(veh && camRead((const void *)(veh + VEH_TORSO_SLOT), &slot, 4) && slot >= 0x10000 &&
+          camRead((const void *)(uintptr_t)slot, &slot, 4) && slot >= 0x10000 &&
+          camRead((const void *)(uintptr_t)slot, t, sizeof t) && t[0] == GM_TORSO_VTABLE && t[TORSO_VEHICLE / 4] == veh &&
+          t[TORSO_EYE / 4] >= 0x10000 && camRead((const void *)(uintptr_t)(t[TORSO_EYE / 4] + ENT_ELEMENT), &e, 4) &&
+          e >= 0x10000 && camRead((const void *)(uintptr_t)(e + EL_LOCAL), m, sizeof m)))
+        return false;
+    const float y = atan2f(m[2], m[0]);
+    if (!(y == y)) return false;
+    *yaw = y;
+    return true;
+}
 static bool g_armsHidden; // and the game's own mech is kept out of the picture: ours are drawn in its place
 // With a glance to the side the game draws its mech itself - the arm turned out. Ours over it were two arms in one
 // place. And the game's arm goes with the torso's roll, half a metre up and down at its end with every step, until

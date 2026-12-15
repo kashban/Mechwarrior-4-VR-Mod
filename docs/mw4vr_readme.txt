@@ -211,8 +211,8 @@ to change it the game starts anew once, by itself (auto_display=0 in mw4vr.ini: 
 - The HUD: the cockpit's monitors show radar, target, damage and weapons; compass, mission texts,
   cross-hair and target marks stay in the picture. In a cockpit without monitors and seen from outside
   the HUD is the game's own. The radar has its monitor to itself: heat and coolant, and the speed, which
-  stand far beside it in a wide picture, are two parts of their own beside the cross-hair. They stay with
-  the cross-hair and do not sway with the cockpit. They have no
+  stand far beside it in a wide picture, are two parts of their own beside the cross-hair. On the monitor they stay
+  with the cross-hair and do not sway with the cockpit; in the headset they lie on the cockpit's glass. They have no
   key of their own: Ctrl+Alt+Shift+1 chooses the radar, pressed again its heat, again its speed - the
   one framed is moved like any part, and Ctrl+Alt+1 puts it where you look, also onto a monitor.
 - The game's keys work as ever: a glance to the side turns the cockpit, the zoom window opens in the
@@ -531,8 +531,8 @@ nicht).
 - Das HUD: die Monitore des Cockpits zeigen Radar, Ziel, Schaden und Waffen; Kompass, Missionstexte,
   Fadenkreuz und Zielmarken bleiben im Bild. In einem Cockpit ohne Monitore und in der Außenansicht
   ist das HUD das des Spiels. Das Radar hat seinen Monitor für sich: Hitze und Kühlmittel sowie das
-  Tempo, die im breiten Bild weit daneben stehen, sind zwei eigene Teile neben dem Fadenkreuz. Sie bleiben beim
-  Fadenkreuz und schwingen nicht mit dem Cockpit. Sie
+  Tempo, die im breiten Bild weit daneben stehen, sind zwei eigene Teile neben dem Fadenkreuz. Am Monitor bleiben sie beim
+  Fadenkreuz und schwingen nicht mit dem Cockpit; im Headset liegen sie auf dem Cockpit-Glas. Sie
   haben keine eigene Taste: Strg+Alt+Umschalt+1 wählt das Radar, noch einmal gedrückt dessen Hitze,
   noch einmal dessen Tempo - das umrahmte Teil lässt sich wie jedes verschieben, und Strg+Alt+1 setzt
   es dorthin, wo du hinsiehst, auch auf einen Monitor.

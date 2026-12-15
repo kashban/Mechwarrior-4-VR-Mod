@@ -35,5 +35,7 @@ float armsSwing();
 void armsPlace(int swing, int turn, float ahead, float *m);
 // true: the game draws its mech itself in this frame (a glance to the side) and ours are left out
 bool armsGameDraws();
+// the glance as the game has it now: the eye's turn in the torso, radians (the element's sign). false: not known
+bool armsEyeYaw(float *yaw);
 
 #endif // MW4VR_ARMS_H

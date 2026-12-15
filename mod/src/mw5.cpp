@@ -143,10 +143,11 @@ static float mw5HudAspect() {
 static void mw5PartNow(int p, float *r) {
     memcpy(r, g_m5Part[p], sizeof g_m5Part[p]);
     if (p < M5_HEAT) return;
-    float u0, u1;
+    float u0, u1, heatTo, speedFrom;
     const bool alone = mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1);
-    if (p == M5_HEAT) r[2] = alone ? u0 : r[0];
-    if (p == M5_SPEED) r[0] = alone ? u1 : r[2];
+    mcRadarBars(u0, u1, mw5HudAspect(), &heatTo, &speedFrom);
+    if (p == M5_HEAT) r[2] = alone ? heatTo : r[0];
+    if (p == M5_SPEED) r[0] = alone ? speedFrom : r[2];
 }
 // a monitor's part as shown now: the weapon list's is as long as the list drawn, the radar's strip (as it comes:
 // nobody changed it by hand) is the radar alone in a wide picture
@@ -926,10 +927,6 @@ static void mw5Load() {
          g_mw5Name, g_m5N);
 }
 
-// the cockpit's turn against the game's camera (a glance to the side), in the headset: api.cpp tells it every frame
-static float g_m5Glance[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-void mw5GlanceTurn(const float *turn) { memcpy(g_m5Glance, turn, sizeof g_m5Glance); }
-
 // the monitors show the HUD (the near HUD quads are then left out, vr.cpp)
 bool mw5ScreensOn() { return mw5Active() && g_mw5ScreensWanted && g_m5Screens > 0 && g_m5HudSrv; }
 
@@ -991,7 +988,7 @@ int mw5GlassItems(GlassItem *out) {
         if (p == 4) it.rc[0] = g_m5WeaponsLeft, it.rc[3] = g_m5LanceMenu; // the list is as long as the mech has weapons
         if (p == 5) it.base[3] = it.rc[3] = g_vr.hudTop, it.rc[2] = g_m5WeaponsLeft;
         it.right = g[0], it.up = g[1], it.width = g[2], it.dist = g[3];
-        it.fixed = p >= M5_HEAT;
+        it.fixed = p >= M5_HEAT && g_flat; // (in the headset they are on the glass as the other parts are)
     }
     return n;
 }
@@ -1626,15 +1623,6 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
     if (g_swayValid && g_swayOn) {
         memcpy(D, g_swayR, sizeof D);
         for (int i = 0; i < 3; ++i) d[i] = g_swayT[i] * g_swayGain;
-    }
-    if (!view) { // in the headset: the cockpit's turn against the game's camera (on the monitor it is the head's, R)
-        const float *g = g_m5Glance;
-        float D2[9], d2[3];
-        for (int i = 0; i < 3; ++i) {
-            for (int j = 0; j < 3; ++j) D2[i * 3 + j] = g[i * 3] * D[j] + g[i * 3 + 1] * D[3 + j] + g[i * 3 + 2] * D[6 + j];
-            d2[i] = g[i * 3] * d[0] + g[i * 3 + 1] * d[1] + g[i * 3 + 2] * d[2];
-        }
-        memcpy(D, D2, sizeof D), memcpy(d, d2, sizeof d);
     }
     float o[3];
     for (int i = 0; i < 3; ++i)

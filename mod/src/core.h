@@ -519,19 +519,29 @@ static inline float mcListBottom(const float *r, const float *def, float found, 
 }
 // The radar's strip of the HUD image (u0 v0 u1 v1; the picture is `aspect` times as wide as high): heat and coolant
 // left of the radar, the speed right of it. The radar itself is round, as high as the strip, in the picture's
-// middle. In a picture about as wide as high the bars stand at the radar's rim, and the strip is one thing. In a
-// wide picture (a screen's, from MC_RADAR_WIDE on) they stand far out, and a monitor that shows the whole strip
-// shows the radar at a third of its width: there the strip is three parts - the radar alone (u0..u1 of it, the
-// square about u = 0.5), and what is left of the strip on either side. false: one thing (u0, u1: the strip's).
-static const float MC_RADAR_WIDE = 1.4f;
+// middle. A monitor that shows the whole strip shows the radar small (in a screen's wide picture at a third of its
+// width): the strip is three parts - the radar alone (u0..u1 of it, the square about u = 0.5), and what is left of
+// the strip on either side. false: one thing (u0, u1: the strip's) - no picture yet, or one much higher than wide.
+static const float MC_RADAR_WIDE = 1.4f, MC_RADAR_MIN = 0.9f;
 static inline bool mcRadarAlone(const float *strip, float aspect, float *u0, float *u1) {
     *u0 = strip[0], *u1 = strip[2];
-    if (!(aspect >= MC_RADAR_WIDE) || !(strip[3] > strip[1])) return false;
+    if (!(aspect >= MC_RADAR_MIN) || !(strip[3] > strip[1])) return false;
     const float half = 0.5f * (strip[3] - strip[1]) / aspect;
     if (!(0.5f - half > strip[0] + 0.01f && 0.5f + half < strip[2] - 0.01f)) return false; // (nothing left beside it)
     *u0 = 0.5f - half, *u1 = 0.5f + half;
     return true;
 }
+// Where the bars' parts end beside the radar's square u0..u1. In a wide picture (a screen's, from MC_RADAR_WIDE on)
+// the bars stand far out: heat and coolant end where the square begins, the speed begins where it ends. In a
+// picture about as wide as high (the headset's) the bars stand on the radar's rim, inside the square: their parts
+// reach into it - by 0.038 and 0.014 of a square picture's width, as measured there - and the radar's monitor
+// shows the bars on its rim as well.
+static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, float *speedFrom) {
+    const bool wide = aspect >= MC_RADAR_WIDE;
+    *heatTo = wide ? u0 : u0 + 0.038f / aspect;
+    *speedFrom = wide ? u1 : u1 - 0.014f / aspect;
+}
+
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
 // shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
 // picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
