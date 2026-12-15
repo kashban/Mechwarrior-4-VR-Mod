@@ -1757,6 +1757,37 @@ static void testAltBottom() {
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
 }
 
+static void testRadarAlone() {
+    const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
+    float a = -1, b = -1;
+    CHECK(mcRadarAlone(strip, 16.0f / 9.0f, &a, &b)); // a screen's picture: the radar alone, a square about 0.5
+    NEAR(a, 0.5f - 0.061875f);
+    NEAR(b, 0.5f + 0.061875f);
+    NEAR((b - a) * 16.0f / 9.0f, strip[3] - strip[1]); // as wide as high, in the picture's points
+    a = b = -1;
+    CHECK(!mcRadarAlone(strip, 1.0f, &a, &b)); // the headset's: the bars stand at the radar - one thing
+    CHECK(a == strip[0] && b == strip[2]);
+    CHECK(!mcRadarAlone(strip, 1.39f, &a, &b) && a == strip[0] && b == strip[2]);
+    CHECK(mcRadarAlone(strip, 1.4f, &a, &b)); // from here on
+    NEAR(a, 0.5f - 0.11f / 1.4f);
+    NEAR(b, 0.5f + 0.11f / 1.4f);
+    CHECK(!mcRadarAlone(strip, 0.0f, &a, &b) && !mcRadarAlone(strip, NAN, &a, &b)); // no picture yet
+    CHECK(a == strip[0] && b == strip[2]);
+    const float flat[4] = {0.3f, 0.9f, 0.7f, 0.9f}, up[4] = {0.3f, 0.9f, 0.7f, 0.8f};
+    CHECK(!mcRadarAlone(flat, 2.0f, &a, &b) && !mcRadarAlone(up, 2.0f, &a, &b)); // no strip
+    CHECK(a == 0.3f && b == 0.7f);
+    // a strip the square fills (but for less than a hundredth on a side): nothing to part
+    const float tightL[4] = {0.395f, 0.8f, 0.9f, 1.0f}, tightR[4] = {0.1f, 0.8f, 0.605f, 1.0f};
+    a = b = -1;
+    CHECK(mcRadarAlone(tightL, 2.0f, &a, &b)); // half 0.05: 0.45 lies inside 0.395
+    NEAR(a, 0.45f);
+    NEAR(b, 0.55f);
+    const float edgeL[4] = {0.445f, 0.8f, 0.9f, 1.0f}, edgeR[4] = {0.1f, 0.8f, 0.555f, 1.0f};
+    CHECK(!mcRadarAlone(edgeL, 2.0f, &a, &b) && a == 0.445f && b == 0.9f);  // 0.45 is not 0.01 inside 0.445
+    CHECK(!mcRadarAlone(edgeR, 2.0f, &a, &b) && a == 0.1f && b == 0.555f); // nor 0.55 inside 0.555
+    CHECK(mcRadarAlone(tightR, 2.0f, &a, &b) && nearly(a, 0.45f) && nearly(b, 0.55f));
+}
+
 static void testListBottom() {
     // the weapon list on a monitor: the part as it comes ends where the list drawn ends
     const float def[4] = {0.716f, 0, 1.0f, 0.124f}, hand[4] = {0.716f, 0, 1.0f, 0.224f};
@@ -2696,7 +2727,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();
