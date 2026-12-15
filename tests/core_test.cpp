@@ -1758,27 +1758,81 @@ static void testAltBottom() {
 }
 
 static void testGlanceOnly() {
-    const float deg = 0.01745329252f, q = 1.5707963f;
-    CHECK(mcGlanceOnly(0.0f) == 0.0f);
-    CHECK(mcGlanceOnly(0.97f * deg) == 0.0f && mcGlanceOnly(-0.97f * deg) == 0.0f); // the steps' turn: none
-    CHECK(mcGlanceOnly(1.49f * deg) == 0.0f && mcGlanceOnly(-1.49f * deg) == 0.0f);
-    CHECK(mcGlanceOnly(0.02618f) == 0.0f && mcGlanceOnly(-0.02618f) == 0.0f); // (the edge itself: still none)
-    // the pan: from none to the quarter turn evenly, no step at either end
-    CHECK(mcGlanceOnly(1.51f * deg) > 0 && mcGlanceOnly(1.51f * deg) < 0.02f * deg);
-    CHECK(mcGlanceOnly(-1.51f * deg) < 0 && mcGlanceOnly(-1.51f * deg) > -0.02f * deg);
-    NEAR(mcGlanceOnly(45.0f * deg), 45.0f * deg); // (the middle stays the middle)
-    NEAR(mcGlanceOnly(-45.0f * deg), -45.0f * deg);
-    NEAR(mcGlanceOnly(19.0f * deg), (19.0f - 1.5f) / 87.0f * 90.0f * deg);
-    NEAR(mcGlanceOnly(-30.0f * deg), -(30.0f - 1.5f) / 87.0f * 90.0f * deg);
-    CHECK(mcGlanceOnly(88.4f * deg) < q && mcGlanceOnly(88.4f * deg) > q - 0.2f * deg);
-    NEAR(mcGlanceOnly(88.6f * deg), q); // at the glance's end: the quarter turn, the steps' turn left out
-    NEAR(mcGlanceOnly(-90.963f * deg), -q);
-    NEAR(mcGlanceOnly(91.4f * deg), q);
-    CHECK(mcGlanceOnly(-91.6f * deg) < -q && mcGlanceOnly(-91.6f * deg) > -q - 0.2f * deg); // (on to the next)
-    NEAR(mcGlanceOnly(135.0f * deg), 135.0f * deg);
-    NEAR(mcGlanceOnly(179.0f * deg), 2 * q);
-    for (float a = -3.2f; a < 3.2f; a += 0.001f) // no step anywhere: a thousandth on is never much more than that
-        CHECK(fabsf(mcGlanceOnly(a + 0.001f) - mcGlanceOnly(a)) < 0.0011f);
+    const float deg = 0.01745329252f, q = 1.5707963f, dt = 1.0f / 97;
+    McGlance s = {};
+    CHECK(mcGlanceStep(s, 0.0f, dt) == 0.0f && s.has && s.prev == 0.0f); // the first: none
+    // standing in the steps: a degree to and fro, once a second - no glance
+    for (int i = 1; i <= 200; ++i) CHECK(mcGlanceStep(s, sinf(6.2832f * (float)i * dt) * deg, dt) == 0.0f);
+    // a glance: a degree and a half a frame for 60 frames, the steps' turn on top - taken step by step as it comes
+    float el = s.prev, g = 0;
+    for (int i = 1; i <= 60; ++i) {
+        const float was = el, gWas = g;
+        el = -1.5f * deg * (float)i + sinf(6.2832f * (float)(200 + i) * dt) * deg;
+        g = mcGlanceStep(s, el, dt);
+        NEAR(g - gWas, el - was); // (no step of its own in it)
+    }
+    CHECK(fabsf(g + q) < 2.1f * deg && g != -q); // what the steps added in the pan is still in it
+    // ... and goes out of it standing, slowly: two degrees a second
+    const float off = g + q;
+    float g1 = mcGlanceStep(s, el, dt);
+    NEAR(fabsf(g1 - g), MC_GLANCE_EASE * dt);
+    CHECK(fabsf(g1 + q) < fabsf(off));
+    for (int i = 0; i < 97; ++i) g1 = mcGlanceStep(s, el + 0.2f * deg * sinf((float)i * 0.1f), dt);
+    CHECK(g1 == -q); // (and stays there, the steps' turn left out)
+    for (int i = 0; i < 20; ++i) CHECK(mcGlanceStep(s, el + sinf((float)i * 0.05f) * 0.5f * deg, dt) == -q);
+    // back: the same the other way
+    for (int i = 1; i <= 60; ++i) el += 1.5f * deg, g = mcGlanceStep(s, el, dt);
+    CHECK(fabsf(g) < 1.6f * deg);
+    for (int i = 0; i < 200; ++i) g = mcGlanceStep(s, el, dt);
+    CHECK(g == 0.0f);
+    // the first call in a glance, or in its pan
+    McGlance a = {}, b = {}, c = {}, e = {};
+    NEAR(mcGlanceStep(a, 89.0f * deg, dt), q);
+    NEAR(mcGlanceStep(b, -91.0f * deg, dt), -q);
+    NEAR(mcGlanceStep(c, 40.0f * deg, dt), 40.0f * deg);
+    CHECK(mcGlanceStep(e, 2.99f * deg, dt) == 0.0f);
+    McGlance f = {};
+    NEAR(mcGlanceStep(f, 3.01f * deg, dt), 3.01f * deg); // (from three degrees on: a pan)
+    McGlance f2 = {}, f3 = {};
+    CHECK(mcGlanceStep(f2, MC_GLANCE_NEAR, dt) == MC_GLANCE_NEAR); // (the edge itself: a pan)
+    NEAR(mcGlanceStep(f3, q - 0.2f, dt), q - 0.2f);                // (short of a quarter turn by more: a pan too)
+    // what is a pan: faster than MC_GLANCE_PAN (0.7 a second: at a tenth of a second, 0.07 a call)
+    McGlance h = {};
+    mcGlanceStep(h, 0.5f, 0.1f); // (in a pan, far from a quarter turn: nothing eased)
+    CHECK(mcGlanceStep(h, 0.5f + 0.0699f, 0.1f) == 0.5f && h.prev == 0.5f + 0.0699f); // slower: the steps'
+    NEAR(mcGlanceStep(h, h.prev + 0.0701f, 0.1f), 0.5701f);                            // faster: taken
+    NEAR(mcGlanceStep(h, h.prev - 0.0701f, 0.1f), 0.5f);                               // (to either side)
+    CHECK(mcGlanceStep(h, h.prev - 0.0699f, 0.1f) == h.g && fabsf(h.g - 0.5f) < 1e-6f);
+    McGlance k = {};
+    k.has = true, k.prev = 0, k.g = 0;
+    CHECK(mcGlanceStep(k, 0.07f, 0.1f) == 0.0f); // (the edge itself: not faster)
+    // the easing: only within MC_GLANCE_NEAR of a quarter turn's multiple, never past it, to either side
+    McGlance m = {};
+    m.has = true, m.prev = 1.0f, m.g = q + 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q + 0.052f - 0.0035f);
+    m.g = q - 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q - 0.052f + 0.0035f);
+    m.g = q + 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q + 0.053f); // (too far: a pan that stopped half-way stays)
+    m.g = q - 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q - 0.053f);
+    m.g = MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == MC_GLANCE_NEAR); // (the edge itself: stays)
+    m.g = -MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -MC_GLANCE_NEAR);
+    m.g = q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q); // (the last of it: to the multiple, not past)
+    m.g = q - 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q);
+    m.g = -q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -q);
+    m.g = 2 * q + 0.03f;
+    NEAR(mcGlanceStep(m, 1.0f, 1.0f), 2 * q); // (a second: 0.035, more than was left)
+    // no time told: every change is taken (nothing is held back, nothing eased)
+    McGlance z = {};
+    z.has = true, z.prev = 0.1f, z.g = 0.01f;
+    NEAR(mcGlanceStep(z, 0.1001f, 0.0f), 0.0101f);
+    CHECK(mcGlanceStep(z, 0.1001f, 0.0f) == z.g && fabsf(z.g - 0.0101f) < 1e-6f);
 }
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};

@@ -148,8 +148,18 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
     const bool seat = g_apiCkKnown && g_apiCkView; // (as the frame before told)
     float el = 0;
     // (the glance alone: with the steps the eye turns a degree to and fro, and that stays the camera's - taken out
-    // too, the cross-hair and the pilot's head swayed against the world)
-    g_apiYawEl = seat && armsEyeYaw(&el) ? mcGlanceOnly(el) : 0;
+    // too, the cross-hair and the pilot's head swayed against the world. core.h, mcGlanceStep, tells them apart.)
+    static McGlance glance;
+    static LONGLONG glanceAt;
+    const LONGLONG tNow = perfNow();
+    const float dt = glanceAt ? fminf(fmaxf((float)((double)(tNow - glanceAt) / (double)perfFreq()), 0.002f), 0.1f) : 0.01f;
+    glanceAt = tNow;
+    if (seat && armsEyeYaw(&el)) {
+        g_apiYawEl = mcGlanceStep(glance, el, dt);
+    } else {
+        g_apiYawEl = 0;
+        glance = McGlance{}; // (seen from outside, no mech: begun anew in the seat)
+    }
     g_apiYawUsed = !seat ? 0 : g_apiYawSign ? (float)g_apiYawSign * g_apiYawEl : fabsf(g_apiYawPose) > 0.05f ? g_apiYawPose : 0;
     // (the interface's axes: x right, y up, -z ahead - the pose's turn with z the other way round)
     const float gc = cosf(g_apiYawUsed), gs = sinf(g_apiYawUsed);

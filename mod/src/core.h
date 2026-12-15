@@ -545,15 +545,33 @@ static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, 
 }
 
 // The eye's turn in the mech's torso (radians about its upright axis) without what the steps add: a glance of the
-// game's is a quarter turn to a side (or none), panned into over some frames, and with every step the eye turns a
-// degree to and fro about that. Within a degree and a half of a quarter turn's multiple: that multiple. Between
-// two of them (the pan): from the one to the other evenly, without a step at either end - a step there was a
-// jerk of the whole picture as a glance began and ended.
-static inline float mcGlanceOnly(float yaw) {
-    const float quarter = 1.5707963f, edge = 0.02618f;
-    const float from = floorf(yaw / quarter) * quarter, in = yaw - from; // (alike to both sides)
-    const float part = fminf(fmaxf((in - edge) / (quarter - 2 * edge), 0.0f), 1.0f);
-    return from + part * quarter;
+// game's is a quarter turn to a side (or none), panned into quickly (some 145 degrees a second), and with every
+// step the eye turns a degree to and fro about that, slowly (below 10 degrees a second). The two are told apart by
+// their speed: a change faster than MC_GLANCE_PAN is the glance's and is taken as it comes; a slower one is the
+// steps' and is left out. What the steps added while the glance panned stays in it - two degrees at most: standing
+// within MC_GLANCE_NEAR of a quarter turn's multiple, the glance goes to that multiple, MC_GLANCE_EASE a second
+// (too slowly to be seen). (Told apart by their size - a glance from a degree and a half on - the picture jerked
+// as a glance began and ended: the pan's first step is as large as that.)
+// s: kept between the calls (zeroed: nothing known yet). el: the eye's turn now. dt: seconds since the call before.
+struct McGlance {
+    float g, prev;
+    bool has;
+};
+static const float MC_GLANCE_PAN = 0.7f, MC_GLANCE_EASE = 0.035f, MC_GLANCE_NEAR = 0.0524f;
+static inline float mcGlanceStep(McGlance &s, float el, float dt) {
+    const float quarter = 1.5707963f;
+    if (!s.has) { // the first: at a quarter turn's multiple, or panning
+        const float whole = roundf(el / quarter) * quarter;
+        s.has = true, s.prev = el;
+        s.g = fabsf(el - whole) < MC_GLANCE_NEAR ? whole : el;
+        return s.g;
+    }
+    const float d = el - s.prev;
+    s.prev = el;
+    if (fabsf(d) > MC_GLANCE_PAN * dt) return s.g += d;
+    const float off = roundf(s.g / quarter) * quarter - s.g, step = MC_GLANCE_EASE * dt;
+    if (fabsf(off) < MC_GLANCE_NEAR) s.g += fminf(fmaxf(off, -step), step);
+    return s.g;
 }
 
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
