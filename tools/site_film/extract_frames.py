@@ -15,6 +15,7 @@ import glob
 import json
 import os
 import subprocess
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, 'site', 'film', 'frames')
@@ -30,7 +31,16 @@ def duration(path):
     return float(out.strip())
 
 
-def main():
+def command(src, start, length, fps, width, quality):
+    """the call of ffmpeg that writes the frames"""
+    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-ss', '%g' % start]
+    if length:
+        cmd += ['-t', '%g' % length]
+    cmd += ['-i', src, '-vf', 'fps=%.6f,scale=%d:-2' % (fps, width), '-q:v', '%d' % quality]
+    return [*cmd, os.path.join(OUT, 'f_%04d.jpg')]
+
+
+def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('video')
     ap.add_argument('--frames', type=int, default=200, help='how many frames the page loads (default 200)')
@@ -38,19 +48,14 @@ def main():
     ap.add_argument('--quality', type=int, default=5, help="JPEG quality, ffmpeg's -q:v: 2 best .. 31 worst")
     ap.add_argument('--start', type=float, default=0.0, help='seconds into the video')
     ap.add_argument('--length', type=float, default=0.0, help='seconds to use (0: to the end)')
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     length = a.length or duration(a.video) - a.start
     fps = a.frames / length
     os.makedirs(OUT, exist_ok=True)
     for old in glob.glob(os.path.join(OUT, 'f_*.jpg')):
         os.remove(old)
-    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-ss', str(a.start)]
-    if a.length:
-        cmd += ['-t', str(a.length)]
-    cmd += ['-i', a.video, '-vf', 'fps=%.6f,scale=%d:-2' % (fps, a.width), '-q:v', str(a.quality)]
-    cmd += [os.path.join(OUT, 'f_%04d.jpg')]
-    subprocess.run(cmd, check=True)
+    subprocess.run(command(a.video, a.start, a.length, fps, a.width, a.quality), check=True)
 
     count = len(glob.glob(os.path.join(OUT, 'f_*.jpg')))
     with open(os.path.join(OUT, 'frames.json'), 'w', encoding='utf-8') as f:
@@ -61,4 +66,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

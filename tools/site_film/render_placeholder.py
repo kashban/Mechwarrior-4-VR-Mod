@@ -10,6 +10,7 @@
 import argparse
 import os
 import subprocess
+import sys
 
 from PIL import Image
 
@@ -79,17 +80,21 @@ def frames(w, h, fps):
         yield img
 
 
-def main():
+def command(dst, w, h, fps):
+    """the call of ffmpeg that takes raw RGB frames on its input and writes an MP4"""
+    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24']
+    cmd += ['-s', '%dx%d' % (w, h), '-r', '%d' % fps, '-i', '-']
+    return [*cmd, '-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', dst]
+
+
+def main(argv):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', default=os.path.join(ROOT, 'film_placeholder.mp4'))
     ap.add_argument('--width', type=int, default=1920)
     ap.add_argument('--height', type=int, default=1080)
     ap.add_argument('--fps', type=int, default=30)
-    a = ap.parse_args()
-    cmd = ['ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24']
-    cmd += ['-s', '%dx%d' % (a.width, a.height), '-r', str(a.fps), '-i', '-']
-    cmd += ['-c:v', 'libx264', '-crf', '16', '-pix_fmt', 'yuv420p', a.out]
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
+    a = ap.parse_args(argv)
+    with subprocess.Popen(command(a.out, a.width, a.height, a.fps), stdin=subprocess.PIPE) as p:
         assert p.stdin is not None
         for img in frames(a.width, a.height, a.fps):
             p.stdin.write(img.tobytes())
@@ -98,4 +103,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    main(sys.argv[1:])

@@ -5,7 +5,7 @@ still frames, and `site/film/film.js` draws the frame that belongs to the scroll
 Below it, every section has one small effect of its own (words lit by scrolling, cards with a light that
 follows the pointer, a before/after slider, counters, drifting video posters, a line-by-line system check,
 magnetic buttons). Plain HTML, CSS and JavaScript, nothing from third parties, works on GitHub Pages as it is.
-German and English on the same page, with a button in the header.
+English first, German for browsers that ask for German, and a button in the header to switch (remembered).
 
 ## Swapping in a real recording
 
