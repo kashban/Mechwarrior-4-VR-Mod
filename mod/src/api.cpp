@@ -267,10 +267,16 @@ static void apiHudKeep(const MW4FrameInfo *info) {
 //   - the renderer's terrain and what it plants there: the interface tells (worldComplete);
 //   - what else the renderer adds to the map - models of its own in place of the game's, water, what stands
 //     about: the interface does not tell. The mod's hooks on the device do (hooks.cpp): nothing made for a while;
-//   - the cockpit of ours for this mech: read from its file in one of the first frames.
+//   - the cockpit of ours for this mech: read from its file in one of the first frames. Which mech that is the
+//     game tells at the frame's end (g_apiMechFrame) - until then the cockpit loaded is the mission's before, and
+//     that one being there says nothing. (A mission that begins outside the mech and never asked: as it was.)
 // Not for ever: see mcHoldMax. [vr] load_hold=0: nothing is held back. How dark this frame's picture is, 0..1.
+static unsigned g_apiMechFrame; // the frame the game told the mech's name in
+static bool g_apiMechTold;
 static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
     static McHold hold;
+    static unsigned f0;
+    static bool seated;
     static ULONGLONG t0, tWorld, tCockpit, tShown;
     static LONG bufs0, texs0, bufsShown, texsShown;
     static bool everWorld, everCockpit;
@@ -280,8 +286,11 @@ static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
     const ULONGLONG now = GetTickCount64();
     const LONG bufs = g_loadBufs, texs = g_loadTexs;
     const bool quiet = mcLoadQuiet((unsigned)now, (unsigned)g_loadTick, bufs != 0 || texs != 0);
-    const bool cockpit = !g_mw5On || !g_mw5Name[0] || g_mw5State != 0;
     const int was = hold.state;
+    if (world && was == MC_HOLD_IDLE) f0 = g_frame, seated = false;
+    if (world && info->screen != MW4_CUTSCENE) seated = true;
+    const bool mech = !seated || (g_apiMechTold && (int)(g_apiMechFrame - f0) >= 0);
+    const bool cockpit = !g_mw5On || (mech && (!g_mw5Name[0] || g_mw5State != 0));
     if (world && was == MC_HOLD_IDLE) {
         t0 = now, tWorld = tCockpit = 0, everWorld = everCockpit = false, bufs0 = bufs, texs0 = texs;
         logf("hold: frame %u: a mission begins (screen %d, map '%s') - its picture is held back until all is loaded",
@@ -397,7 +406,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
     {                // a battle begins: which mech - its profile, its cockpit (asked until the game tells the name)
         static bool was, known;
         if (battle && !was) known = false;
-        if (battle && !known) known = mechByName();
+        if (battle && !known && (known = mechByName()) != false) g_apiMechFrame = g_frame, g_apiMechTold = true;
         was = battle;
     }
     mw5OnPresent();
