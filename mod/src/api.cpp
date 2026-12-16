@@ -275,8 +275,8 @@ static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
     static LONG bufs0, texs0, bufsShown, texsShown;
     static bool everWorld, everCockpit;
     if (!g_apiHold) return 0;
-    const bool world =
-        stereo && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED || info->screen == MW4_CUTSCENE);
+    const bool world = (stereo || g_flat) &&
+                       (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED || info->screen == MW4_CUTSCENE);
     const ULONGLONG now = GetTickCount64();
     const LONG bufs = g_loadBufs, texs = g_loadTexs;
     const bool quiet = mcLoadQuiet((unsigned)now, (unsigned)g_loadTick, bufs != 0 || texs != 0);
@@ -318,6 +318,42 @@ static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
         tShown = 0;
     }
     return a;
+}
+
+// ... once a frame, wherever it is asked first: on the monitor the HUD's picture is where the sheet goes, and that
+// is done before the frame's end.
+static float apiHoldNow(const MW4FrameInfo *info) {
+    static unsigned frame = ~0u;
+    static float a;
+    if (frame != g_frame) frame = g_frame, a = apiHoldStep(info, info->stereo != 0);
+    return a;
+}
+// On the monitor the game's one picture is the window's: nothing of ours stands between it and the screen. The
+// picture held back is a black sheet in the HUD's picture, which the renderer lays over the world itself - as the
+// game does with its own fades -, and no HUD meanwhile (HUD_DONE). A frame without a HUD's picture of the
+// renderer's own (ours not taken, a film without a HUD): the window's finished picture is darkened instead.
+static unsigned g_flatSheetFrame = ~0u; // the frame whose HUD's picture is the sheet
+static bool apiFlatSheet(const MW4FrameInfo *info) {
+    const float a = g_flat ? apiHoldNow(info) : 0;
+    if (!(a > 0) || !g_flatOwn || !crossSheet(info->context, g_flatOwn, a)) return false;
+    g_flatSheetFrame = g_frame;
+    return true;
+}
+static void apiFlatDark(const MW4FrameInfo *info) {
+    const float a = g_flat ? apiHoldNow(info) : 0;
+    static int told = -1;
+    const int how = !(a > 0) ? told : g_flatSheetFrame == g_frame ? 0 : 1;
+    if (a > 0 && g_flatSheetFrame != g_frame) {
+        const bool ok = info->colourRtv && g_apiDeskW && g_apiDeskH &&
+                        crossDark(info->context, info->colourRtv, g_apiDeskW, g_apiDeskH, a);
+        if (!ok && told != 2) logf("hold: frame %u: on the monitor - the picture could NOT be darkened", g_frame);
+        if (!ok) told = 2;
+    }
+    if (how != told && told != 2) {
+        told = how;
+        logf("hold: frame %u: on the monitor - the picture is held back by %s", g_frame,
+             how == 0 ? "a black sheet in the HUD's picture" : "darkening the window's finished picture");
+    }
 }
 
 // a frame is over: its pictures go to the headset, then the test run's record (e2e.cpp, perf.cpp) and a line for
@@ -397,8 +433,9 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         PerfScope perf(PF_OURS);
         ApiEnd end = {};
         end.stereo = stereo;
-        end.hold = apiHoldStep(info, stereo);
+        end.hold = apiHoldNow(info);
         end.dark = stereo && end.hold >= 1;
+        apiFlatDark(info);
         end.flat = stereo ? nullptr : info->colour;
         ID3D11Texture2D *relief[2] = {}; // ([vr] menu_3d: the menu's picture as a relief, one for each eye)
         // (taken from the menu's own draws where the hooks for them are placed - the mech with depth, each stage in
@@ -649,7 +686,9 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         static GlassItem glass[MC_GLASSES];
         const bool seat = (mw5ScreensOn() || mw5GlassItems(glass) > 0) && (!g_apiCkKnown || g_apiCkView);
         // (the menu alone only where the HUD is on the monitors: else the game's picture is right as it is)
-        if (ours && vrFlatMenu(info->context, seat ? g_flatOwn : nullptr, g_apiHud, info->screen == MW4_PAUSED)) {
+        if (apiFlatSheet(info)) {
+            // (a mission's first pictures are held back: the sheet alone)
+        } else if (ours && vrFlatMenu(info->context, seat ? g_flatOwn : nullptr, g_apiHud, info->screen == MW4_PAUSED)) {
             static bool told;
             if (!told) logf("api: frame %u: on the monitor - a paused battle's menu alone, without the HUD under it", g_frame);
             told = true;
