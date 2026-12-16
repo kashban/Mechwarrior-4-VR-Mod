@@ -119,11 +119,16 @@ def vcvars_env():
     return env if 'VSCMD_VER' in env else dict(os.environ)
 
 
-def run_tests(scope, path, base_env):
+# The unchanged file's run is the first one: the compiler starts cold there (26 s on GitHub's runner for a build that
+# takes 3 s afterwards), and a mutant's limit - made for a loop that never ends - would call sound tests failed.
+FIRST_RUN_S = 300
+
+
+def run_tests(scope, path, base_env, limit=None):
     cmd, extra = scope['run'](path)
     p = subprocess.Popen(cmd, cwd=ROOT, env=dict(base_env, **extra), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        return p.wait(scope.get('timeout', 120))
+        return p.wait(limit or scope.get('timeout', 120))
     except subprocess.TimeoutExpired:  # a mutant that never ends: the whole tree goes (the test program is a grandchild)
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
         p.wait()
@@ -135,8 +140,11 @@ def run_scope(scope):
     with open(src, encoding='utf-8') as f:
         lines = f.read().split('\n')
     env = vcvars_env() if scope.get('vcvars') else dict(os.environ)
-    if run_tests(scope, None, env) != 0:
-        print('%s: the tests fail on the unchanged file - nothing mutated' % scope['name'])
+    t0 = time.time()
+    code = run_tests(scope, None, env, FIRST_RUN_S)
+    if code != 0:
+        print('%s: the tests fail on the unchanged file - nothing mutated (%s after %.0f s)'
+              % (scope['name'], 'no end' if code == -1 else 'exit code %d' % code, time.time() - t0))
         return None
     killed, survivors = 0, []
     t0 = time.time()
