@@ -26,8 +26,9 @@ flat_seat=0 -0.10 0.30
 ; width, where the head turns to them; on a screen they are small. So many times as wide, and so many degrees
 ; higher, all of them (0.25..4, -30..30). Read again every two seconds. (Heat and coolant, and the speed, are
 ; parts of their own while a monitor shows the radar - glass_heat, glass_speed in the cockpit's file. On the
-; monitor they stay with the cross-hair and do not sway with the cockpit.)
-flat_glass=1.5 4
+; monitor they stay with the cross-hair and do not sway with the cockpit. A third number: those two so many
+; degrees higher still, clear of the weapon groups beside the cross-hair; 1.5 where it is left out.)
+flat_glass=1.5 4 1.5
 ; enabled=3: mw4hook reads its window's kind at the start ([display] mode in mw4hook.ini), before MW4VR has looked
 ; for a headset. 1 = MW4VR sets it as the start turns out - borderless (the whole screen) on the monitor, windowed
 ; ([display] resolution) in the headset - and, where it had to change it, starts the game anew once; a mode other

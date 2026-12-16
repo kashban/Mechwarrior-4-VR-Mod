@@ -3741,24 +3741,28 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
     copy->GetDesc(&d);
     // A part's place and width are the headset's, where the head turns to it: on a screen it is a small thing at
     // the picture's edge. [vr] flat_glass: so many times as wide, and so many degrees higher, for all of them
-    // (read again every two seconds - it is set by eye, with the game running).
-    static float wider = 1.5f, higher = 4.0f;
+    // (read again every two seconds - it is set by eye, with the game running). A third number: heat and speed,
+    // which stand beside the cross-hair, so many degrees higher still - made wider they grow downwards too, and
+    // the speed's bars (the jump jets' among them) reached into the weapon groups under the cross-hair's right.
+    static float wider = 1.5f, higher = 4.0f, bars = 1.5f;
     static unsigned readFrame = ~0u;
     if (readFrame == ~0u || g_frame - readFrame >= 240) {
         const bool first = readFrame == ~0u;
         readFrame = g_frame;
         wchar_t t[64];
         GetPrivateProfileStringW(L"vr", L"flat_glass", L"", t, 64, (g_dir + L"mw4vr.ini").c_str());
-        float a, b;
-        if (swscanf_s(t, L"%f %f", &a, &b) == 2 && a >= 0.25f && a <= 4 && fabsf(b) <= 30) {
-            if (!first && (a != wider || b != higher))
-                logf("hud: [vr] flat_glass read again - the glass's parts %.2f times as wide, %.1f degrees higher", a, b);
-            wider = a, higher = b;
+        float a, b, c = 1.5f;
+        if (swscanf_s(t, L"%f %f %f", &a, &b, &c) >= 2 && a >= 0.25f && a <= 4 && fabsf(b) <= 30 && fabsf(c) <= 30) {
+            if (!first && (a != wider || b != higher || c != bars))
+                logf("hud: [vr] flat_glass read again - the glass's parts %.2f times as wide, %.1f degrees higher, "
+                     "heat and speed %.1f more",
+                     a, b, c);
+            wider = a, higher = b, bars = c;
         }
         if (first)
             logf("hud: on the monitor the parts on the cockpit's glass are %.2f times as wide and %.1f degrees higher "
-                 "than in the headset ([vr] flat_glass)",
-                 wider, higher);
+                 "than in the headset, heat and speed %.1f degrees more ([vr] flat_glass)",
+                 wider, higher, bars);
     }
     int np = 0, nq = 0;
     for (int i = 0; i < rects.n; ++i) {
@@ -3771,7 +3775,7 @@ bool vrFlatHud(ID3D11DeviceContext *ctx, ID3D11Texture2D *into, ID3D11Texture2D 
         const bool solid = r[4] >= MC_GLASS_OPAQUE;
         const GlassItem &it = gi[(int)r[4] - (solid ? MC_GLASS_OPAQUE : MC_GLASS)];
         float gp[3], gq[4];
-        mcGlassPose(it.right, it.up + higher, it.dist, gp, gq);
+        mcGlassPose(it.right, it.up + higher + (it.fixed ? bars : 0), it.dist, gp, gq);
         const float mu = mcGlassScale(it.width * wider, it.dist, it.base[2] - it.base[0]),
                     mv = mu * (float)d.Height / (float)d.Width;
         const XrQuaternionf lq = {gq[0], gq[1], gq[2], gq[3]};

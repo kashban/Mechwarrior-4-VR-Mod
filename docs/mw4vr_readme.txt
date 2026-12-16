@@ -225,6 +225,7 @@ to change it the game starts anew once, by itself (auto_display=0 in mw4vr.ini: 
   picture: flat_seat in mw4vr.ini (metres right, up, back).
 - What a cockpit shows on its glass instead of on monitors lies there on the monitor too, 1.5 times as
   wide and 4 degrees higher than in the headset: flat_glass in mw4vr.ini (read again while the game runs).
+  Heat and speed stand another 1.5 degrees higher, clear of the weapon groups: its third number.
 
 Not there yet: MW4VR's notes and its page of keys (Ctrl+F1), the menus in depth, a seat of its own for
 each cockpit (the one above was set in the Timber Wolf's). MW4VR's keys for the seat and the HUD's
@@ -548,6 +549,7 @@ nicht).
   ist: flat_seat in mw4vr.ini (Meter nach rechts, oben, hinten).
 - Was ein Cockpit statt auf Monitoren auf seinem Glas zeigt, liegt auch am Bildschirm dort, 1,5-mal so
   breit und 4 Grad höher als im Headset: flat_glass in mw4vr.ini (wird bei laufendem Spiel neu gelesen).
+  Hitze und Geschwindigkeit stehen weitere 1,5 Grad höher, frei von den Waffengruppen: die dritte Zahl.
 
 Noch nicht dabei: die Hinweise von MW4VR und seine Tastenseite (Strg+F1), die Menüs mit Tiefe, ein
 eigener Sitz je Cockpit (der oben wurde im Cockpit des Timber Wolf eingestellt). Die Tasten von MW4VR
