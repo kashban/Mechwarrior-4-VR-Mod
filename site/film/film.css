@@ -182,3 +182,115 @@ footer .small { font-size: 12px; opacity: .7; }
 @media (prefers-reduced-motion: reduce) {
   .card, .video-img img, .button, .cap, .syscheck > div { transition: none !important; }
 }
+
+/* ===================================================================================================
+   2002 → today. The film opens inside a menu screen in the manner of the game's own era (weathered
+   steel, ochre trim, hazard stripes, an orange title tab, glowing green type), built from CSS only:
+   no picture of the game's interface is used. --r runs from 1 (2002) to 0 (today) with the scroll
+   (film.js) while the camera pushes through the canopy; the frame opens and the modern page is left.
+   =================================================================================================== */
+
+:root {
+  --r: 1;
+  --steel: #3a3c3a;
+  --steel-hi: #6b6d62;
+  --olive: #2d4131;
+  --ochre: #b88a35;
+  --orange: #ff8a1f;
+  --menu-green: #7dff6a;
+  --haz-y: #e2b028;
+  --haz-b: #4a5a72;
+  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.retro { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.r-bar {
+  position: absolute; display: flex; align-items: center; justify-content: center; gap: 14px;
+  background:
+    var(--noise),
+    radial-gradient(ellipse at 20% 30%, #6a3f1c55, transparent 40%),
+    radial-gradient(ellipse at 80% 70%, #5a361855, transparent 45%),
+    repeating-linear-gradient(45deg, #ffffff08 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(-45deg, #00000022 0 2px, transparent 2px 9px),
+    linear-gradient(var(--steel-hi), var(--steel) 45%, #252624);
+  box-shadow: inset 0 0 0 3px #1a1b19, inset 0 0 0 6px var(--ochre), inset 0 0 0 8px #1a1b19, 0 0 30px #000c;
+  opacity: var(--r);
+  transition: none;
+}
+.r-top { top: 0; left: 0; right: 0; height: 58px; border-bottom: 10px solid var(--ochre); justify-content: space-between; padding: 0 22px 0 clamp(70px, 9vw, 150px);
+  transform: translateY(calc((1 - var(--r)) * -120%)); z-index: 2; }
+.r-bottom { border-top: 10px solid var(--ochre); bottom: 0; left: 0; right: 0; height: clamp(56px, 9vh, 86px); transform: translateY(calc((1 - var(--r)) * 120%)); }
+.r-left, .r-right { top: 0; bottom: 0; width: max(48px, calc((100vw - (100vh - 140px) * 4 / 3) / 2)); /* a 4:3 window, like a monitor of 2002 */ flex-direction: column; padding: 80px 0 100px; justify-content: space-between; }
+.r-left { left: 0; transform: translateX(calc((1 - var(--r)) * -120%)); }
+.r-right { right: 0; transform: translateX(calc((1 - var(--r)) * 120%)); }
+
+.r-title {
+  font: 700 clamp(16px, 2vw, 24px) Verdana, Tahoma, 'DejaVu Sans', sans-serif; color: var(--orange);
+  background: linear-gradient(#232521, #121311); padding: 6px 28px; border: 2px solid #0b0c0b; border-top: 0;
+  box-shadow: inset 0 -2px 0 #4a4b43; text-shadow: 0 0 6px #ff6a0055; align-self: flex-start; margin-top: 4px;
+}
+.r-clock { font: 15px Verdana, Tahoma, sans-serif; color: #d8d6c8; background: #0b0c0b; padding: 3px 10px; border: 1px solid #55564e; }
+.r-x { width: 30px; height: 30px; display: grid; place-items: center; color: #2a0d05; font-weight: 700;
+  background: linear-gradient(#e08a3a, #a2501e); border: 2px solid #1a1b19; box-shadow: 0 0 0 2px var(--ochre); }
+.r-grill {
+  width: 62%; aspect-ratio: 1; border-radius: 6px; border: 3px solid #1a1b19;
+  background: repeating-linear-gradient(0deg, #111 0 3px, transparent 3px 11px), repeating-linear-gradient(90deg, #111 0 3px, #4b4d47 3px 11px);
+  box-shadow: inset 0 0 12px #000, 0 0 0 3px #575950;
+}
+.r-hazard { width: 34%; flex: 1; margin: 18px 0; border: 2px solid #1a1b19;
+  background: repeating-linear-gradient(-45deg, var(--haz-y) 0 12px, var(--haz-b) 12px 24px); box-shadow: inset 0 0 10px #000a; }
+.r-hazard.wide { flex: 1; width: auto; height: 16px; margin: 0 4vw; }
+.r-pill {
+  font: 700 15px Verdana, Tahoma, sans-serif; color: #fff; padding: 8px 34px; border-radius: 30px; white-space: nowrap;
+  background: linear-gradient(#5a5c55, #2c2d29); border: 2px solid #11120f; box-shadow: 0 0 0 2px #8a8b80, inset 0 1px 0 #9a9b90;
+}
+@media (max-width: 720px) { .r-hazard.wide { display: none; } .r-left, .r-right { width: 30px; } .r-grill { display: none; } }
+
+/* the picture itself looks its age while --r is high: scan lines, a touch of green, lower contrast */
+.scanlines { position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: repeating-linear-gradient(transparent 0 2px, #00000055 2px 4px); opacity: calc(var(--r) * .55); }
+#film-canvas { filter: saturate(calc(1 - var(--r) * .15)) contrast(calc(1 - var(--r) * .08)) sepia(calc(var(--r) * .12)); }
+
+/* the modern strip at the top only arrives with today */
+.top { opacity: calc(1 - var(--r)); pointer-events: none; }
+.today .top { pointer-events: auto; }
+
+/* captions of 2002: the menu's glowing green type */
+.cap.old h1, .cap.old h2 {
+  font-family: Verdana, Tahoma, 'DejaVu Sans', sans-serif; color: #d9ffd2;
+  text-shadow: 0 0 6px var(--menu-green), 0 0 18px #3dff2a, 0 0 34px #1f8a1a, 0 2px 2px #000;
+  background: radial-gradient(ellipse, #0a1a0acc, transparent 70%); padding: 6px 20px;
+}
+.r-date { font: 700 15px Verdana, sans-serif !important; color: var(--orange) !important; letter-spacing: .3em; margin-bottom: .5em !important; }
+.cap.old { bottom: 20vh; }
+
+/* --- today, with the old game in its bones: orange tabs, hazard trims, ochre lines */
+.sec::before {
+  content: ''; display: block; width: 64px; height: 8px; margin-bottom: 18px; border-radius: 1px;
+  background: repeating-linear-gradient(-45deg, var(--haz-y) 0 6px, var(--haz-b) 6px 12px);
+}
+.card .num, .unit, .syscheck dt, .compare-tag.r, .play { color: var(--orange); }
+.syscheck dt::before { color: var(--ochre); }
+.card:hover { border-color: #b88a3588; }
+.card { background: radial-gradient(420px circle at var(--mx) var(--my), #ff8a1f14, transparent 60%), linear-gradient(#161b18, #101412); }
+.card::before { background: radial-gradient(260px circle at var(--mx) var(--my), #ff8a1fbb, transparent 70%); }
+.stat { border-top: 2px solid var(--ochre); }
+.intro { border-top: 6px solid transparent; border-image: repeating-linear-gradient(-45deg, var(--haz-y) 0 10px, var(--haz-b) 10px 20px) 6; }
+.button.primary { background: linear-gradient(#8dff7c, #3dd14a); border-color: #1d6a24; box-shadow: 0 0 18px #3dff5544; }
+.button { border-radius: 30px; }
+.final h2 { text-shadow: 0 0 40px #3dff5533; }
+.hud-fill { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+.hud-label, .hud-num { color: var(--orange); }
+
+/* ochre plates along the window's edges, with rivets, as on the menus of the time */
+.r-left { border-right: 10px solid var(--ochre); }
+.r-right { border-left: 10px solid var(--ochre); }
+.r-bar { border-color: var(--ochre); background-clip: padding-box; }
+.r-left::after, .r-right::after, .r-top::after, .r-bottom::after {
+  content: ''; position: absolute; inset: 10px; pointer-events: none;
+  background:
+    radial-gradient(circle at 12px 12px, #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 12px) 12px, #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at 12px calc(100% - 12px), #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 12px) calc(100% - 12px), #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px);
+}

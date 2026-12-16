@@ -4,7 +4,7 @@ A one-page version of the landing page that opens with a film driven by scrollin
 still frames, and `site/film/film.js` draws the frame that belongs to the scroll position onto a canvas.
 Below it, every section has one small effect of its own (words lit by scrolling, cards with a light that
 follows the pointer, a before/after slider, counters, drifting video posters, a line-by-line system check,
-magnetic buttons). Plain HTML, CSS and JavaScript, nothing from third parties, works on GitHub Pages as it is.
+magnetic buttons). The film opens inside a menu frame in the manner of the game's 2002 interface (steel, ochre trim, hazard stripes, glowing green type; CSS only, no game art), which opens up as the camera pushes through the canopy: the old game becomes the modern one. Plain HTML, CSS and JavaScript, nothing from third parties, works on GitHub Pages as it is.
 English first, German for browsers that ask for German, and a button in the header to switch (remembered).
 
 ## Swapping in a real recording

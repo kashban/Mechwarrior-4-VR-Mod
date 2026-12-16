@@ -27,8 +27,12 @@
   var loading = film.querySelector('.loading');
   var frames = [];
   var count = 0;
-  var shown = -1;
+  var shown = '';
   var want = 0;
+  var retro = 1; // 1: the look of 2002, 0: today
+  var small = document.createElement('canvas'); // for the coarse pixels of 2002
+  var sctx = small.getContext('2d');
+  var clock = film.querySelector('.r-clock');
 
   function frameUrl(man, n) {
     var s = String(n);
@@ -40,7 +44,7 @@
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(canvas.clientWidth * dpr);
     canvas.height = Math.round(canvas.clientHeight * dpr);
-    shown = -1;
+    shown = '';
     draw();
   }
 
@@ -56,13 +60,27 @@
   function draw() {
     if (!count) return;
     var i = nearest(want);
-    if (i < 0 || i === shown) return;
-    shown = i;
+    if (i < 0) return;
+    // 2002: the picture in coarse pixels, as a 2002 monitor showed it; they melt away with --r
+    var px = 1 + Math.round(retro * 3);
+    var key = i + '/' + px;
+    if (key === shown) return;
+    shown = key;
     var img = frames[i].img;
     var cw = canvas.width, ch = canvas.height;
     var s = Math.max(cw / img.naturalWidth, ch / img.naturalHeight); // cover
     var w = img.naturalWidth * s, h = img.naturalHeight * s;
-    ctx.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h);
+    if (px === 1) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(img, (cw - w) / 2, (ch - h) / 2, w, h);
+      return;
+    }
+    small.width = Math.ceil(cw / px);
+    small.height = Math.ceil(ch / px);
+    sctx.imageSmoothingEnabled = true;
+    sctx.drawImage(img, (cw - w) / 2 / px, (ch - h) / 2 / px, w / px, h / px);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(small, 0, 0, small.width * px, small.height * px);
   }
 
   function load(man) {
@@ -85,7 +103,7 @@
         done++;
         loading.querySelector('.pct').textContent = Math.round((done / count) * 100);
         if (done === count) loading.classList.add('done');
-        shown = -1;
+        shown = '';
         draw();
         one();
       };
@@ -131,6 +149,10 @@
       ticking = false;
       var p = filmProgress();
       want = Math.min(count - 1, Math.max(0, Math.round(p * (count - 1))));
+      // the push through the canopy (about 20 % to 29 % of the film) takes the page from 2002 to today
+      retro = Math.min(1, Math.max(0, (0.29 - p) / 0.09));
+      root.style.setProperty('--r', retro.toFixed(3));
+      root.classList.toggle('today', retro < 0.05);
       draw();
       caps.forEach(function (c) {
         c.classList.toggle('on', p >= +c.dataset.from && p < +c.dataset.to);
@@ -144,6 +166,14 @@
   window.addEventListener('resize', function () { sizeCanvas(); onScroll(); });
   sizeCanvas();
   onScroll();
+
+  // the clock in the title bar, as the game's menus show it
+  function tick() {
+    var d = new Date();
+    clock.textContent = d.toLocaleTimeString('en-US') + ' ' + d.toLocaleDateString('en-US');
+  }
+  tick();
+  setInterval(tick, 1000);
 
   // --- 3 · cards: the light follows the pointer, the card tilts a little
   document.querySelectorAll('.card').forEach(function (c) {

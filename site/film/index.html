@@ -45,13 +45,31 @@
             <div class="film-stage">
                 <canvas id="film-canvas" aria-hidden="true"></canvas>
                 <div class="film-shade"></div>
+                <div class="scanlines" aria-hidden="true"></div>
 
-                <div class="cap" data-from="0" data-to="0.14">
-                    <p class="eyebrow">2002</p>
+                <!-- the 2002 frame: a menu screen of the era, rebuilt in CSS (no game art); it opens up while
+                     the camera pushes through the canopy, and the modern page is left -->
+                <div class="retro" aria-hidden="true">
+                    <div class="r-bar r-top">
+                        <span class="r-title">MW4VR Main Menu</span>
+                        <span class="r-clock">--:--:-- --</span>
+                        <span class="r-x">✕</span>
+                    </div>
+                    <div class="r-bar r-left"><span class="r-grill"></span><span class="r-hazard"></span><span
+                            class="r-grill"></span></div>
+                    <div class="r-bar r-right"><span class="r-grill"></span><span class="r-hazard"></span><span
+                            class="r-grill"></span></div>
+                    <div class="r-bar r-bottom"><span class="r-hazard wide"></span><span class="r-pill"><span
+                                lang="de">Weiterscrollen</span><span lang="en">Scroll on</span></span><span
+                            class="r-hazard wide"></span></div>
+                </div>
+
+                <div class="cap old" data-from="0" data-to="0.14">
+                    <p class="r-date">2002</p>
                     <h1><span lang="de">Ein Bild auf einem Monitor.</span><span lang="en">A picture on a
                             monitor.</span></h1>
                 </div>
-                <div class="cap" data-from="0.16" data-to="0.27">
+                <div class="cap old" data-from="0.15" data-to="0.25">
                     <h2><span lang="de">Vierundzwanzig Jahre lang.</span><span lang="en">For twenty-four
                             years.</span></h2>
                 </div>
