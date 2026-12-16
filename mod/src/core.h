@@ -574,6 +574,23 @@ static inline float mcGlanceStep(McGlance &s, float el, float dt) {
     return s.g;
 }
 
+// How much of a box lies in another: the share of a's volume that is inside b, 0 to 1. A box: its lowest corner,
+// its highest (6 numbers). A box without a volume: 0.
+// What it is for (arms.cpp): the weapons put on a mech are no elements of its scene - a Behemoth's long barrels are
+// not, the block of the arm they stick in is. A part that is no element's goes with the arm's part it sticks in,
+// from MC_ARM_STUCK of its volume on.
+static const float MC_ARM_STUCK = 0.25f;
+static inline float mcBoxShare(const float *a, const float *b) {
+    float in = 1, all = 1;
+    for (int k = 0; k < 3; ++k) {
+        const float len = a[k + 3] - a[k];
+        if (!(len > 0)) return 0;
+        in *= fmaxf(fminf(a[k + 3], b[k + 3]) - fmaxf(a[k], b[k]), 0.0f);
+        all *= len;
+    }
+    return in / all;
+}
+
 // The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
 // shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
 // picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.

@@ -1757,6 +1757,33 @@ static void testAltBottom() {
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
 }
 
+static void testBoxShare() {
+    g_test = "boxShare";
+    const float a[6] = {0, 0, 0, 2, 4, 8}, b[6] = {1, 1, 2, 5, 5, 10};
+    CHECK(mcBoxShare(a, b) == 0.28125f); // 1 x 3 x 6 of 2 x 4 x 8
+    CHECK(mcBoxShare(b, a) == 0.140625f); // of 4 x 4 x 8
+    CHECK(mcBoxShare(a, a) == 1.0f);
+    const float in[6] = {0.5f, 1, 2, 1.5f, 2, 3}, around[6] = {-1, -1, -1, 3, 5, 9};
+    CHECK(mcBoxShare(in, a) == 1.0f && mcBoxShare(a, around) == 1.0f);
+    CHECK(mcBoxShare(a, in) == 1.0f / 64);
+    for (int k = 0; k < 3; ++k) { // beside it along one axis alone, touching it, and flat
+        float off[6] = {0, 0, 0, 2, 4, 8}, flat[6] = {0, 0, 0, 2, 4, 8};
+        off[k] += 20, off[k + 3] += 20;
+        CHECK(mcBoxShare(a, off) == 0 && mcBoxShare(off, a) == 0);
+        off[k] = a[k + 3], off[k + 3] = a[k + 3] + 1;
+        CHECK(mcBoxShare(a, off) == 0 && mcBoxShare(off, a) == 0);
+        flat[k + 3] = flat[k];
+        CHECK(mcBoxShare(flat, a) == 0 && mcBoxShare(a, flat) == 0);
+        flat[k + 3] = flat[k] - 1; // (and one turned inside out)
+        CHECK(mcBoxShare(flat, a) == 0);
+    }
+    // a Behemoth's right barrel and the block it sticks in (metres from the eye), the barrel on the torso's top not
+    const float barrel[6] = {5.3f, -2.08f, -5.66f, 7.2f, -0.58f, 1.94f}, block[6] = {4.67f, -2.48f, -7.81f, 8.57f, -0.48f, -2.11f};
+    const float top[6] = {-0.3f, 1.56f, -6.26f, 0.5f, 3.26f, -0.56f};
+    CHECK(mcBoxShare(barrel, block) >= MC_ARM_STUCK && mcBoxShare(top, block) < MC_ARM_STUCK);
+    CHECK(MC_ARM_STUCK == 0.25f);
+}
+
 static void testGlanceOnly() {
     const float deg = 0.01745329252f, q = 1.5707963f, dt = 1.0f / 97;
     McGlance s = {};
@@ -2832,7 +2859,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();
