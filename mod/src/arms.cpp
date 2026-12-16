@@ -539,6 +539,7 @@ static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye
         return;
     }
     int n = 0;
+    bool none[ARMS_MAX] = {}; // parts that are no element's
     for (int i = 0; i < g_armN; ++i) {
         const float *bx = g_armBox[i];
         const float mid[3] = {0.5f * (bx[0] + bx[3]), 0.5f * (bx[1] + bx[4]), 0.5f * (bx[2] + bx[5])};
@@ -554,13 +555,27 @@ static void armsMatch(int side, uintptr_t top, uintptr_t joint, const float *eye
             const float d = len3(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]) + fabsf(sp[k].r - half);
             if (d < best) best = d, at = (int)k;
         }
+        none[i] = at < 0;
         if (at >= 0 && sp[at].below) g_arm[i].turn = side ? 1 : -1, ++n;
-        // (and what does not hang there does not go with the steps either: a shoulder, an upper arm are the torso's)
-        if (!(at >= 0 && sp[at].below) && g_arm[i].swing == (side ? 1 : -1)) g_arm[i].swing = 0;
         logf("arms:   part %d (middle %.2f right %.2f up %.2f ahead) %s%s", i, mid[0], mid[1], mid[2],
              at < 0 ? "fits no element below the torso" : sp[at].below ? "hangs below the " : "does not hang below the ",
              at < 0 ? "" : side ? "right arm's joint" : "left arm's joint");
     }
+    // The weapons put on the mech are no elements of its scene: such a part goes with the arm's part it sticks in
+    // (a Behemoth's long barrels in the block of its arm - without them nothing of the arm is seen from the seat).
+    for (int i = 0; i < g_armN; ++i) {
+        if (!none[i]) continue;
+        for (int k = 0; k < g_armN; ++k) {
+            if (none[k] || g_arm[k].turn != (side ? 1 : -1) || mcBoxShare(g_armBox[i], g_armBox[k]) < MC_ARM_STUCK) continue;
+            g_arm[i].turn = side ? 1 : -1, ++n;
+            logf("arms:   part %d sticks in part %d (%.0f %% of it) and turns with the %s arm", i, k,
+                 100.0f * mcBoxShare(g_armBox[i], g_armBox[k]), side ? "right" : "left");
+            break;
+        }
+    }
+    // (and what does not turn with the arm does not go with the steps either: a shoulder, an upper arm are the torso's)
+    for (int i = 0; i < g_armN; ++i)
+        if (g_arm[i].turn != (side ? 1 : -1) && g_arm[i].swing == (side ? 1 : -1)) g_arm[i].swing = 0;
     logf("arms: %d of %d parts turn with the %s arm (%u elements with shapes looked at)", n, g_armN,
          side ? "right" : "left", (unsigned)sp.size());
 }
