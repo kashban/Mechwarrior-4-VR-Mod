@@ -33,6 +33,7 @@
   var small = document.createElement('canvas'); // for the coarse pixels of 2002
   var sctx = small.getContext('2d');
   var clock = film.querySelector('.r-clock');
+  var push = [0.2, 0.29]; // where the camera pushes through the canopy; frames.json says it exactly
 
   function frameUrl(man, n) {
     var s = String(n);
@@ -61,8 +62,8 @@
     if (!count) return;
     var i = nearest(want);
     if (i < 0) return;
-    // 2002: the picture in coarse pixels, as a 2002 monitor showed it; they melt away with --r
-    var px = 1 + Math.round(retro * 3);
+    // 2002: the picture in slightly coarse pixels, as a monitor of the time showed it; gone with --r
+    var px = 1 + Math.round(retro);
     var key = i + '/' + px;
     if (key === shown) return;
     shown = key;
@@ -85,6 +86,7 @@
 
   function load(man) {
     count = man.count;
+    if (man.marks && man.marks.push) push = man.marks.push;
     // coarse to fine: every 16th frame first, then the gaps, so the whole film scrubs early
     var order = [];
     var seen = {};
@@ -149,8 +151,8 @@
       ticking = false;
       var p = filmProgress();
       want = Math.min(count - 1, Math.max(0, Math.round(p * (count - 1))));
-      // the push through the canopy (about 20 % to 29 % of the film) takes the page from 2002 to today
-      retro = Math.min(1, Math.max(0, (0.29 - p) / 0.09));
+      // the push through the canopy takes the page from 2002 to today
+      retro = Math.min(1, Math.max(0, (push[1] - p) / (push[1] - push[0])));
       root.style.setProperty('--r', retro.toFixed(3));
       root.classList.toggle('today', retro < 0.05);
       draw();

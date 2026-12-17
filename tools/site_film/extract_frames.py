@@ -59,7 +59,12 @@ def main(argv):
 
     count = len(glob.glob(os.path.join(OUT, 'f_*.jpg')))
     with open(os.path.join(OUT, 'frames.json'), 'w', encoding='utf-8') as f:
-        json.dump({'count': count, 'pattern': 'f_{n}.jpg', 'digits': 4}, f)
+        man = {'count': count, 'pattern': 'f_{n}.jpg', 'digits': 4}
+        marks = a.video + '.marks.json'  # from render_film.py: where the push through the canopy is
+        if os.path.exists(marks) and not a.start and not a.length:
+            with open(marks, encoding='utf-8') as m:
+                man['marks'] = json.load(m)
+        json.dump(man, f)
         f.write('\n')
     size = sum(os.path.getsize(p) for p in glob.glob(os.path.join(OUT, 'f_*.jpg')))
     print('%d frames, %.1f MB in %s' % (count, size / 1e6, OUT))
