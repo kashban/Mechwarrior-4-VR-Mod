@@ -163,7 +163,7 @@ def frames(media, w, h, fps, marks):
     """all frames of the film; each shot crossfades into the next. marks: filled with frame numbers"""
     fade = round(FADE * fps)
     pos = 0
-    tail = deque()  # the last frames of the shot before, to blend into the next one
+    tail: deque[Image.Image] = deque()  # the last frames of the shot before, to blend into the next one
     for k, shot in enumerate(EDIT):
         start = pos - len(tail)
         n = shot_length(shot, fps)
@@ -171,7 +171,7 @@ def frames(media, w, h, fps, marks):
             marks[shot['mark']] = (start, start + n)
         nxt = EDIT[k + 1] if k + 1 < len(EDIT) else None
         hold = fade if nxt is not None and not nxt.get('cut') else 0
-        held = deque()
+        held: deque[Image.Image] = deque()
         for i, img in enumerate(shot_frames(shot, media, w, h, fps)):
             if tail:
                 img = Image.blend(tail.popleft(), img, ease((i + 1) / (fade + 1)))
@@ -199,7 +199,7 @@ def main(argv):
     ap.add_argument('--height', type=int, default=1080)
     ap.add_argument('--fps', type=int, default=30)
     a = ap.parse_args(argv)
-    marks = {}
+    marks: dict[str, tuple[int, int]] = {}
     count = 0
     with subprocess.Popen(command(a.out, a.width, a.height, a.fps), stdin=subprocess.PIPE) as p:
         assert p.stdin is not None
