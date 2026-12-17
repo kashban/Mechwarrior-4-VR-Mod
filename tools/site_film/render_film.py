@@ -48,14 +48,17 @@ EDIT = [
         'y': [(0, 0.5), (1, 0.47)],
         'mark': 'push',
     },
-    # today: in the headset (stills until the recordings in VR are there)
-    {'still': 'film/img/vr_road_1.jpg', 'seconds': 2.8, 'zoom': [(0, 1.30), (1, 1.05)], 'y': [(0, 0.62), (1, 0.6)]},
-    {'still': 'film/img/vr_road_5.jpg', 'seconds': 2.4, 'zoom': [(0, 1.1), (1, 1.25)], 'x': [(0, 0.46), (1, 0.56)]},
-    {'still': 'film/img/vr_road_2.jpg', 'seconds': 2.4, 'zoom': [(0, 1.2), (1, 1.05)], 'x': [(0, 0.55), (1, 0.45)]},
-    {'still': 'img/mw4vr_01.jpg', 'seconds': 2.6, 'zoom': [(0, 1.0), (1, 1.18)], 'x': [(0, 0.45), (1, 0.55)]},
-    {'still': 'img/mw4vr_09.jpg', 'seconds': 2.4, 'zoom': [(0, 1.15), (1, 1.0)]},
-    {'still': 'img/mw4vr_02.jpg', 'seconds': 2.6, 'zoom': [(0, 1.0), (1, 1.2)], 'x': [(0, 0.55), (1, 0.6)]},
-    {'still': 'img/mw4vr_03.jpg', 'seconds': 3.0, 'zoom': [(0, 1.2), (1, 1.0)]},
+    # today: the same street in the headset (the mod's gun camera, Ctrl+F5; one eye, a 16:9 part of it,
+    # cut beside the recording on the PC: web_film/cut.sh), walking on
+    {'video': 'web_film/vr_street.mp4', 'in': 0.0, 'out': 9.0, 'speed': 1.5, 'mark': 'street'},
+    # up through the canopy, down to the dashboard and the pedals
+    {'video': 'web_film/vr_lookaround.mp4', 'in': 1.5, 'out': 14.0, 'speed': 2.0, 'mark': 'look'},
+    # a glance out of the side window: a mech walks along
+    {'video': 'web_film/vr_side.mp4', 'in': 6.0, 'out': 16.0, 'speed': 1.5, 'mark': 'side'},
+    # an Atlas comes closer
+    {'video': 'web_film/vr_atlas.mp4', 'in': 4.0, 'out': 21.0, 'speed': 2.0, 'mark': 'atlas'},
+    # the end, calm (until the new one from the governor's mansion is there)
+    {'video': 'web_film/vr_calm.mp4', 'in': 0.0, 'out': 12.0, 'speed': 1.0, 'mark': 'end'},
 ]
 FADE = 0.45  # seconds of crossfade between two shots
 

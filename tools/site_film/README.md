@@ -15,11 +15,13 @@ and stills, each with a slow zoom/pan, crossfades between them. The recordings s
 
 ```
 python tools/site_film/render_film.py --media D:/path/to/recordings --out film.mp4
-python tools/site_film/extract_frames.py film.mp4 --frames 260
+python tools/site_film/extract_frames.py film.mp4 --frames 320
 ```
 
 Now: the original MekPak 3.1c on a monitor (4:3, `Sequenz1und2.mkv`), the camera pushing into it, then the
-headset (stills until the VR recordings exist; replace those entries with `'video'` ones). The shot marked
+headset: clips from a VR recording (Ctrl+F5), left eye only. The recording is side by side, so each clip is cut
+from it first, e.g. `ffmpeg -ss 180 -t 28 -i rec.mp4 -vf "crop=2576:1449:0:480,scale=1920:1080,fps=30" -an
+-c:v libx264 -crf 17 web_film/vr_atlas.mp4` (crop values for a 5152x2682 recording). The shot marked
 `'push'` is where the frame of 2002 opens: `render_film.py` writes its place into `film.mp4.marks.json`,
 `extract_frames.py` copies it into `frames.json`, and the page follows it. The captions over the film are in
 `site/film/index.html` (`data-from` / `data-to`, 0 to 1).
@@ -31,8 +33,8 @@ python tools/site_film/extract_frames.py gameplay.mp4 --start 12 --length 40
 # = ffmpeg -ss 12 -t 40 -i gameplay.mp4 -vf "fps=5,scale=1280:-2" -q:v 5 site/film/frames/f_%04d.jpg  + frames.json
 ```
 
-A calm camera works best: the visitor scrubs through it, so fast turns and cuts flicker. 260 frames at
-1280 px are about 20 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
+A calm camera works best: the visitor scrubs through it, so fast turns and cuts flicker. 320 frames at
+1280 px are about 26 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
 
 ## Later, optionally: transitions from a local video model
 
