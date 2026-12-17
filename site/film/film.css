@@ -134,10 +134,10 @@ section:not(.film) { max-width: var(--wide); margin: 0 auto; padding: clamp(70px
 
 /* 4 · before / after */
 .compare {
-  position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; border: 1px solid var(--line);
+  position: relative; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; border: 1px solid var(--line);
   user-select: none; touch-action: pan-y; cursor: ew-resize;
 }
-.compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 62%; display: block; }
+.compare img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .compare-before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
 .compare-handle { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; background: var(--hud); box-shadow: 0 0 12px var(--hud); transform: translateX(-1px); }
 .compare-handle::after {
