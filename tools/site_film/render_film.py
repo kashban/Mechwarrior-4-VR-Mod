@@ -58,7 +58,8 @@ EDIT = [
     # an Atlas comes closer
     {'video': 'web_film/vr_atlas.mp4', 'in': 4.0, 'out': 21.0, 'speed': 2.0, 'mark': 'atlas'},
     # the end, calm (until the new one from the governor's mansion is there)
-    {'video': 'web_film/vr_calm.mp4', 'in': 0.0, 'out': 12.0, 'speed': 1.0, 'mark': 'end'},
+    {'video': 'web_film/vr_water.mp4', 'in': 0.0, 'out': 16.0, 'speed': 1.5, 'mark': 'water'},
+    {'video': 'web_film/vr_outro.mp4', 'in': 0.5, 'out': 20.5, 'speed': 1.5, 'mark': 'end'},
 ]
 FADE = 0.45  # seconds of crossfade between two shots
 

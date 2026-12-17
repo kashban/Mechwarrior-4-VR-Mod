@@ -15,7 +15,7 @@ and stills, each with a slow zoom/pan, crossfades between them. The recordings s
 
 ```
 python tools/site_film/render_film.py --media D:/path/to/recordings --out film.mp4
-python tools/site_film/extract_frames.py film.mp4 --frames 320
+python tools/site_film/extract_frames.py film.mp4 --frames 360
 ```
 
 Now: the original MekPak 3.1c on a monitor (4:3, `Sequenz1und2.mkv`), the camera pushing into it, then the
@@ -33,8 +33,8 @@ python tools/site_film/extract_frames.py gameplay.mp4 --start 12 --length 40
 # = ffmpeg -ss 12 -t 40 -i gameplay.mp4 -vf "fps=5,scale=1280:-2" -q:v 5 site/film/frames/f_%04d.jpg  + frames.json
 ```
 
-A calm camera works best: the visitor scrubs through it, so fast turns and cuts flicker. 320 frames at
-1280 px are about 26 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
+A calm camera works best: the visitor scrubs through it, so fast turns and cuts flicker. 360 frames at
+1280 px are about 30 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
 
 ## Later, optionally: transitions from a local video model
 
