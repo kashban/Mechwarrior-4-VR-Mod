@@ -50,23 +50,20 @@ EDIT = [
         'mark': 'push',
     },
     # today: the same place in the headset, standing at the same gate (the mod's recording, Ctrl+F5; one
-    # eye, a 16:9 part of it, cut on the PC). It starts as large as the old picture ended, the towers of
-    # the gate lying on each other, and draws back until the cockpit is around you.
+    # eye, a 16:9 part of it, cut on the PC, steadied with vidstab). It starts as large as the old picture
+    # ended, the towers of the gate lying on each other, and draws back until the cockpit is around you.
+    # One take: an Atlas comes up the street, passes, and the head follows it.
     {
-        'video': 'web_film/vr_gate.mp4',
-        'in': 9.0,
-        'out': 17.0,
+        'video': 'web_film/vr_gate_atlas_s.mp4',
+        'in': 1.0,
+        'out': 27.5,
         'fade': 1.4,
-        'zoom': [(0, 1.76), (0.2, 1.76), (1, 1.0)],
-        'x': [(0, 0.628), (0.2, 0.628), (1, 0.5)],
-        'y': [(0, 0.426), (0.2, 0.426), (1, 0.5)],
+        'zoom': [(0, 1.69), (0.05, 1.69), (0.28, 1.0)],
+        'x': [(0, 0.628), (0.05, 0.628), (0.28, 0.5)],
+        'y': [(0, 0.426), (0.05, 0.426), (0.28, 0.5)],
         'mark': 'gate',
     },
-    # an Atlas stands in front of you, slowed down
-    {'video': 'web_film/vr_atlas2.mp4', 'in': 1.0, 'out': 4.0, 'speed': 0.6, 'fade': 1.0, 'mark': 'atlas'},
-    # Governor's Mansion: wading through the water (stabilised: vidstab), slowed down
-    {'video': 'web_film/vr_water2s.mp4', 'in': 0.2, 'out': 4.7, 'speed': 0.75, 'fade': 1.0, 'mark': 'water'},
-    # the end: the flight of the mission's outro over the beach
+    # the end: Governor's Mansion, the flight of the mission's outro over the beach
     {'video': 'web_film/vr_outro.mp4', 'in': 1.0, 'out': 17.0, 'fade': 1.0, 'mark': 'end'},
 ]
 FADE = 0.45  # seconds of crossfade into a shot, unless the shot names its own 'fade'

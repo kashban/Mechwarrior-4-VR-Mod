@@ -69,8 +69,11 @@ html[data-lang='en'] [lang='de'] { display: none !important; }
 .cap.left.on { transform: translate(0, 0); }
 .cap.right { left: auto; right: clamp(20px, 6vw, 90px); transform: translate(0, 24px); text-align: right; width: min(600px, 88vw); }
 .cap.right.on { transform: translate(0, 0); }
-.cap.end { bottom: auto; top: 50%; transform: translate(-50%, -40%); }
-.cap.end.on { transform: translate(-50%, -50%); }
+.cap.end { bottom: auto; top: 12vh; left: clamp(20px, 6vw, 90px); width: min(46vw, 700px); text-align: left; transform: translate(0, 24px); }
+.cap.end.on { transform: translate(0, 0); }
+.cap.end .big { font-size: clamp(56px, 10vw, 150px); }
+.cap.end .cta { justify-content: flex-start; }
+@media (max-width: 700px) { .cap.end { width: 88vw; top: 10vh; } }
 .cap h1, .cap h2 { margin: 0 0 .3em; font-size: clamp(30px, 5.2vw, 68px); line-height: 1.08; color: #fff; font-weight: 700; }
 .cap p { margin: 0; font-size: clamp(16px, 1.6vw, 21px); color: #e6ecef; }
 .cap .big { font-size: clamp(64px, 13vw, 180px); letter-spacing: .04em; }
