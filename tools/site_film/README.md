@@ -26,6 +26,9 @@ from it first, e.g. `ffmpeg -ss 180 -t 28 -i rec.mp4 -vf "crop=2576:1449:0:480,s
 `extract_frames.py` copies it into `frames.json`, and the page follows it. The captions over the film are in
 `site/film/index.html` (`data-from` / `data-to`, 0 to 1).
 
+The last shot carries `'play': True`: the page does not scrub it but plays it by itself in real time once
+the visitor reaches it (frames.json: `play`), so a mech walks at its own pace however fast one scrolls.
+
 For a finished video, without an edit list, one ffmpeg command is enough:
 
 ```

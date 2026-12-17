@@ -34,6 +34,10 @@
   var sctx = small.getContext('2d');
   var clock = film.querySelector('.r-clock');
   var push = [0.2, 0.29]; // where the camera pushes through the canopy; frames.json says it exactly
+  // the last shot is not scrubbed: once reached it plays by itself in real time (frames.json: play)
+  var play = null; // { from: 0..1 of the frames, rate: frames a second }
+  var playT0 = 0; // when it started; 0: not playing
+  var END_VH = 1.4; // how many screens of scrolling the played shot stays
 
   function frameUrl(man, n) {
     var s = String(n);
@@ -87,6 +91,7 @@
   function load(man) {
     count = man.count;
     if (man.marks && man.marks.push) push = man.marks.push;
+    if (man.play && !reduce) play = man.play;
     // coarse to fine: every 16th frame first, then the gaps, so the whole film scrubs early
     var order = [];
     var seen = {};
@@ -150,19 +155,38 @@
     requestAnimationFrame(function () {
       ticking = false;
       var p = filmProgress();
-      want = Math.min(count - 1, Math.max(0, Math.round(p * (count - 1))));
+      var q = p; // where we are in the film, 0..1 of its frames
+      if (play && count) {
+        // scrolling scrubs the film up to the played shot; the last END_VH screens belong to that shot
+        var span = film.offsetHeight - window.innerHeight;
+        var edge = 1 - Math.min(0.5, (END_VH * window.innerHeight) / span);
+        if (p < edge) {
+          playT0 = 0;
+          q = (p / edge) * play.from;
+        } else {
+          if (!playT0) { playT0 = performance.now(); requestAnimationFrame(playing); }
+          q = Math.min(1, play.from + (((performance.now() - playT0) / 1000) * play.rate) / (count - 1));
+        }
+      }
+      want = Math.min(count - 1, Math.max(0, Math.round(q * (count - 1))));
       // the push through the canopy takes the page from 2002 to today
-      retro = Math.min(1, Math.max(0, (push[1] - p) / (push[1] - push[0])));
+      retro = Math.min(1, Math.max(0, (push[1] - q) / (push[1] - push[0])));
       root.style.setProperty('--r', retro.toFixed(3));
       root.classList.toggle('today', retro < 0.05);
       draw();
       caps.forEach(function (c) {
-        c.classList.toggle('on', p >= +c.dataset.from && p < +c.dataset.to);
+        c.classList.toggle('on', q >= +c.dataset.from && q < +c.dataset.to);
       });
       fill.style.width = (p * 100).toFixed(1) + '%';
       num.textContent = String(Math.round(p * 100)).padStart(3, '0');
       words.forEach(function (w) { w.update(); });
     });
+  }
+  // the played shot: a frame clock while it runs, stopped at its last picture or when scrolled away
+  function playing() {
+    if (!playT0) return;
+    onScroll();
+    if (want < count - 1) requestAnimationFrame(playing);
   }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', function () { sizeCanvas(); onScroll(); });

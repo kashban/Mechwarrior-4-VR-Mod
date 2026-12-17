@@ -34,6 +34,7 @@ SITE = os.path.join(ROOT, 'site')  # the stills' paths below are under site/
 #   fills the frame.
 #   'fade': seconds of crossfade into the shot (default FADE).
 #   'cut': True joins the shot to the one before without a crossfade (the same recording going on).
+#   'play': True: the page plays this shot by itself, in real time, instead of scrubbing it (the last shot).
 #   'mark': names the shot's part of the film in the marks (here: the push through the canopy).
 EDIT = [
     # 2002: the original MekPak 3.1c on a monitor, 4:3; mechs pass, then the walk down to the city gate
@@ -64,7 +65,9 @@ EDIT = [
         'mark': 'gate',
     },
     # the end: Governor's Mansion, the flight of the mission's outro over the beach
-    {'video': 'web_film/vr_outro.mp4', 'in': 1.0, 'out': 17.0, 'fade': 1.0, 'mark': 'end'},
+    # It is not scrubbed: reaching it, the page plays it by itself in real time ('play'), so a mech keeps
+    # its weight however fast the visitor scrolls. Rendered at half speed, which gives it twice the frames.
+    {'video': 'web_film/vr_outro.mp4', 'in': 9.0, 'out': 17.0, 'speed': 0.5, 'fade': 1.0, 'mark': 'end', 'play': True},
 ]
 FADE = 0.45  # seconds of crossfade into a shot, unless the shot names its own 'fade'
 
@@ -177,6 +180,8 @@ def frames(media, w, h, fps, marks):
         n = shot_length(shot, fps)
         if 'mark' in shot:
             marks[shot['mark']] = (start, start + n)
+        if shot.get('play'):
+            marks['play'] = (pos, start + n)  # from the end of the crossfade into it
         nxt = EDIT[k + 1] if k + 1 < len(EDIT) else None
         hold = round(nxt.get('fade', FADE) * fps) if nxt is not None and not nxt.get('cut') else 0
         fade = len(tail)
@@ -217,7 +222,12 @@ def main(argv):
             count += 1
         p.stdin.close()
     with open(a.out + '.marks.json', 'w', encoding='utf-8') as f:
-        json.dump({k: [round(s / count, 4), round(e / count, 4)] for k, (s, e) in marks.items()}, f)
+        out: dict[str, object] = {k: [round(s / count, 4), round(e / count, 4)] for k, (s, e) in marks.items()}
+        speeds = [shot.get('speed', 1.0) for shot in EDIT if shot.get('play')]
+        if speeds:  # seconds of this film that pass in one second of real time in the played shot
+            out['play_speed'] = speeds[0]
+            out['seconds'] = round(count / a.fps, 3)
+        json.dump(out, f)
         f.write('\n')
     print('%s: %d frames, %.1f s, marks %s' % (a.out, count, count / a.fps, marks))
 
