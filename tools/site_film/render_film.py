@@ -32,36 +32,44 @@ SITE = os.path.join(ROOT, 'site')  # the stills' paths below are under site/
 #   the point of the picture (0..1) in the middle of the frame. zoom 1 shows the whole picture: a
 #   recording in 4:3 sits between dark bars (the page covers them with the frame of 2002); a still
 #   fills the frame.
+#   'fade': seconds of crossfade into the shot (default FADE).
 #   'cut': True joins the shot to the one before without a crossfade (the same recording going on).
 #   'mark': names the shot's part of the film in the marks (here: the push through the canopy).
 EDIT = [
-    # 2002: the original MekPak 3.1c on a monitor, 4:3; walking down the street, an Atlas passes
-    {'video': 'Sequenz1und2.mkv', 'in': 2.0, 'out': 31.0, 'speed': 3.0, 'zoom': [(0, 1.0), (1, 1.0)]},
-    # still walking, the camera pushes into the picture until it fills the screen and more
+    # 2002: the original MekPak 3.1c on a monitor, 4:3; mechs pass, then the walk down to the city gate
+    {'video': 'Sequenz1und2.mkv', 'in': 2.0, 'out': 31.0, 'speed': 2.0},
+    # standing at the gate; the camera pushes into the picture until it fills the screen
     {
         'video': 'Sequenz1und2.mkv',
         'in': 31.0,
-        'out': 37.5,
-        'speed': 3.0,
+        'out': 40.0,
+        'speed': 2.0,
         'cut': True,
-        'zoom': [(0, 1.0), (1, 1.9)],
-        'y': [(0, 0.5), (1, 0.47)],
+        'zoom': [(0, 1.0), (0.3, 1.0), (1, 1.5)],
+        'x': [(0, 0.5), (0.3, 0.5), (1, 0.506)],
         'mark': 'push',
     },
-    # today: the same street in the headset (the mod's gun camera, Ctrl+F5; one eye, a 16:9 part of it,
-    # cut beside the recording on the PC: web_film/cut.sh), walking on
-    {'video': 'web_film/vr_street.mp4', 'in': 0.0, 'out': 9.0, 'speed': 1.5, 'mark': 'street'},
-    # up through the canopy, down to the dashboard and the pedals
-    {'video': 'web_film/vr_lookaround.mp4', 'in': 1.5, 'out': 14.0, 'speed': 2.0, 'mark': 'look'},
-    # a glance out of the side window: a mech walks along
-    {'video': 'web_film/vr_side.mp4', 'in': 6.0, 'out': 16.0, 'speed': 1.5, 'mark': 'side'},
-    # an Atlas comes closer
-    {'video': 'web_film/vr_atlas.mp4', 'in': 4.0, 'out': 21.0, 'speed': 2.0, 'mark': 'atlas'},
-    # the end, calm (until the new one from the governor's mansion is there)
-    {'video': 'web_film/vr_water.mp4', 'in': 0.0, 'out': 16.0, 'speed': 1.5, 'mark': 'water'},
-    {'video': 'web_film/vr_outro.mp4', 'in': 0.5, 'out': 20.5, 'speed': 1.5, 'mark': 'end'},
+    # today: the same place in the headset, standing at the same gate (the mod's recording, Ctrl+F5; one
+    # eye, a 16:9 part of it, cut on the PC). It starts as large as the old picture ended, the towers of
+    # the gate lying on each other, and draws back until the cockpit is around you.
+    {
+        'video': 'web_film/vr_gate.mp4',
+        'in': 9.0,
+        'out': 17.0,
+        'fade': 1.4,
+        'zoom': [(0, 1.76), (0.2, 1.76), (1, 1.0)],
+        'x': [(0, 0.628), (0.2, 0.628), (1, 0.5)],
+        'y': [(0, 0.426), (0.2, 0.426), (1, 0.5)],
+        'mark': 'gate',
+    },
+    # an Atlas stands in front of you, slowed down
+    {'video': 'web_film/vr_atlas2.mp4', 'in': 1.0, 'out': 4.0, 'speed': 0.6, 'fade': 1.0, 'mark': 'atlas'},
+    # Governor's Mansion: wading through the water (stabilised: vidstab), slowed down
+    {'video': 'web_film/vr_water2s.mp4', 'in': 0.2, 'out': 4.7, 'speed': 0.75, 'fade': 1.0, 'mark': 'water'},
+    # the end: the flight of the mission's outro over the beach
+    {'video': 'web_film/vr_outro.mp4', 'in': 1.0, 'out': 17.0, 'fade': 1.0, 'mark': 'end'},
 ]
-FADE = 0.45  # seconds of crossfade between two shots
+FADE = 0.45  # seconds of crossfade into a shot, unless the shot names its own 'fade'
 
 
 def ease(t):
@@ -165,7 +173,6 @@ def shot_frames(shot, media, w, h, fps):
 
 def frames(media, w, h, fps, marks):
     """all frames of the film; each shot crossfades into the next. marks: filled with frame numbers"""
-    fade = round(FADE * fps)
     pos = 0
     tail: deque[Image.Image] = deque()  # the last frames of the shot before, to blend into the next one
     for k, shot in enumerate(EDIT):
@@ -174,7 +181,8 @@ def frames(media, w, h, fps, marks):
         if 'mark' in shot:
             marks[shot['mark']] = (start, start + n)
         nxt = EDIT[k + 1] if k + 1 < len(EDIT) else None
-        hold = fade if nxt is not None and not nxt.get('cut') else 0
+        hold = round(nxt.get('fade', FADE) * fps) if nxt is not None and not nxt.get('cut') else 0
+        fade = len(tail)
         held: deque[Image.Image] = deque()
         for i, img in enumerate(shot_frames(shot, media, w, h, fps)):
             if tail:

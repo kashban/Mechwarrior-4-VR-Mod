@@ -33,7 +33,11 @@ python tools/site_film/extract_frames.py gameplay.mp4 --start 12 --length 40
 # = ffmpeg -ss 12 -t 40 -i gameplay.mp4 -vf "fps=5,scale=1280:-2" -q:v 5 site/film/frames/f_%04d.jpg  + frames.json
 ```
 
-A calm camera works best: the visitor scrubs through it, so fast turns and cuts flicker. 360 frames at
+A calm picture matters more than anything else: the visitor scrubs through the film, at any speed. So: shots
+in which the head and the mech stand still, real time or slower (never sped up in the headset), few shots,
+long crossfades (`'fade'`), and where two shots show the same place, the same things lying on each other
+(`'zoom'`, `'x'`, `'y'`; here the towers of the city gate in 2002 and today). What still shakes can be
+steadied with ffmpeg's `vidstabdetect` / `vidstabtransform` before it goes into the edit list. 360 frames at
 1280 px are about 30 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
 
 ## Later, optionally: transitions from a local video model
