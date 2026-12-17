@@ -34,10 +34,13 @@
   var sctx = small.getContext('2d');
   var clock = film.querySelector('.r-clock');
   var push = [0.2, 0.29]; // where the camera pushes through the canopy; frames.json says it exactly
-  // the last shot is not scrubbed: once reached it plays by itself in real time (frames.json: play)
-  var play = null; // { from: 0..1 of the frames, rate: frames a second }
-  var playT0 = 0; // when it started; 0: not playing
-  var END_VH = 1.4; // how many screens of scrolling the played shot stays
+  // some parts are not scrubbed: once reached they play by themselves in real time and stop on their
+  // last picture; scrolling on goes to the next part (frames.json: play)
+  var plays = []; // [{ from, to: 0..1 of the frames, rate: frames a second }]
+  var zone = -1; // the played part we are in, -1: scrubbing
+  var zoneT0 = 0; // when it started
+  var zoneEnd = false; // it has reached its last picture
+  var PLAY_VH = 1.4; // how many screens of scrolling a played part stays
 
   function frameUrl(man, n) {
     var s = String(n);
@@ -91,7 +94,7 @@
   function load(man) {
     count = man.count;
     if (man.marks && man.marks.push) push = man.marks.push;
-    if (man.play && !reduce) play = man.play;
+    if (man.play && !reduce) plays = man.play;
     // coarse to fine: every 16th frame first, then the gaps, so the whole film scrubs early
     var order = [];
     var seen = {};
@@ -156,17 +159,35 @@
       ticking = false;
       var p = filmProgress();
       var q = p; // where we are in the film, 0..1 of its frames
-      if (play && count) {
-        // scrolling scrubs the film up to the played shot; the last END_VH screens belong to that shot
+      if (plays.length && count) {
+        // the scroll way: scrubbed parts share it by their length, each played part gets PLAY_VH screens
         var span = film.offsetHeight - window.innerHeight;
-        var edge = 1 - Math.min(0.5, (END_VH * window.innerHeight) / span);
-        if (p < edge) {
-          playT0 = 0;
-          q = (p / edge) * play.from;
-        } else {
-          if (!playT0) { playT0 = performance.now(); requestAnimationFrame(playing); }
-          q = Math.min(1, play.from + (((performance.now() - playT0) / 1000) * play.rate) / (count - 1));
+        var stay = Math.min((PLAY_VH * window.innerHeight) / span, 0.6 / plays.length);
+        var scrub = 1;
+        plays.forEach(function (z) { scrub -= z.to - z.from; });
+        var rest = 1 - stay * plays.length; // of the scroll way, for the scrubbed parts
+        var at = 0; // scroll position where the part before ended
+        var f = 0; // film position where the part before ended
+        var now = -1;
+        q = 1;
+        for (var k = 0; k <= plays.length; k++) {
+          var z = plays[k];
+          var len = (((z ? z.from : 1) - f) / scrub) * rest; // the scrubbed part before z
+          if (p < at + len || !z) { q = len > 0 ? f + ((p - at) / len) * ((z ? z.from : 1) - f) : f; break; }
+          at += len;
+          if (p < at + stay || (k === plays.length - 1 && z.to > 0.999)) { now = k; break; }
+          at += stay;
+          f = z.to;
         }
+        if (now < 0) {
+          zone = -1;
+        } else {
+          if (zone !== now) { zone = now; zoneT0 = performance.now(); zoneEnd = false; requestAnimationFrame(playing); }
+          var zz = plays[now];
+          q = zz.from + (((performance.now() - zoneT0) / 1000) * zz.rate) / (count - 1);
+          if (q >= zz.to) { q = zz.to; zoneEnd = true; }
+        }
+        q = Math.min(1, Math.max(0, q));
       }
       want = Math.min(count - 1, Math.max(0, Math.round(q * (count - 1))));
       // the push through the canopy takes the page from 2002 to today
@@ -184,9 +205,9 @@
   }
   // the played shot: a frame clock while it runs, stopped at its last picture or when scrolled away
   function playing() {
-    if (!playT0) return;
+    if (zone < 0) return;
     onScroll();
-    if (want < count - 1) requestAnimationFrame(playing);
+    if (!zoneEnd) requestAnimationFrame(playing);
   }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', function () { sizeCanvas(); onScroll(); });

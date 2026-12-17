@@ -34,7 +34,8 @@ SITE = os.path.join(ROOT, 'site')  # the stills' paths below are under site/
 #   fills the frame.
 #   'fade': seconds of crossfade into the shot (default FADE).
 #   'cut': True joins the shot to the one before without a crossfade (the same recording going on).
-#   'play': True: the page plays this shot by itself, in real time, instead of scrubbing it (the last shot).
+#   'play': True: the page plays this shot by itself, in real time, instead of scrubbing it, and stops on
+#   its last picture; scrolling on goes to the next shot.
 #   'mark': names the shot's part of the film in the marks (here: the push through the canopy).
 EDIT = [
     # 2002: the original MekPak 3.1c on a monitor, 4:3; mechs pass, then the walk down to the city gate
@@ -53,20 +54,30 @@ EDIT = [
     # today: the same place in the headset, standing at the same gate (the mod's recording, Ctrl+F5; one
     # eye, a 16:9 part of it, cut on the PC, steadied with vidstab). It starts as large as the old picture
     # ended, the towers of the gate lying on each other, and draws back until the cockpit is around you.
-    # One take: an Atlas comes up the street, passes, and the head follows it.
     {
         'video': 'web_film/vr_gate_atlas_s.mp4',
         'in': 1.0,
-        'out': 27.5,
+        'out': 8.4,
         'fade': 1.4,
-        'zoom': [(0, 1.69), (0.05, 1.69), (0.28, 1.0)],
-        'x': [(0, 0.628), (0.05, 0.628), (0.28, 0.5)],
-        'y': [(0, 0.426), (0.05, 0.426), (0.28, 0.5)],
+        'zoom': [(0, 1.69), (0.18, 1.69), (1, 1.0)],
+        'x': [(0, 0.628), (0.18, 0.628), (1, 0.5)],
+        'y': [(0, 0.426), (0.18, 0.426), (1, 0.5)],
         'mark': 'gate',
     },
-    # the end: Governor's Mansion, the flight of the mission's outro over the beach
-    # It is not scrubbed: reaching it, the page plays it by itself in real time ('play'), so a mech keeps
-    # its weight however fast the visitor scrolls. Rendered at half speed, which gives it twice the frames.
+    # The same take goes on, but from here the page plays it by itself in real time ('play'): an Atlas comes
+    # up the street, passes, and the head follows it. Scrubbed, a mech would hurry like in a silent film.
+    # Rendered at half speed, which gives it twice the frames. It stops on its last picture.
+    {
+        'video': 'web_film/vr_gate_atlas_s.mp4',
+        'in': 8.4,
+        'out': 27.5,
+        'speed': 0.5,
+        'cut': True,
+        'mark': 'atlas',
+        'play': True,
+    },
+    # the end: Governor's Mansion, the flight of the mission's outro over the beach; scrolling on from the
+    # Atlas starts it, and it plays by itself too
     {'video': 'web_film/vr_outro.mp4', 'in': 9.0, 'out': 17.0, 'speed': 0.5, 'fade': 1.0, 'mark': 'end', 'play': True},
 ]
 FADE = 0.45  # seconds of crossfade into a shot, unless the shot names its own 'fade'
@@ -171,7 +182,7 @@ def shot_frames(shot, media, w, h, fps):
             i += 1
 
 
-def frames(media, w, h, fps, marks):
+def frames(media, w, h, fps, marks, plays):
     """all frames of the film; each shot crossfades into the next. marks: filled with frame numbers"""
     pos = 0
     tail: deque[Image.Image] = deque()  # the last frames of the shot before, to blend into the next one
@@ -180,11 +191,11 @@ def frames(media, w, h, fps, marks):
         n = shot_length(shot, fps)
         if 'mark' in shot:
             marks[shot['mark']] = (start, start + n)
-        if shot.get('play'):
-            marks['play'] = (pos, start + n)  # from the end of the crossfade into it
         nxt = EDIT[k + 1] if k + 1 < len(EDIT) else None
         hold = round(nxt.get('fade', FADE) * fps) if nxt is not None and not nxt.get('cut') else 0
         fade = len(tail)
+        if shot.get('play'):  # from its first frame (the crossfade into it too) to where the next one fades in
+            plays.append((start, start + n - hold, shot.get('speed', 1.0)))
         held: deque[Image.Image] = deque()
         for i, img in enumerate(shot_frames(shot, media, w, h, fps)):
             if tail:
@@ -214,18 +225,18 @@ def main(argv):
     ap.add_argument('--fps', type=int, default=30)
     a = ap.parse_args(argv)
     marks: dict[str, tuple[int, int]] = {}
+    plays: list[tuple[int, int, float]] = []
     count = 0
     with subprocess.Popen(command(a.out, a.width, a.height, a.fps), stdin=subprocess.PIPE) as p:
         assert p.stdin is not None
-        for img in frames(a.media, a.width, a.height, a.fps, marks):
+        for img in frames(a.media, a.width, a.height, a.fps, marks, plays):
             p.stdin.write(img.tobytes())
             count += 1
         p.stdin.close()
     with open(a.out + '.marks.json', 'w', encoding='utf-8') as f:
         out: dict[str, object] = {k: [round(s / count, 4), round(e / count, 4)] for k, (s, e) in marks.items()}
-        speeds = [shot.get('speed', 1.0) for shot in EDIT if shot.get('play')]
-        if speeds:  # seconds of this film that pass in one second of real time in the played shot
-            out['play_speed'] = speeds[0]
+        if plays:  # the parts the page plays by itself: from, to (0..1) and the speed they were rendered at
+            out['play'] = [[round(s / count, 4), round(e / count, 4), v] for s, e, v in plays]
             out['seconds'] = round(count / a.fps, 3)
         json.dump(out, f)
         f.write('\n')

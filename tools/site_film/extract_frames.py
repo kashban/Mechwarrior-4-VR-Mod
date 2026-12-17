@@ -64,12 +64,11 @@ def main(argv):
         if os.path.exists(marks) and not a.start and not a.length:
             with open(marks, encoding='utf-8') as m:
                 marks_in = json.load(m)
-            speed = marks_in.pop('play_speed', None)
             seconds = marks_in.pop('seconds', None)
-            play = marks_in.pop('play', None)
+            plays = marks_in.pop('play', None)
             man['marks'] = marks_in
-            if play and speed and seconds:  # the page plays this part by itself: from (0..1), frames a second
-                man['play'] = {'from': play[0], 'rate': round(count / seconds / speed, 3)}
+            if plays and seconds:  # the parts the page plays by itself: from, to (0..1), frames a second
+                man['play'] = [{'from': a, 'to': b, 'rate': round(count / seconds / v, 3)} for a, b, v in plays]
         json.dump(man, f)
         f.write('\n')
     size = sum(os.path.getsize(p) for p in glob.glob(os.path.join(OUT, 'f_*.jpg')))
