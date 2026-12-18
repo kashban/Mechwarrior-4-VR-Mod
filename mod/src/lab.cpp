@@ -62,6 +62,7 @@ static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
 static unsigned g_layFrame = ~0u;    // the frame the menu's pictures are being drawn in
 static unsigned g_layN;              // its flat draws so far
+static unsigned g_layStageN[3];      // ... and how many of them went into each stage
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
@@ -1945,6 +1946,7 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
             g_stageUsed[st] = false;
         }
         g_layN = 0, g_layMechSeen = false, g_layOverWorld = false;
+        g_layStageN[0] = g_layStageN[1] = g_layStageN[2] = 0;
         g_layFrame = g_frame, g_labPic = false;
     }
     // (the game's target is known by its size and kind: the renderer has more than one of them in a frame)
@@ -1980,7 +1982,7 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
     for (ID3D11RenderTargetView *v : oRT)
         if (v) v->Release();
     if (oDSV) oDSV->Release();
-    ++g_layN;
+    ++g_layN, ++g_layStageN[stage];
     return true;
 }
 
@@ -2406,6 +2408,22 @@ bool labStaged(ID3D11DeviceContext *c, ID3D11Texture2D **eyes) {
     }
     last = g_frame;
     labCompose(c);
+    { // (how a frame's draws are shared out among the stages, whenever that changes much: a list opened over a
+      // screen moved the whole picture in depth, and nothing in the log told why)
+        static unsigned was[3] = {~0u, ~0u, ~0u}, told;
+        bool other = false;
+        for (int st = 0; st < 3; ++st)
+            other = other || (was[st] == 0) != (g_layStageN[st] == 0) || was[st] > 2 * g_layStageN[st] + 2 ||
+                    g_layStageN[st] > 2 * was[st] + 2;
+        if (other && told < 80) {
+            ++told;
+            logf("lab: frame %u: the menu's %u flat draws: %u a film's, %u the backdrop's, %u what is worked (before: "
+                 "%d, %d, %d); screen %d, a list over it: %s",
+                 g_frame, g_layN, g_layStageN[0], g_layStageN[1], g_layStageN[2], (int)was[0], (int)was[1], (int)was[2],
+                 g_scr, g_lvAny ? "yes" : "no");
+            memcpy(was, g_layStageN, sizeof was);
+        }
+    }
     eyes[0] = g_lab[0].lay, eyes[1] = g_lab[1].lay;
     static bool told;
     if (!told) logf("lab: frame %u: %u flat draws of the menu's, put together for each eye", g_frame, g_layN);
