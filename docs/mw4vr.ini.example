@@ -245,6 +245,9 @@ arms_rigid=urbanmech,urbanmech_iic,rifleman,catapult,catapultk2,jenner2c,locust2
 ; switches one cockpit's monitors off); mw5_glass=1 = what no monitor shows is on the cockpit's glass
 mw5_screens=1
 mw5_glass=1
+; background=1 = in the headset the game goes on drawing while another window is in front (a build of MW4Engine
+; DX11 that can); 0 = it stands still until its window is clicked, as before; 2 = on the monitor too
+background=1
 ; hud_parts=1 = heat and speed are the pieces of the HUD the renderer itself names (a build of MW4Engine DX11
 ; that tells them; else, and with 0, the pieces measured for the mod)
 hud_parts=1

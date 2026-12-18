@@ -104,6 +104,22 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
         logf("api: the first frame - device %p, screen %d, map '%s'", info->device, (int)info->screen,
              info->map ? info->map : "");
     }
+    // In the headset the game goes on drawing while another window is in front (a click beside the game's, a
+    // program that comes up): without that the picture in the headset stood still until the game's window was
+    // clicked. Asked once, where the renderer's interface can (the build of 2026-12-18 on); it holds from then
+    // on. [vr] background=0: not asked; 2: on the monitor too.
+    static int background = -1;
+    if (background < 0) {
+        background = (int)GetPrivateProfileIntW(L"vr", L"background", 1, (g_dir + L"mw4vr.ini").c_str());
+        const bool want = background == 2 || (background == 1 && !g_flat);
+        if (want && API_FN(SetBackgroundMode)) {
+            const bool ok = g_api->SetBackgroundMode(1) != 0;
+            logf("api: the game goes on drawing while its window is not in front - %s",
+                 ok ? "the renderer took that" : "THE RENDERER DID NOT TAKE THAT");
+        } else if (want) {
+            logf("api: the renderer cannot go on drawing while the game's window is not in front (an older build)");
+        }
+    }
     g_apiP00 = g_apiP11 = 0;
     g_apiCamN = 0;
     // The HUD's picture spans the game camera's view at its widest, as on the mod's own way (vr.cpp, baseP00): a
