@@ -24,6 +24,8 @@ static const MW4HookApi *g_api;
 static bool g_apiRegistered;
 static bool g_apiFog = true; // [vr] fog_cull
 static bool g_apiFar;        // the host has SetFarDistance (the extended interface)
+// A function the table got later: an older host's table ends before it, or has it null.
+#define API_FN(fn) (g_api && g_api->size >= offsetof(MW4HookApi, fn) + sizeof g_api->fn && g_api->fn)
 // Fields the extended interface appended to the frame's information: an older host's structure ends before them.
 #define API_HAS(info, field) ((info)->size >= offsetof(MW4FrameInfo, field) + sizeof((info)->field))
 // what WORLD_DONE told for the left eye in this frame
@@ -273,6 +275,25 @@ static void apiHudKeep(const MW4FrameInfo *info) {
 // Not for ever: see mcHoldMax. [vr] load_hold=0: nothing is held back. How dark this frame's picture is, 0..1.
 static unsigned g_apiMechFrame; // the frame the game told the mech's name in
 static bool g_apiMechTold;
+// The player's own mech is left out of this frame's main views (at a frame's beginning only: the renderer takes
+// it there and for that frame). false: the host has no such function or did not take it - the mod's own way
+// then (arms.cpp).
+bool apiHideMech() {
+    if (!API_FN(SetPlayerMechVisible)) return false;
+    const bool ok = g_api->SetPlayerMechVisible(0) != 0;
+    static int told[2];
+    if (told[ok] < 2) {
+        ++told[ok];
+        logf("api: frame %u: the renderer %s the player's own mech out of the picture", g_frame,
+             ok ? "leaves" : "DID NOT TAKE that it leave");
+    }
+    return ok;
+}
+// The game's own time runs at this many times its speed (0..4) until told anew. false: the host has no such
+// function, or did not take it.
+bool apiGameTimeKnown() { return API_FN(SetGameTimeScale); }
+bool apiGameTime(float scale) { return API_FN(SetGameTimeScale) && g_api->SetGameTimeScale(scale) != 0; }
+
 static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
     static McHold hold;
     static unsigned f0;
@@ -286,22 +307,30 @@ static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
     const ULONGLONG now = GetTickCount64();
     const LONG bufs = g_loadBufs, texs = g_loadTexs;
     const bool quiet = mcLoadQuiet((unsigned)now, (unsigned)g_loadTick, bufs != 0 || texs != 0);
+    // What the renderer has yet to make, where its interface tells (the build of 2026-12-18 on; as the last
+    // view's end had it): textures in the making, models and plants being loaded.
+    const bool told = API_HAS(info, clutterSettled);
+    const bool settled = !told || (info->pendingTextureJobs == 0 && info->modelsSettled && info->clutterSettled);
+    static ULONGLONG tSettled;
+    static bool everSettled;
     const int was = hold.state;
     if (world && was == MC_HOLD_IDLE) f0 = g_frame, seated = false;
     if (world && info->screen != MW4_CUTSCENE) seated = true;
     const bool mech = !seated || (g_apiMechTold && (int)(g_apiMechFrame - f0) >= 0);
     const bool cockpit = !g_mw5On || (mech && (!g_mw5Name[0] || g_mw5State != 0));
     if (world && was == MC_HOLD_IDLE) {
-        t0 = now, tWorld = tCockpit = 0, everWorld = everCockpit = false, bufs0 = bufs, texs0 = texs;
+        t0 = now, tWorld = tCockpit = tSettled = 0, everWorld = everCockpit = everSettled = false;
+        bufs0 = bufs, texs0 = texs;
         logf("hold: frame %u: a mission begins (screen %d, map '%s') - its picture is held back until all is loaded",
              g_frame, (int)info->screen, info->map ? info->map : "");
     }
     if (world && was <= MC_HOLD_DARK) {
         if (info->worldComplete && !everWorld) everWorld = true, tWorld = now;
         if (cockpit && !everCockpit) everCockpit = true, tCockpit = now;
+        if (told && settled && info->worldComplete && !everSettled) everSettled = true, tSettled = now;
     }
-    const float a =
-        mcHoldStep(hold, world, info->worldComplete != 0 && cockpit && quiet, (double)now, mcHoldMax(quiet));
+    const float a = mcHoldStep(hold, world, info->worldComplete != 0 && cockpit && quiet && settled, (double)now,
+                               mcHoldMax(quiet));
     if (was == MC_HOLD_DARK && hold.state != MC_HOLD_DARK) {
         const bool all = hold.ok >= MC_HOLD_SETTLE;
         logf("hold: frame %u: the picture was held back for %d frames, %.1f s - %s", g_frame, hold.n,
@@ -318,6 +347,12 @@ static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
                            : "was NOT read",
              everCockpit ? (double)(tCockpit - t0) / 1000 : 0.0, bufs - bufs0, texs - texs0,
              bufs != 0 || texs != 0 ? (double)(uint32_t)((uint32_t)now - (uint32_t)g_loadTick) / 1000 : 0.0);
+        if (told)
+            logf("hold:   the renderer said its textures, models and plants are all there %s (after %.1f s); now: %u "
+                 "textures in the making, models %s, plants %s, the water's maps %s",
+                 everSettled ? "yes" : "NOT", everSettled ? (double)(tSettled - t0) / 1000 : 0.0,
+                 info->pendingTextureJobs, info->modelsSettled ? "there" : "loading",
+                 info->clutterSettled ? "there" : "loading", info->waterReady ? "there" : "not there");
         tShown = now, bufsShown = bufs, texsShown = texs;
     }
     // (did the picture come up too early? What the renderer still made in the ten seconds after)
@@ -484,6 +519,21 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
                  info->worldComplete, info->fogStart, info->fogEnd, info->fogCullSafe ? "safe" : "not safe",
                  info->farDistance);
         t0 = now, n = both = 0, screenWas = (int)info->screen;
+    }
+}
+
+// The HUD's parts as the renderer names them (the build of 2026-12-18 on), into the log whenever their number
+// changes, a few times: what the mod could take from there in place of its own search for them.
+static void apiHudPartsTell(const MW4FrameInfo *info) {
+    static uint32_t was = ~0u;
+    static int told;
+    if (!API_HAS(info, hudPartCount) || told >= 6 || info->hudPartCount == was) return;
+    was = info->hudPartCount, ++told;
+    logf("api: frame %u: the renderer names %u parts of the HUD%s", g_frame, was, info->hudParts ? ":" : "");
+    for (uint32_t i = 0; info->hudParts && i < was && i < 32; ++i) {
+        const MW4HudPart &h = info->hudParts[i];
+        logf("api:   %-20s %.3f, %.3f - %.3f, %.3f", h.name ? h.name : "(no name)", h.rect[0], h.rect[1], h.rect[2],
+             h.rect[3]);
     }
 }
 
@@ -685,6 +735,7 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
             if (g_flatOwn) g_flatOwn->AddRef();
         }
     } else if (phase == MW4_HUD_DONE) {
+        apiHudPartsTell(info);
         // (on the monitor the picture is the HUD's alone only where our target was taken: else it is the game's
         // whole picture, and the monitors would show the world)
         if (!g_flat || g_flatHud) apiHudKeep(info);
@@ -756,6 +807,12 @@ bool apiProbe() {
          a->version, a->build ? a->build : "",
          g_labOn ? "of Direct3D only what the menus in depth need is hooked ([vr] menu_3d)" : "no hooks of Direct3D");
     logf("api: the host %s a far distance of the client's", g_apiFar ? "takes" : "does not take");
+    logf("api: the host's table is %u bytes (known here: %u) - of what was appended on 2026-12-18 it has: the player's "
+         "mech out of the picture %s, the game's time %s, keys and mouse of the client's %s, drawing without the "
+         "focus %s",
+         a->size, (unsigned)sizeof *a, API_FN(SetPlayerMechVisible) ? "yes" : "no",
+         API_FN(SetGameTimeScale) ? "yes" : "no", API_FN(SetInputState) ? "yes" : "no",
+         API_FN(SetBackgroundMode) ? "yes" : "no");
     return true;
 }
 

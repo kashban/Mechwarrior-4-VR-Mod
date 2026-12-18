@@ -649,7 +649,11 @@ static bool armsTurn(int side, float *g) {
         if (torso && armsChain(t[TORSO_EYE / 4], eyeEl, eyeL, &eyeN)) {
             g_armsGlance = eyeL[0][0] + eyeL[0][5] + eyeL[0][10] < 2.999f;
             uint32_t root = 0;
-            if (g_armsGlance && g_armsOn && g_armN && g_mechSeated && camRead((const void *)(veh + ENT_ELEMENT), &root, 4)) {
+            // (the renderer leaves it out where its interface can - for this frame, nothing of the game is written)
+            if (g_armsGlance && g_armsOn && g_armN && g_mechSeated && apiHideMech()) {
+                g_armsHidden = true;
+            } else if (g_armsGlance && g_armsOn && g_armN && g_mechSeated &&
+                       camRead((const void *)(veh + ENT_ELEMENT), &root, 4)) {
                 int yes = 0, no = 0;
                 armsHideWalk(root, 0, 0, &yes, &no);
                 g_armsHidden = yes + no > 0;

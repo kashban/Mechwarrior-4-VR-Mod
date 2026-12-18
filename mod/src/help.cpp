@@ -172,6 +172,7 @@ typedef BOOL(WINAPI *HelpPFN_Qpc)(LARGE_INTEGER *);
 typedef DWORD(WINAPI *HelpPFN_Ms)(void);
 static HelpPFN_Qpc g_helpQpc;
 static HelpPFN_Ms g_helpTgt, g_helpGtc;
+static bool g_helpHost;         // the renderer's interface slows the game's time: no clock of ours is in between
 volatile LONGLONG g_helpOffQpc; // what the page's time adds up to, in the counter's units
 volatile DWORD g_helpOffMs;     // and in milliseconds
 // The game's clocks alone are behind by this as well (helpSlow: its time nearly stands still while the page is up
@@ -246,6 +247,11 @@ void helpClocks() {
     g_helpClock = g_helpPause && GetPrivateProfileIntW(L"vr", L"help_clock", 1, ini.c_str()) != 0;
     g_helpSize = min(96, max(30, (int)GetPrivateProfileIntW(L"vr", L"help_size", 60, ini.c_str())));
     if (!g_helpClock) return;
+    if (apiGameTimeKnown()) {
+        g_helpHost = true;
+        logf("help: the renderer slows the game's own time while the keys' page is up - no clock is wrapped");
+        return;
+    }
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll"), mm = GetModuleHandleW(L"winmm.dll");
     g_helpQpc = k32 ? (HelpPFN_Qpc)GetProcAddress(k32, "QueryPerformanceCounter") : nullptr;
     g_helpGtc = k32 ? (HelpPFN_Ms)GetProcAddress(k32, "GetTickCount") : nullptr;
@@ -295,6 +301,15 @@ void helpSlow(bool on) {
     static bool was;
     static LONGLONG q0, w0; // the real counter and the wrapped one when the page came up
     static DWORD g0, gw0, t0, tw0;
+    if (g_helpHost) { // (the renderer's interface has the game's time itself: the same twentieth, asked of it)
+        if (on != was) {
+            const bool ok = apiGameTime(on ? 0.05f : 1.0f);
+            logf("help: the keys' page is %s - the game's time %s%s", on ? "up" : "closed",
+                 on ? "runs at a twentieth of its speed" : "runs on", ok ? "" : " (THE RENDERER DID NOT TAKE THAT)");
+        }
+        was = on;
+        return;
+    }
     if (!g_helpClock || !g_helpQpc || !g_helpGtc) return;
     LARGE_INTEGER q;
     g_helpQpc(&q);

@@ -1,4 +1,5 @@
-// mw4hook's interface for a VR client, version 1, as MW4Engine DX11 v1.0.8 exports it.
+// mw4hook's interface for a VR client, version 1, as MW4Engine DX11 v1.0.8 exports it - and what later builds
+// appended to it (the version stayed 1: a host tells by its structures' sizes how far its own reach).
 //
 // This is the mod's own description of that binary interface: what mw4hook.dll expects and hands over when
 // MW4Hook_GetApi(1) is asked for. The order and types of the fields, the order of the functions in the table,
@@ -45,6 +46,21 @@ typedef struct MW4Eye {
     uint32_t arraySlice;
 } MW4Eye;
 
+// a part of the HUD as the game drew it in this frame (HUD_DONE)
+typedef struct MW4HudPart {
+    const char *name; // the game's name of the part: HUDWeapon, GUIRadarManager, HUDReticle ...
+    float rect[4];    // left, top, right, bottom, parts of the HUD's picture: all its vertices lie in there
+} MW4HudPart;
+
+// keys and the mouse as the client has them pressed and moved (SetInputState)
+typedef struct MW4InputState {
+    uint32_t size;
+    uint8_t keys[32];           // Win32's virtual keys, one bit each: bit k % 8 of byte k / 8
+    int32_t dx, dy, wheel;      // added once, at the game's next reading of its input
+    int pointerValid;           // the pointer's place is told:
+    float pointerX, pointerY;   // parts of the game's picture
+} MW4InputState;
+
 // what the callback is told. The textures and views are lent for the call alone.
 typedef struct MW4FrameInfo {
     uint32_t size, frame; // size: this structure's, as the host has it - later fields only where it reaches
@@ -76,6 +92,22 @@ typedef struct MW4FrameInfo {
     float cockpitToWorld[12];          // 3x4, row-major, the world's metres
     int environmentValid, sunValid;
     float sunDirection[3], sunColour[3], ambientColour[3]; // towards the sun, in the world; linear colours
+    // appended with the build of 2026-12-18 (told by size):
+    uint32_t viewCount;         // the views taken in this frame: 0, 2 or 4
+    HWND gameWindow;
+    RECT pictureRect;           // the picture in the window, the window's own pixels
+    int pointerValid;
+    float pointerX, pointerY;   // the cursor, parts of pictureRect (outside it: below 0 or above 1)
+    const char *playerModel;    // the player's vehicle: its model's file ("" where there is none) and its class
+    const char *playerClass;
+    uint32_t pendingTextureJobs; // WORLD_DONE: textures the renderer has yet to make
+    int modelsSettled, clutterSettled, waterReady; // ... its models and plants are loaded; the water's maps
+    const MW4HudPart *hudParts; // HUD_DONE: the HUD's parts of this frame, lent for the call
+    uint32_t hudPartCount;
+    double gameTime, realTime;  // seconds: the game's own time, and its clock that always runs
+    float gamePointerX, gamePointerY; // the mouse as the game has it, parts of the picture
+    int32_t gameMouseDx, gameMouseDy, gameMouseWheel;
+    uint32_t gameMouseButtons;
 } MW4FrameInfo;
 
 typedef void(__cdecl *MW4PhaseCallback)(MW4Phase phase, int eye, const MW4FrameInfo *info, void *user);
@@ -94,15 +126,27 @@ typedef struct MW4HookApi {
     int(__cdecl *SetCullFrustum)(const float planes[6][4]);
     int(__cdecl *SetRenderSize)(uint32_t width, uint32_t height);
     int(__cdecl *SetFarDistance)(float metres); // appended since (told by size): 0 = no limit of the client's
+    // appended with the build of 2026-12-18 (told by size):
+    int(__cdecl *SetPlayerMechVisible)(int visible); // FRAME_BEGIN, for this frame: the player's own mech in the
+                                                     // main views (not its cockpit: SetCockpitVisible)
+    int(__cdecl *SetStartupDisplayMode)(int windowed, uint32_t width, uint32_t height); // in MW4Hook_Startup only
+    // These three hold until they are told anew:
+    int(__cdecl *SetGameTimeScale)(float scale);     // 0..4: the game's own time; 0 stands still, 1 as ever
+    int(__cdecl *SetInputState)(const MW4InputState *state); // null: nothing of the client's is pressed any more
+    int(__cdecl *SetBackgroundMode)(int enabled);    // the game draws and takes the client's input without the focus
 } MW4HookApi;
 
 // The layout, where a slip would not show until the game runs (32 bit: a pointer is four bytes).
 static_assert(sizeof(MW4VR_Camera) == 128 && sizeof(MW4Eye) == 92, "mw4hook's interface: an eye's layout");
 static_assert(offsetof(MW4FrameInfo, mainCamera) == 84 && offsetof(MW4FrameInfo, device) == 216 &&
                   offsetof(MW4FrameInfo, worldToClip) == 248 && offsetof(MW4FrameInfo, mission) == 332 &&
-                  sizeof(MW4FrameInfo) == 436,
+                  offsetof(MW4FrameInfo, viewCount) == 436 && offsetof(MW4FrameInfo, playerModel) == 472 &&
+                  offsetof(MW4FrameInfo, hudParts) == 496 && offsetof(MW4FrameInfo, gameTime) == 504 &&
+                  offsetof(MW4FrameInfo, gameMouseButtons) == 540 && sizeof(MW4FrameInfo) == 544,
               "mw4hook's interface: the frame's layout");
-static_assert(offsetof(MW4HookApi, SetFarDistance) == 48 && sizeof(MW4HookApi) == 52,
+static_assert(offsetof(MW4HookApi, SetFarDistance) == 48 && offsetof(MW4HookApi, SetPlayerMechVisible) == 52 &&
+                  sizeof(MW4HookApi) == 72,
               "mw4hook's interface: the table's layout");
+static_assert(sizeof(MW4HudPart) == 20 && sizeof(MW4InputState) == 60, "mw4hook's interface: the parts' layout");
 
 #endif // MW4VR_MW4HOOK_API_H

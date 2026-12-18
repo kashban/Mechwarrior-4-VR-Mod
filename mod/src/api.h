@@ -14,6 +14,12 @@ extern bool g_flat;
 // in the headset: the game's glance to a side that was taken out of the eyes in this frame (radians; 0: none) -
 // what the game drew for its turned camera (the cross-hair, the marks on targets) lies that far to the side
 float apiGlanceTaken();
+// The renderer leaves the player's own mech out of this frame's main views (a frame's beginning). false: it
+// cannot, or did not.
+bool apiHideMech();
+// The game's own time at this many times its speed until told anew (0..4); Known: the renderer can.
+bool apiGameTimeKnown();
+bool apiGameTime(float scale);
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
 extern int g_apiHold;    // [vr] load_hold: a mission's first pictures are held back until all of it is loaded
 extern bool g_apiMenu;   // this frame is a menu's own screen, one flat picture (no battle, cutscene or loading screen)
