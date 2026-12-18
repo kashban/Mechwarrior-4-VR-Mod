@@ -38,6 +38,10 @@ float mw5WeaponsColumn();
 void mw5WeaponsDown(float v);
 // at Present, with the HUD image of this frame complete
 void mw5HudCopy(ID3D11DeviceContext *c, ID3D11Texture2D *hud);
+// The HUD's parts as the renderer names them in this frame (mw4hook's interface, where it tells): Begin, then each
+// with its rectangle of the HUD's picture (left, top, right, bottom). Heat and speed are taken from there.
+void mw5HostPartsBegin();
+void mw5HostPart(const char *name, const float *rc);
 extern unsigned g_m5PassFrame[2];
 extern int g_m5PassDraws[2], g_m5PassOrd[2], g_m5PassCk[2];
 extern unsigned g_m5AllDraws; // every Draw / DrawIndexed of the immediate context, counted on (which draw of the frame

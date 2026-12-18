@@ -138,13 +138,52 @@ static float mw5HudAspect() {
     const float pw = g_hudW ? (float)g_hudW : (float)g_m5HudW;
     return g_m5HudH ? pw / (float)g_m5HudH : 0;
 }
+// Heat (with the coolant beside it) and speed as the renderer itself names them, where its interface does (the
+// build of 2026-12-18 on; [vr] hud_parts=0: not asked): the rectangle all their vertices lie in, as the HUD is
+// scaled and placed now - no number of ours measured in one picture. A bar's rectangle may change with what it
+// shows: the largest seen counts, so a part does not change its size on the glass; anew when the HUD's picture
+// has another shape.
+static bool g_m5HostOn = true;
+static float g_m5Host[2][4], g_m5HostAspect;
+static bool g_m5HostHas[2];
+static unsigned g_m5HostAt;
+void mw5HostPartsBegin() {
+    const float a = mw5HudAspect();
+    if (!(fabsf(a - g_m5HostAspect) < 0.01f)) g_m5HostHas[0] = g_m5HostHas[1] = false, g_m5HostAspect = a;
+}
+void mw5HostPart(const char *name, const float *rc) {
+    if (!g_m5HostOn || !name || !rc) return;
+    const int k = !strcmp(name, "HUDHeat") || !strcmp(name, "HUDCoolant") ? 0 : !strcmp(name, "HUDSpeed") ? 1 : -1;
+    // (a rectangle of the picture, and no larger than a bar can be)
+    if (k < 0 || !(rc[0] >= 0 && rc[1] >= 0 && rc[2] <= 1 && rc[3] <= 1 && rc[2] > rc[0] && rc[3] > rc[1] &&
+                   rc[2] - rc[0] < 0.3f && rc[3] - rc[1] < 0.4f))
+        return;
+    float *h = g_m5Host[k];
+    if (!g_m5HostHas[k]) {
+        memcpy(h, rc, 4 * sizeof(float));
+        logf("mw5: the renderer names the HUD's %s: %.3f, %.3f - %.3f, %.3f of the picture - that is the part",
+             k ? "speed" : "heat", rc[0], rc[1], rc[2], rc[3]);
+    } else {
+        h[0] = min(h[0], rc[0]), h[1] = min(h[1], rc[1]), h[2] = max(h[2], rc[2]), h[3] = max(h[3], rc[3]);
+    }
+    g_m5HostHas[k] = true, g_m5HostAt = g_frame;
+}
+// that rectangle with a rim of four thousandths (a glow at its edge), or null: not told lately
+static bool mw5HostRect(int k, float *r) {
+    if (!g_m5HostHas[k] || g_frame - g_m5HostAt > 120) return false;
+    const float rim = 0.004f;
+    r[0] = max(0.0f, g_m5Host[k][0] - rim), r[1] = max(0.0f, g_m5Host[k][1] - rim);
+    r[2] = min(1.0f, g_m5Host[k][2] + rim), r[3] = min(1.0f, g_m5Host[k][3] + rim);
+    return true;
+}
 // a part's piece of the HUD image now: heat and speed are what the radar alone leaves of its strip (empty: nothing,
-// the strip is one thing)
+// the strip is one thing) - or what the renderer names
 static void mw5PartNow(int p, float *r) {
     memcpy(r, g_m5Part[p], sizeof g_m5Part[p]);
     if (p < M5_HEAT) return;
     float u0, u1, heatTo, speedFrom, cut;
     const bool alone = mcRadarAlone(g_m5Part[0], mw5HudAspect(), &u0, &u1);
+    if (alone && mw5HostRect(p == M5_HEAT ? 0 : 1, r)) return;
     mcRadarBars(u0, u1, mw5HudAspect(), &heatTo, &speedFrom, &cut);
     if (p == M5_HEAT) r[2] = alone ? heatTo : r[0];
     if (p == M5_SPEED) r[0] = alone ? speedFrom : r[2];
@@ -450,6 +489,7 @@ static void mw5ReadIni() {
         g_m5Turn[i] = mcTurnNorm((float)_wtof(b));
     }
     g_m5GlassOn = GetPrivateProfileIntW(L"vr", L"mw5_glass", 1, ini.c_str()) != 0;
+    g_m5HostOn = GetPrivateProfileIntW(L"vr", L"hud_parts", 1, ini.c_str()) != 0;
     g_m5GlassDistDef = mw5CockpitF(L"glass_distance_m", 1.2f);
     if (!(g_m5GlassDistDef >= 0.3f && g_m5GlassDistDef <= 20)) g_m5GlassDistDef = 1.2f;
     for (int i = 0; i < M5_PARTS;

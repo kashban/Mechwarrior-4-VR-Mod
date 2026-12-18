@@ -736,6 +736,11 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         }
     } else if (phase == MW4_HUD_DONE) {
         apiHudPartsTell(info);
+        if (API_HAS(info, hudPartCount) && info->hudParts) {
+            mw5HostPartsBegin();
+            for (uint32_t i = 0; i < info->hudPartCount && i < 64; ++i)
+                mw5HostPart(info->hudParts[i].name, info->hudParts[i].rect);
+        }
         // (on the monitor the picture is the HUD's alone only where our target was taken: else it is the game's
         // whole picture, and the monitors would show the world)
         if (!g_flat || g_flatHud) apiHudKeep(info);
