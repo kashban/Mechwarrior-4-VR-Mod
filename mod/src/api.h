@@ -17,6 +17,7 @@ float apiGlanceTaken();
 // The renderer leaves the player's own mech out of this frame's main views (a frame's beginning). false: it
 // cannot, or did not.
 bool apiHideMech();
+bool apiHideMechKnown(); // the renderer has that function
 // The game's own time at this many times its speed until told anew (0..4); Known: the renderer can.
 bool apiGameTimeKnown();
 bool apiGameTime(float scale);

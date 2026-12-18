@@ -650,9 +650,19 @@ static bool armsTurn(int side, float *g) {
             g_armsGlance = eyeL[0][0] + eyeL[0][5] + eyeL[0][10] < 2.999f;
             uint32_t root = 0;
             // (the renderer leaves it out where its interface can - for this frame, nothing of the game is written)
-            if (g_armsGlance && g_armsOn && g_armN && g_mechSeated && apiHideMech()) {
-                g_armsHidden = true;
-            } else if (g_armsGlance && g_armsOn && g_armN && g_mechSeated &&
+            // Not seen from outside: there the game's mech is the picture, and nothing of ours stands in its
+            // place. (The renderer leaves out what it is told to, whatever the view: with it the mech seen from
+            // outside was gone in parts, v13.5 + the interface of 2026-12-18.)
+            const bool inside = g_mechSeated && !g_mechSeat.outside;
+            // (That the view is one from outside is known at its first frame's end, and the eye is turned there
+            // as at a glance: the renderer is asked from a glance's second frame on - else the mech was gone for
+            // the one picture in which the view changed. A glance's first frame is a degree and a half.)
+            static unsigned glanceAt = ~0u;
+            const bool second = g_armsGlance && inside && glanceAt == g_frame - 1;
+            if (g_armsGlance && inside) glanceAt = g_frame;
+            if (g_armsGlance && g_armsOn && g_armN && inside && apiHideMechKnown()) {
+                g_armsHidden = second && apiHideMech(); // (not hidden: the game's is drawn, ours are left out)
+            } else if (g_armsGlance && g_armsOn && g_armN && inside &&
                        camRead((const void *)(veh + ENT_ELEMENT), &root, 4)) {
                 int yes = 0, no = 0;
                 armsHideWalk(root, 0, 0, &yes, &no);

@@ -278,6 +278,7 @@ static bool g_apiMechTold;
 // The player's own mech is left out of this frame's main views (at a frame's beginning only: the renderer takes
 // it there and for that frame). false: the host has no such function or did not take it - the mod's own way
 // then (arms.cpp).
+bool apiHideMechKnown() { return API_FN(SetPlayerMechVisible); }
 bool apiHideMech() {
     if (!API_FN(SetPlayerMechVisible)) return false;
     const bool ok = g_api->SetPlayerMechVisible(0) != 0;
