@@ -1209,6 +1209,10 @@ static const float LAB_TIT_NEAR = 7.0f; // a title so far off the nearest known 
 static const float LAB_TIT_SAME = 4.0f; // screens whose titles are so near the nearest one share it (Options' tabs)
 // (with its title known, a screen may be as far off in its look as one that stays - its tabs are 12 and more apart)
 static const float LAB_SIG_TITLED = LAB_SIG_STAY;
+// ... and further where it is the only screen with that title: nothing else known could be meant. Instant Action,
+// its title 6.5 off, its look 7.2 to 7.9 with the pointer on one of its lists and 8.0 to 8.2 beside them: it fell
+// flat whenever the pointer left a list, and came back in depth on it (v13.5, a window of 1300 x 975).
+static const float LAB_SIG_LONE = 12.0f;
 static ID3D11Texture2D *g_titTex;
 static UINT g_titW, g_titH;
 static bool g_labInMovie;
@@ -1565,16 +1569,18 @@ static void labScreen(ID3D11DeviceContext *c) {
     for (size_t i = 0; titRead && titHas && i < g_screens.size(); ++i)
         if (!g_screens[i].title.empty()) titOff = min(titOff, labOff(tit, g_screens[i].title));
     const bool titled = titOff <= LAB_TIT_NEAR;
-    int best = -1;
+    int best = -1, sharers = 0; // sharers: the screens that have the frame's title
     float off = 255.0f;
     for (size_t i = 0; i < g_screens.size(); ++i) {
         const LabScreen &k = g_screens[i];
         if (titled && (k.title.empty() || labOff(tit, k.title) > titOff + LAB_TIT_SAME)) continue;
+        ++sharers;
         const bool pic = g_labPic && !k.whole.empty();
         const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : k.part);
         if (o < off) off = o, best = (int)i;
     }
-    const int scr = off <= (titled ? LAB_SIG_TITLED : LAB_SIG_NEAR) || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY)
+    const float limit = !titled ? LAB_SIG_NEAR : sharers == 1 ? LAB_SIG_LONE : LAB_SIG_TITLED;
+    const int scr = off <= limit || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY)
                         ? best
                         : -1;
     { // (the cells a list lies over: dark and grey now, or dark with its marked line's blue, and not so in the
