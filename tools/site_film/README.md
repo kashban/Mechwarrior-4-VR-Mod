@@ -15,7 +15,7 @@ and stills, each with a slow zoom/pan, crossfades between them. The recordings s
 
 ```
 python tools/site_film/render_film.py --media D:/path/to/recordings --out film.mp4
-python tools/site_film/extract_frames.py film.mp4 --frames 480
+python tools/site_film/extract_frames.py film.mp4 --frames 575
 ```
 
 Now: the original MekPak 3.1c on a monitor (4:3, `Sequenz1und2.mkv`), the camera pushing into it, then the
@@ -41,8 +41,8 @@ A calm picture matters more than anything else: the visitor scrubs through the f
 in which the head and the mech stand still, real time or slower (never sped up in the headset), few shots,
 long crossfades (`'fade'`), and where two shots show the same place, the same things lying on each other
 (`'zoom'`, `'x'`, `'y'`; here the towers of the city gate in 2002 and today). What still shakes can be
-steadied with ffmpeg's `vidstabdetect` / `vidstabtransform` before it goes into the edit list. 480 frames at
-1280 px are about 39 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
+steadied with ffmpeg's `vidstabdetect` / `vidstabtransform` before it goes into the edit list. 575 frames at
+1280 px are about 49 MB; the page loads them coarse to fine, so scrubbing works before all have arrived.
 
 ## Later, optionally: transitions from a local video model
 

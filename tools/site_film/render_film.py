@@ -78,7 +78,16 @@ EDIT = [
     },
     # the end: Governor's Mansion, the flight of the mission's outro over the beach; scrolling on from the
     # Atlas starts it, and it plays by itself too
-    {'video': 'web_film/vr_outro.mp4', 'in': 9.0, 'out': 17.0, 'speed': 0.5, 'fade': 1.0, 'mark': 'end', 'play': True},
+    # the outro is rendered at a quarter of its speed: twice the pictures of the take before, 24 a second
+    {
+        'video': 'web_film/vr_outro.mp4',
+        'in': 9.0,
+        'out': 17.0,
+        'speed': 0.25,
+        'fade': 1.6,
+        'mark': 'end',
+        'play': True,
+    },
 ]
 FADE = 0.45  # seconds of crossfade into a shot, unless the shot names its own 'fade'
 
