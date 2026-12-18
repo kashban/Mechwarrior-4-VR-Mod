@@ -1,319 +1,328 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-lang="en">
 
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>MW4VR - MechWarrior 4: Mercenaries in VR</title>
+    <title>MW4VR – MechWarrior 4: Mercenaries in VR</title>
     <meta name="description"
-        content="Play MechWarrior 4: Mercenaries (MekTek MekPak 3.1c with MW4Engine DX11) in a VR headset: real stereo, head tracking inside the cockpit, a HUD with depth. Single player, free, source included.">
+        content="Play MechWarrior 4: Mercenaries (MekTek MekPak 3.1c with MW4Engine DX11) in a VR headset: true stereo 3D, head tracking inside the cockpit, a HUD you place yourself. Single player, free, source available.">
     <meta property="og:title" content="MW4VR - MechWarrior 4: Mercenaries in VR">
-    <meta property="og:description"
-        content="Real stereo, head tracking inside the cockpit, a HUD with depth. Single player, free, source included.">
+    <meta property="og:description" content="True stereo 3D, head tracking inside the cockpit, a HUD you place yourself. Single player, free, source available.">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://kashban.github.io/Mechwarrior-4-VR-Mod/img/banner_1280x640.png">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="img/logo.svg" type="image/svg+xml">
-    <link rel="alternate" hreflang="en" href="https://kashban.github.io/Mechwarrior-4-VR-Mod/">
-    <link rel="alternate" hreflang="de" href="https://kashban.github.io/Mechwarrior-4-VR-Mod/de/">
-    <link rel="alternate" hreflang="x-default" href="https://kashban.github.io/Mechwarrior-4-VR-Mod/">
-    <link rel="stylesheet" href="style.css">
-    <script src="lang.js"></script>
+    <link rel="preload" href="film/frames/f_0001.jpg" as="image">
+    <link rel="stylesheet" href="film/film.css">
+    <script>
+        // the language before the first paint: a stored choice, else German for a browser that asks for German
+        // first, else English (also without scripts)
+        (function () {
+            var l = null;
+            try { l = localStorage.getItem('mw4vr-lang'); } catch (e) { /* storage blocked */ }
+            if (!l) l = /^de\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '') ? 'de' : 'en';
+            document.documentElement.lang = document.documentElement.dataset.lang = l;
+        })();
+    </script>
+    <script src="film/film.js" defer></script>
 </head>
 
 <body>
 
     <header class="top">
-        <a class="brand" href="#start"><img src="img/logo.svg" alt="" width="34" height="34"><span>MW4VR</span></a>
-        <nav aria-label="Sections">
-            <a href="#features">The mod</a>
-            <a href="#pictures">Pictures</a>
-            <a href="#vr">In VR</a>
-            <a href="#needs">What you need</a>
-            <a href="#install">Install</a>
-            <a href="https://github.com/kashban/Mechwarrior-4-VR-Mod">GitHub</a>
-            <a class="lang" href="de/" hreflang="de" lang="de" data-lang="de">Deutsch</a>
+        <a class="brand" href="#film"><img src="img/logo.svg" alt="" width="30" height="30"><span>MW4VR</span></a>
+        <nav>
+            <a href="#mod"><span lang="de">Die Mod</span><span lang="en">The mod</span></a>
+            <a href="#vergleich"><span lang="de">Vergleich</span><span lang="en">Compare</span></a>
+            <a href="#ansehen"><span lang="de">Ansehen</span><span lang="en">Watch</span></a>
+            <a href="#fakten"><span lang="de">Fakten</span><span lang="en">Facts</span></a>
+            <a href="details/de/" lang="de">Installation</a><a href="details/" lang="en">Install</a>
+            <button class="lang" type="button" aria-label="Sprache / language"><span lang="de">EN</span><span
+                    lang="en">DE</span></button>
         </nav>
     </header>
 
-    <main id="start">
+    <main>
 
-        <section class="hero">
-            <div class="hero-text">
-                <p class="eyebrow">Reactor online. Sensors online. Weapons online.</p>
-                <h1>Virtual reality <span>online.</span></h1>
-                <p class="nominal">All systems nominal.</p>
-                <p class="lead">The Civil War burns across the Inner Sphere and you fight for whoever pays. Only this
-                    time
-                    there is no monitor between you and the war. The canopy arches over your head, the dashboard glows
-                    at your
-                    knees, and when you look left your lance mate is wading through the river beside you, tall as a
-                    house.</p>
-                <p class="cta">
-                    <a class="button primary"
-                        href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest">Download the latest
-                        release</a>
-                    <a class="button" href="https://www.nexusmods.com/mechwarrior4/mods/18">On Nexus Mods</a>
-                    <a class="button" href="https://github.com/kashban/Mechwarrior-4-VR-Mod">Source on GitHub</a>
-                </p>
-                <p class="small">Stable release. A free VR mod for MechWarrior 4: Mercenaries (2002). Single player,
-                    source included.
-                    Needs MekTek MekPak 3.1c
-                    and MW4Engine DX11.</p>
+        <!-- 1 · the scroll film: the canvas stays put while the section scrolls; scroll position = frame -->
+        <section id="film" class="film" aria-label="Film">
+            <div class="film-stage">
+                <canvas id="film-canvas" aria-hidden="true"></canvas>
+                <div class="film-shade"></div>
+                <div class="scanlines" aria-hidden="true"></div>
+
+                <!-- the 2002 frame: a menu screen of the era, rebuilt in CSS (no game art); it opens up while
+                     the camera pushes through the canopy, and the modern page is left -->
+                <div class="retro" aria-hidden="true">
+                    <div class="r-bar r-top">
+                        <span class="r-title">MW4VR Main Menu</span>
+                        <span class="r-clock">--:--:-- --</span>
+                        <span class="r-x">✕</span>
+                    </div>
+                    <div class="r-bar r-left"><span class="r-grill"></span><span class="r-hazard"></span><span
+                            class="r-grill"></span></div>
+                    <div class="r-bar r-right"><span class="r-grill"></span><span class="r-hazard"></span><span
+                            class="r-grill"></span></div>
+                    <div class="r-bar r-bottom"><span class="r-hazard wide"></span><span class="r-pill"><span
+                                lang="de">Weiterscrollen</span><span lang="en">Scroll on</span></span><span
+                            class="r-hazard wide"></span></div>
+                </div>
+
+                <div class="cap old" data-from="0" data-to="0.058">
+                    <p class="r-date">2002</p>
+                    <h1><span lang="de">Ein Bild auf einem Monitor.</span><span lang="en">A picture on a
+                            monitor.</span></h1>
+                </div>
+                <div class="cap old" data-from="0.075" data-to="0.15">
+                    <h2><span lang="de">Vierundzwanzig Jahre lang.</span><span lang="en">For twenty-four
+                            years.</span></h2>
+                </div>
+                <div class="cap" data-from="0.234" data-to="0.288">
+                    <h2><span lang="de">Nimm jetzt deinen rechtmäßigen Platz ein: IM Cockpit.</span><span lang="en">Now
+                            take your rightful place INSIDE the cockpit.</span></h2>
+                    <p><span lang="de">Die Außenansicht hat ausgedient. Der Blick aus dem Augenwinkel
+                            nicht.</span><span lang="en">Third person just became obsolete. Situational awareness on
+                            another level.</span></p>
+                </div>
+                <div class="cap left" data-from="0.319" data-to="0.434">
+                    <h2><span lang="de">Echtes Stereo-3D ohne Tricks.</span><span lang="en">True stereo 3D
+                            without tricks.</span></h2>
+                    <p><span lang="de">Entfernung fühlt sich natürlich an&nbsp;… und beruhigend.</span><span
+                            lang="en">Distance feels natural&nbsp;… and comforting.</span></p>
+                </div>
+                <div class="cap left" data-from="0.579" data-to="0.66">
+                    <h2><span lang="de">Ein Atlas aus nächster Nähe ist genau so furchteinflößend, wie er sein
+                            sollte.</span><span lang="en">An Atlas at close distance is exactly as frightening as it
+                            should be.</span></h2>
+                </div>
+                <div class="cap end" data-from="0.7" data-to="1.01">
+                    <p class="eyebrow">MechWarrior 4: Mercenaries · VR</p>
+                    <h2 class="big">MW4VR</h2>
+                    <p><span lang="de">Kostenlose Fan-Mod. Einzelspieler. Quelltext öffentlich.</span><span
+                            lang="en">A free fan-made mod. Single player. Source available.</span></p>
+                    <p class="cta"><a class="button primary magnet"
+                            href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest"><span
+                                lang="de">Herunterladen</span><span lang="en">Download</span></a>
+                        <a class="button magnet" href="details/de/" lang="de">Installation &amp; Details</a><a
+                            class="button magnet" href="details/" lang="en">Install &amp; details</a></p>
+                </div>
+
+                <div class="hud-bar" aria-hidden="true">
+                    <span class="hud-label">SCROLL</span>
+                    <span class="hud-track"><span class="hud-fill"></span></span>
+                    <span class="hud-num">000</span>
+                </div>
+                <p class="loading" aria-live="polite"><span lang="de">Lade Film</span><span lang="en">Loading
+                        film</span> <span class="pct">0</span>&nbsp;%</p>
             </div>
         </section>
 
-        <section id="features">
-            <h2>What changes when you climb in</h2>
-            <div class="grid">
-                <article>
-                    <h3>Full immersion during missions</h3>
-                    <p>Feel the weight of your Mech while you sit IN the cockpit, not in front of it.
-                        Now if you see an Atlas's breast plate on eye level, you'll sense you're in trouble.</p>
+        <!-- 2 · the lead, its words lit one after the other as the visitor scrolls -->
+        <section id="mod" class="intro">
+            <p class="reveal-words" lang="de">MechWarrior 4: Mercenaries erschien 2002 und war seither ein Bild auf
+                einem Monitor. Die kostenlose Fan-Mod MW4VR setzt den Spieler jetzt ins Cockpit. Sie baut auf zwei
+                Community-Projekten auf, die das Spiel am Leben halten: dem MekPak 3.1c von MekTek und dem Renderer
+                MW4Engine DX11.</p>
+            <p class="reveal-words" lang="en">MechWarrior 4: Mercenaries came out in 2002 and has been a picture on a
+                monitor ever since. MW4VR, a free fan-made mod, now puts the player inside the cockpit. It builds on
+                two community projects that keep the game alive: MekTek's MekPak 3.1c and the MW4Engine DX11 renderer
+                overhaul.</p>
+        </section>
+
+        <!-- 3 · what the mod adds: cards with a light that follows the pointer and a slight tilt -->
+        <section class="features">
+            <h2 class="sec"><span lang="de">Was die Mod hinzufügt</span><span lang="en">What the mod adds</span></h2>
+            <div class="cards">
+                <article class="card">
+                    <p class="num">01</p>
+                    <h3><span lang="de">Tiefe und Größe</span><span lang="en">Depth and scale</span></h3>
+                    <p><span lang="de">Echtes Stereo-3D lässt Entfernungen und Größenverhältnisse spürbar werden. Die
+                            weite Stadt vor dir wirkt jetzt auch majestätisch.</span><span lang="en">True stereo 3D
+                            lets you experience distances and scale. The vast city in front of you now feels majestic
+                            too.</span></p>
                 </article>
-                <article>
-                    <h3>Situational awareness on another level</h3>
-                    <p>No more looking at a screen to understand your environment. In VR, you experience the battlefield
-                        as it truly is.</p>
+                <article class="card">
+                    <p class="num">02</p>
+                    <h3><span lang="de">Schau, wohin du willst</span><span lang="en">Look wherever you want</span></h3>
+                    <p><span lang="de">Keine toten Winkel mehr, außer den Streben deines Cockpits.</span><span
+                            lang="en">No more blind spots other than the struts of your cockpit.</span></p>
                 </article>
-                <article>
-                    <h3>HUD true to it's name, actual screens in select Cockpits</h3>
-                    <p>More immersive HUD experience with fully configurable HUD Elements and actual screens in select
-                        cockpits.</p>
+                <article class="card">
+                    <p class="num">03</p>
+                    <h3><span lang="de">Das HUD</span><span lang="en">The HUD</span></h3>
+                    <p><span lang="de">Platziere seine Elemente, wo es dir passt, sogar auf den
+                            Cockpit-Bildschirmen.</span><span lang="en">Place its elements wherever it suits you, even
+                            on cockpit screens.</span></p>
                 </article>
-                <article>
-                    <h3>Every mech remembers you</h3>
-                    <p>Set a mech's seat, scale and HUD once. Climb out of a Flea and into a Daishi a week later, and
-                        it feels like you never left.</p>
+                <article class="card">
+                    <p class="num">04</p>
+                    <h3><span lang="de">Cockpits aus MechWarrior 5</span><span lang="en">Cockpits from MechWarrior
+                            5</span></h3>
+                    <p><span lang="de">Dreh deine Immersionsanzeige auf 1000 und hol die Cockpits aus MW5 Mercs nach
+                            MW4 Mercs. Ist dort auch die VR-Mod für MW5 Mercs installiert, bekommen die meisten Mechs
+                            VR-taugliche Cockpits mit Bildschirmen. Die Mod enthält keine Datei aus MechWarrior
+                            5.</span><span lang="en">Boost your immersion meter to 1000 by converting MW5 Mercs
+                            cockpits to MW4 Mercs. If the MW5 Mercs VR mod is installed too, most mechs get VR-ready
+                            cockpits with screens. No MechWarrior 5 file ships with the mod.</span></p>
                 </article>
-                <article>
-                    <h3>Borrow a cockpit from MechWarrior 5</h3>
-                    <p>Own that game? The package's tools convert its cockpits and you sit in them in MW4, the HUD on
-                        their
-                        monitors or on their glass. No file of MechWarrior 5 is part of this mod.</p>
-                    <p>Best with the MechWarrior 5 mod
-                        <a href="https://www.nexusmods.com/mechwarrior5mercenaries/mods/1009"><strong>MechWarriorVR</strong></a> installed there as well: its
-                        cockpits were rebuilt for the headset, with a real monitor for each part of the HUD, and the
-                        tools take them in that form. It only has to lie in MechWarrior 5's mods folder; it need not
-                        be switched on, nor run with your version of MechWarrior 5 - only its files are read.</p>
-                </article>
-                <article>
-                    <h3>Bring back the gun camera</h3>
-                    <p>Ctrl+F5 records both eyes with the game's sound. A tool makes the recording into a VR180 video
-                        that
-                        YouTube shows in 3D, or into an ordinary flat one.</p>
-                </article>
-                <article>
-                    <h3>Which key was it? Ctrl+F1</h3>
-                    <p>The battle stops and every key hangs in the air before you. No lifting the headset to find the
-                        keyboard.</p>
-                </article>
-                <article>
-                    <h3>More forest, fewer crashes</h3>
-                    <p>Optional firs, pines and shrubs from Poly Haven's plant models (CC0). And a small
-                        <code>dinput.dll</code>
-                        for PCs where certain USB devices kill the game at start-up.
-                    </p>
+                <article class="card">
+                    <p class="num">05</p>
+                    <h3><span lang="de">Eingebaute Bordkamera</span><span lang="en">A built-in gun camera</span></h3>
+                    <p><span lang="de">Eine Taste nimmt beide Augen samt Spielton auf; ein beiliegendes Werkzeug macht
+                            daraus ein VR180-Video für YouTube oder ein gewöhnliches flaches.</span><span lang="en">One
+                            key records both eyes with the game's sound; an included tool turns the recording into a
+                            VR180 video for YouTube or an ordinary flat one.</span></p>
                 </article>
             </div>
         </section>
 
-        <section id="pictures">
-            <h2>Seen from the seat</h2>
-            <p class="note">One eye's picture, as the headset shows it. Click for the full size.</p>
-            <div class="gallery">
-                <figure><a href="img/mw4vr_01.jpg"><img src="img/mw4vr_01.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit view: a lance mate's mech wades through water beside the player"></a>
-                    <figcaption>Knee-deep in the river on the way to Nav Beta. Your wingman holds the flank, and for
-                        once you can turn your head and check.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_02.jpg"><img src="img/mw4vr_02.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit view in an arena: an opponent's mech passes the side window"></a>
-                    <figcaption>Solaris, medium class. He thought the side window was your blind spot. In here you have
-                        none.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_03.jpg"><img src="img/mw4vr_03.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit view: two enemy mechs at close range under laser fire"></a>
-                    <figcaption>Your nemesis Alex Haight at thirty metres, his friend right behind him. They're not
-                        going to circle you this time.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_04.jpg"><img src="img/mw4vr_04.jpg" loading="lazy" width="1920" height="1080"
-                            alt="View through the cockpit's side window at mechs on a shore"></a>
-                    <figcaption>A glance out of the side window shows two mechs on the shore and you have one second to
-                        decide whose
-                        they are.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_05.jpg"><img src="img/mw4vr_05.jpg" loading="lazy" width="1920" height="1080"
-                            alt="The game's own cockpit with HUD panes floating in front, a lance mate at the side"></a>
-                    <figcaption>No MechWarrior 5 on your disk? Then it is the game's own cockpit, your lance mate
-                        alongside, radar and damage floating within reach.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_06.jpg"><img src="img/mw4vr_06.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit view to the left: an opponent behind the cockpit's frame"></a>
-                    <figcaption>He breaks left and slips behind the canopy's frame. Serious problem? Not anymore.
-                    </figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_07.jpg"><img src="img/mw4vr_07.jpg" loading="lazy" width="1920" height="1080"
-                            alt="View down at the cockpit's side console with lit instruments"></a>
-                    <figcaption>Enjoy integrated screens in select cockpits.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_08.jpg"><img src="img/mw4vr_08.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit with radar, target and weapon displays on its monitors, an enemy to the left"></a>
-                    <figcaption>Every cockpit gets a unique look with the package's tools.</figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_09.jpg"><img src="img/mw4vr_09.jpg" loading="lazy" width="1920" height="1080"
-                            alt="The player's mech seen from outside, HUD panes below"></a>
-                    <figcaption>Step outside for a moment and look at what you are driving. The HUD comes along.
-                    </figcaption>
-                </figure>
-                <figure><a href="img/mw4vr_10.jpg"><img src="img/mw4vr_10.jpg" loading="lazy" width="1920" height="1080"
-                            alt="Cockpit view in green night vision, looking out to the side"></a>
-                    <figcaption>Full night vision support, so whatever is out there sees worse than you do.
-                    </figcaption>
-                </figure>
-            </div>
-            <p class="note">All but pictures 5 and 9 show a MechWarrior 5 cockpit converted with the package's tools;
-                that needs your own copy of that game. Picture 5 shows the game's own cockpit.</p>
-        </section>
-
-        <section id="vr">
-            <h2>Put the headset on</h2>
-            <p class="note">A flat picture shows a cockpit. These show what it is to sit in one: both eyes, laid onto
-                half a
-                sphere the way the headset saw them (VR180, left | right). Download one, open it in your headset's photo
-                viewer as a 180&deg; 3D picture and look around.</p>
-            <div class="gallery plain">
-                <figure><img src="vr/preview_01.jpg" loading="lazy" width="960" height="540"
-                        alt="Flat preview of a VR180 picture from the cockpit">
-                    <figcaption>The Coliseum, an opponent closing from the right. Look around: the stands go all the way
-                        up.<br><a href="vr/mw4vr_vr180_01_180x180_3dh_LR.jpg" download>Download the VR180 picture (5760
-                            x 2880)</a></figcaption>
-                </figure>
-                <figure><img src="vr/preview_02.jpg" loading="lazy" width="960" height="540"
-                        alt="Flat preview of a VR180 picture from the cockpit">
-                    <figcaption>The shore beyond the side window. Look up and the whole canopy is over you.<br><a
-                            href="vr/mw4vr_vr180_02_180x180_3dh_LR.jpg" download>Download the VR180 picture (5760 x
-                            2880)</a></figcaption>
-                </figure>
-                <figure><img src="vr/preview_03.jpg" loading="lazy" width="960" height="540"
-                        alt="Flat preview of a VR180 picture from the cockpit">
-                    <figcaption>The console at your knee, close enough to read.<br><a
-                            href="vr/mw4vr_vr180_03_180x180_3dh_LR.jpg" download>Download the VR180 picture (5760 x
-                            2880)</a></figcaption>
-                </figure>
-                <figure><img src="vr/preview_04.jpg" loading="lazy" width="960" height="540"
-                        alt="Flat preview of a VR180 picture from the cockpit">
-                    <figcaption>Alex Haight under fire, the arena's lights behind him.<br><a
-                            href="vr/mw4vr_vr180_04_180x180_3dh_LR.jpg" download>Download the VR180 picture (5760 x
-                            2880)</a></figcaption>
-                </figure>
-            </div>
-            <h3>And in motion</h3>
-            <p class="note">Two whole fights in full stereo 3D, in VR180 format and up to 8K. In a headset's YouTube app
-                you'll experience
-                the immersive nature of Mechwarrior 5 Cockpits in true stereo; on a monitor or a phone you get one eye's
-                picture and can drag it around.</p>
-            <div class="gallery videos">
-                <figure><a href="https://youtu.be/f6_O8jAaZqw"><img src="img/mw4vr_04.jpg" loading="lazy" width="1920"
-                            height="1080"
-                            alt="Play on YouTube: the mission at the governor's mansion on Eaton in VR180"></a>
-                    <figcaption><strong>Eaton, the governor's mansion.</strong> Two lances of four mechs each, three
-                        mansions to protect.
-                        The whole mission from the seat.<br><a href="https://youtu.be/f6_O8jAaZqw">Watch on
-                            YouTube</a></figcaption>
-                </figure>
-                <figure><a href="https://youtu.be/IeIHEPNrg_Y"><img src="img/mw4vr_02.jpg" loading="lazy" width="1920"
-                            height="1080"
-                            alt="Play on YouTube: a medium class match in the Coliseum on Solaris in VR180"></a>
-                    <figcaption><strong>Solaris, the Coliseum.</strong> Nostalgia hits hard in this Medium class
-                        gladiator struggle, with Duncan Fisher at the microphone.
-                        <br><a href="https://youtu.be/IeIHEPNrg_Y">Watch on YouTube</a>
-                    </figcaption>
-                </figure>
-            </div>
-            <p><a class="button" href="https://www.youtube.com/@VR_and_AI">The channel on YouTube</a></p>
-        </section>
-
-        <section id="needs" class="two">
-            <div>
-                <h2>What you need</h2>
-                <ul>
-                    <li>MechWarrior 4: Mercenaries with MekTek MekPak 3.1c</li>
-                    <li><a href="https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul">MW4Engine DX11</a>,
-                        v1.0.8
-                        (the mod checks the build and switches parts of itself off with any other)</li>
-                    <li>A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and
-                        over
-                        SteamVR (the Steam Link app)</li>
-                    <li>A fast graphics card: every frame is drawn twice at a high resolution</li>
-                </ul>
-            </div>
-            <div>
-                <h2>What it doesn't do</h2>
-                <ul>
-                    <li><strong>Single player only.</strong> MekTek's AntiHack must be off; do not use the mod online
-                    </li>
-                    <li>Meta Quest Link's own 32-bit runtime crashes at the start; other headsets than the Quest 3 are
-                        untried</li>
-                    <li>No motion controllers: mouse, keyboard and joystick as in the flat game</li>
-                    <li>The MechWarrior 5 cockpits need your own copy of that game, UE Viewer and about 6 GB of disk
-                        space; for the cockpits with real monitors also the MechWarrior 5 mod
-                        <a href="https://www.nexusmods.com/mechwarrior5mercenaries/mods/1009">MechWarriorVR</a> in that game's mods folder (in the setup: tick the cockpits of the mods installed there)</li>
-                </ul>
+        <!-- 4 · before / after: drag the divider -->
+        <section id="vergleich" class="compare-sec">
+            <h2 class="sec"><span lang="de">Vom Monitor ins Headset</span><span lang="en">From the monitor into the
+                    headset</span></h2>
+            <p class="note"><span lang="de">Dieselbe Stelle am Stadttor: links das Original am Monitor (MekPak&nbsp;3.1c),
+                    rechts MW4VR mit einem MechWarrior-5-Cockpit im Headset (linkes Auge). Zum Vergleichen
+                    ziehen.</span><span lang="en">The same spot at the city gate. Left: the original on a monitor
+                    (MekPak&nbsp;3.1c). Right: MW4VR with a MechWarrior 5 cockpit in the headset (left eye). Drag to
+                    compare.</span></p>
+            <div class="compare" style="--pos:50%">
+                <img src="film/img/vr_gate.jpg" alt="MW4VR: MechWarrior-5-Cockpit im Headset, linkes Auge" width="1600"
+                    height="900" loading="lazy">
+                <div class="compare-before"><img src="film/img/monitor_gate.jpg"
+                        alt="Original am Monitor: MekPak 3.1c" width="1600" height="900" loading="lazy">
+                </div>
+                <span class="compare-tag l">2002</span><span class="compare-tag r">MW4VR</span>
+                <span class="compare-handle" aria-hidden="true"></span>
+                <input type="range" min="0" max="100" value="50" aria-label="Vergleich / compare">
             </div>
         </section>
 
-        <section id="install">
-            <h2>Three steps to the drop</h2>
-            <ol class="steps">
-                <li><strong>Download</strong> <code>MW4VR-v&lt;version&gt;.zip</code> from the
-                    <a href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest">latest release</a> on
-                    GitHub or from
-                    <a href="https://www.nexusmods.com/mechwarrior4/mods/18">Nexus Mods</a> and unpack it.
-                    Two optional extras go beside the unpacked package, and the setup installs them:
-                    <a href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip"><code>MW4VR-arms.zip</code></a> (34 MB, your mech's own arms beside the cockpit) and
-                    <a href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip"><code>MW4VR-menus.zip</code></a> (5 MB, the menus in depth).
-                </li>
-                <li><strong>Start <code>MW4VR_Setup.cmd</code>.</strong> Its window asks for the game's folder, sets
-                    what
-                    MW4Engine needs, copies the mod and, if you own MechWarrior 5, converts its cockpits.</li>
-                <li><strong>Start the game with <code>mw4vr_start.cmd</code></strong>, the headset connected.
-                    Ctrl+Home recentres the view, Ctrl+F1 shows all keys.</li>
-            </ol>
-            <p class="note">A later package updates the same way; your settings stay. By hand, and everything else:
-                the <a href="https://github.com/kashban/Mechwarrior-4-VR-Mod#readme">README</a>.</p>
+        <!-- 5 · how it came about: counters that run up when they come into view -->
+        <section class="story">
+            <h2 class="sec"><span lang="de">Wie die Mod entstand</span><span lang="en">How it came about</span></h2>
+            <div class="stats">
+                <div class="stat"><span class="count" data-to="3" data-prefix="~">0</span><span class="unit"><span
+                            lang="de">Wochen</span><span lang="en">weeks</span></span>
+                    <p><span lang="de">vom ersten Versuch am 12.&nbsp;November&nbsp;2026 bis zur
+                            Veröffentlichung</span><span lang="en">from the first experiment on 12&nbsp;November&nbsp;2026
+                            to the public release</span></p>
+                </div>
+                <div class="stat"><span class="count" data-to="15000" data-sep="1" data-prefix="~">0</span><span
+                        class="unit">C++</span>
+                    <p><span lang="de">Quelltext, öffentlich auf GitHub</span><span lang="en">of source, public on GitHub</span></p>
+                </div>
+                <div class="stat"><span class="count" data-to="5000" data-sep="1" data-prefix="~">0</span><span
+                        class="unit">Python</span>
+                    <p><span lang="de">mit automatischen Tests und Release-Pipeline</span><span lang="en">with an automated
+                            test and release pipeline</span></p>
+                </div>
+                <div class="stat"><span class="count" data-to="0" data-from="20000">0</span><span class="unit"><span
+                            lang="de">Zeilen selbst getippt</span><span lang="en">lines typed by hand</span></span>
+                    <p><span lang="de">Den Code schrieb ein KI-Coding-Agent. Der Autor lieferte Anforderungen,
+                            Prüfstufen und den Test jedes Stands im Headset.</span><span lang="en">An AI coding agent
+                            wrote the code. The author's part was the requirements, the quality gates and testing each
+                            build in the headset.</span></p>
+                </div>
+            </div>
         </section>
 
-        <section id="help" class="callout">
-            <h2>Open contract: tune a cockpit</h2>
-            <p>Every mech wants its seat, its sizes and its HUD set once. That is more than a hundred mechs and one
-                author. If you have set some up well, please share <code>mw4vr_mechs.ini</code> and the
-                <code>.ini</code> files in
-                <code>mw4vr_cockpits</code>, so the next version ships them for everyone. Only the <code>.ini</code>
-                files,
-                never the converted cockpits.
+        <!-- 6 · two fights on YouTube: the posters move a little with the pointer -->
+        <section id="ansehen" class="watch">
+            <h2 class="sec"><span lang="de">Ansehen</span><span lang="en">See it</span></h2>
+            <p class="note"><span lang="de">Zwei vollständige Gefechte, wie beide Augen sie sahen, VR180 in 8K. In der
+                    YouTube-App eines Headsets umgeben sie den Zuschauer räumlich; am Monitor lässt sich das Bild mit
+                    der Maus drehen.</span><span lang="en">Two full fights as both eyes saw them, VR180 in 8K. In a
+                    headset's YouTube app they surround the viewer in depth; on a monitor they can be dragged
+                    around.</span></p>
+            <div class="videos">
+                <a class="video" href="https://youtu.be/f6_O8jAaZqw">
+                    <span class="video-img"><img src="img/mw4vr_04.jpg" alt="" loading="lazy" width="1920"
+                            height="1080"></span>
+                    <span class="video-txt"><strong><span lang="de">Eaton, Gouverneurspalast</span><span
+                                lang="en">Eaton, the governor's mansion</span></strong><span class="play">▶ YouTube ·
+                            VR180</span></span>
+                </a>
+                <a class="video" href="https://youtu.be/IeIHEPNrg_Y">
+                    <span class="video-img"><img src="img/mw4vr_02.jpg" alt="" loading="lazy" width="1920"
+                            height="1080"></span>
+                    <span class="video-txt"><strong><span lang="de">Solaris, Kolosseum</span><span lang="en">Solaris,
+                                the Coliseum</span></strong><span class="play">▶ YouTube · VR180</span></span>
+                </a>
+            </div>
+        </section>
+
+        <!-- 7 · the facts, typed out line by line like a system check -->
+        <section id="fakten" class="facts">
+            <h2 class="sec"><span lang="de">Fakten</span><span lang="en">Facts</span></h2>
+            <dl class="syscheck">
+                <div><dt>VERSION</dt>
+                    <dd>v11.98</dd>
+                </div>
+                <div><dt><span lang="de">PREIS</span><span lang="en">PRICE</span></dt>
+                    <dd><span lang="de">Kostenlos, nichtkommerzielle Lizenz (PolyForm Noncommercial), Quelltext auf
+                            GitHub</span><span lang="en">Free, noncommercial licence (PolyForm Noncommercial), source on
+                            GitHub</span></dd>
+                </div>
+                <div><dt><span lang="de">VORAUSSETZUNGEN</span><span lang="en">NEEDS</span></dt>
+                    <dd><span lang="de">MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c, MW4Engine DX11 v1.0.8,
+                            PC-VR-Headset mit 32-Bit-OpenXR-Laufzeit, schnelle Grafikkarte</span><span
+                            lang="en">MechWarrior 4: Mercenaries with MekTek MekPak 3.1c, MW4Engine DX11 v1.0.8, a PC VR
+                            headset with a 32-bit OpenXR runtime, a fast graphics card</span></dd>
+                </div>
+                <div><dt><span lang="de">GETESTET</span><span lang="en">TESTED</span></dt>
+                    <dd><span lang="de">Meta Quest 3 über Virtual Desktop (VDXR) und über SteamVR (Steam Link). Die
+                            Laufzeit von Meta Quest Link funktioniert nicht.</span><span lang="en">Meta Quest 3 over
+                            Virtual Desktop (VDXR) and over SteamVR (Steam Link). Meta Quest Link's own runtime does
+                            not work.</span></dd>
+                </div>
+                <div><dt><span lang="de">GRENZEN</span><span lang="en">LIMITS</span></dt>
+                    <dd><span lang="de">Nur Einzelspieler; MekTeks AntiHack muss abgeschaltet sein, daher nicht online
+                            spielen. Keine Bewegungscontroller: Maus, Tastatur, Joystick. Andere Headsets
+                            ungetestet.</span><span lang="en">Single player only; MekTek's AntiHack must be off, so do
+                            not play online. No motion controllers: mouse, keyboard, joystick. Other headsets
+                            untested.</span></dd>
+                </div>
+                <div><dt>INSTALLATION</dt>
+                    <dd><span lang="de">Entpacken, Setup-Skript starten, Spiel über den beiliegenden Starter
+                            starten.</span><span lang="en">Unpack, run the setup script, start the game with the
+                            included launcher.</span></dd>
+                </div>
+                <div><dt><span lang="de">SPRACHE</span><span lang="en">LANGUAGE</span></dt>
+                    <dd><span lang="de">Mod und Dokumentation auf Englisch</span><span lang="en">Mod and documentation
+                            in English</span></dd>
+                </div>
+            </dl>
+        </section>
+
+        <!-- 8 · download -->
+        <section class="final">
+            <h2><span lang="de">Ins Cockpit.</span><span lang="en">Climb in.</span></h2>
+            <p class="cta">
+                <a class="button primary magnet"
+                    href="https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest"><span lang="de">Neueste
+                        Version herunterladen</span><span lang="en">Download the latest release</span></a>
+                <a class="button magnet" href="details/de/" lang="de">Installation &amp; Details</a><a
+                    class="button magnet" href="details/" lang="en">Install &amp; details</a>
+                <a class="button magnet" href="https://www.nexusmods.com/mechwarrior4/mods/18">Nexus Mods</a>
+                <a class="button magnet" href="https://www.moddb.com/mods/mechwarrior-4-mercenaries-vr-mod">ModDB</a>
+                <a class="button magnet" href="https://github.com/kashban/Mechwarrior-4-VR-Mod"><span
+                        lang="de">Quelltext</span><span lang="en">Source</span></a>
+                <a class="button magnet" href="https://www.youtube.com/@VR_and_AI">YouTube</a>
             </p>
-            <p><a class="button" href="https://github.com/kashban/Mechwarrior-4-VR-Mod/issues">Settings, faults, wishes:
-                    the issues</a></p>
         </section>
 
     </main>
 
     <footer>
-        <p>MW4VR is free for any noncommercial use
-            (<a href="https://github.com/kashban/Mechwarrior-4-VR-Mod/blob/main/LICENSE">PolyForm Noncommercial
-                1.0.0</a>),
-            source included. It builds on MW4Engine DX11, the work of its author, and on MekTek's MekPak 3.1c.</p>
-        <p>A fan project, not affiliated with or endorsed by Microsoft, Piranha Games or MekTek. MechWarrior and
-            BattleTech are trademarks of their owners.</p>
+        <p><span lang="de">MW4VR ist ein Fan-Projekt, nicht verbunden mit oder unterstützt von Microsoft, Piranha
+                Games oder MekTek. MechWarrior ist eine Marke von Microsoft.</span><span lang="en">MW4VR is a fan
+                project, not affiliated with or endorsed by Microsoft, Piranha Games or MekTek. MechWarrior is a
+                trademark of Microsoft.</span></p>
+        <p class="small"><span lang="de">Keine Schriften, Skripte oder Tracker von Dritten.</span><span lang="en">No
+                fonts, scripts or trackers from third parties.</span></p>
     </footer>
 
-    <dialog id="viewer" aria-label="Picture at full size">
-        <img alt="">
-        <p></p>
-    </dialog>
-
-    <script src="viewer.js"></script>
 </body>
 
 </html>

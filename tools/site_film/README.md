@@ -1,4 +1,4 @@
-# Scroll film for the landing page (prototype: `site/film/`)
+# Scroll film for the landing page (`site/index.html`, its files in `site/film/`)
 
 A one-page version of the landing page that opens with a film driven by scrolling: the video is cut into
 still frames, and `site/film/film.js` draws the frame that belongs to the scroll position onto a canvas.
@@ -24,7 +24,7 @@ from it first, e.g. `ffmpeg -ss 180 -t 28 -i rec.mp4 -vf "crop=2576:1449:0:480,s
 -c:v libx264 -crf 17 web_film/vr_atlas.mp4` (crop values for a 5152x2682 recording). The shot marked
 `'push'` is where the frame of 2002 opens: `render_film.py` writes its place into `film.mp4.marks.json`,
 `extract_frames.py` copies it into `frames.json`, and the page follows it. The captions over the film are in
-`site/film/index.html` (`data-from` / `data-to`, 0 to 1).
+`site/index.html` (`data-from` / `data-to`, 0 to 1).
 
 Shots with `'play': True` are not scrubbed: the page plays them by itself in real time once the visitor
 reaches them (frames.json: `play`) and stops on their last picture; scrolling on goes to the next shot. So a

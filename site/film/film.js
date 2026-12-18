@@ -3,6 +3,8 @@
 // No libraries. Everything still reads without this script, only the film stays dark.
 (function () {
   'use strict';
+  // the frames lie beside this script (site/film/frames/), whichever page loads it
+  var FRAMES = new URL('frames/', document.currentScript.src).href;
 
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var finePointer = window.matchMedia('(pointer: fine)').matches;
@@ -45,7 +47,7 @@
   function frameUrl(man, n) {
     var s = String(n);
     while (s.length < (man.digits || 4)) s = '0' + s;
-    return 'frames/' + man.pattern.replace('{n}', s);
+    return FRAMES + man.pattern.replace('{n}', s);
   }
 
   function sizeCanvas() {
@@ -122,7 +124,7 @@
     for (var k = 0; k < 6; k++) one(); // six at a time
   }
 
-  fetch('frames/frames.json')
+  fetch(FRAMES + 'frames.json')
     .then(function (r) { return r.json(); })
     .then(load)
     .catch(function () { loading.textContent = 'frames/frames.json?'; });
