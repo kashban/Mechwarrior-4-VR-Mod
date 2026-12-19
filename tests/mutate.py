@@ -69,6 +69,10 @@ SCOPES = [
                  (r'^\s*if \(own > period / 2\) own = period / 2;', r' > '),
                  # mcPaceStand: no time between two frames is no period, with or without this
                  (r'if \(period <= 0 \|\| dt <= 0\) return 0;', r'(?<=dt) <= '),
+                 # mcListBox: one column more or less at the right is too narrow for a list, in either case
+                 (r'x \+ wide < w; \+\+x', r'(?<=wide) < | \+ (?=wide)'),
+                 # mcListBox: a bottom line found in the row below the picture makes a box mcListIn refuses
+                 (r'by <= last \+ cut && by < h;', r'(?<=by) < (?=h)'),
                  # mcQuatFromM: the length is 0.5 at least or no number at all - never the bound itself
                  (r'^\s*if \(l > 1e-6f\)$', r' > ')]},
 ]

@@ -504,29 +504,83 @@ static inline float mcAltBottom(const float *a, float u, float v, float down) {
     return mcHolds(a, u, v) ? fmaxf(a[3], down) : a[3];
 }
 
-// The cells of a menu's picture (w x h, not 0: marked) that look like a list opened over it. A list is three cells
-// large at least, and none of its cells stands alone: fewer marked cells are fields that changed (a clock), and one
-// with no marked cell around it is such a field beside a list - Instant Action's line with the map's name differs
-// from the known look with every map, and with any list open the button above it was made level too. What is no
-// list is unmarked. false: no list.
-static inline bool mcListCells(unsigned char *on, int w, int h) {
-    int n = 0;
-    for (int i = 0; i < w * h; ++i) n += on[i] ? 1 : 0;
-    bool any = false;
-    for (int i = 0; i < w * h; ++i) {
-        if (!on[i]) continue;
-        int near_ = 0; // the marked cells among it and the eight around it (2: marked, to be unmarked)
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-                near_ += on[y * w + x] && abs(x - i % w) <= 1 && abs(y - i / w) <= 1 ? 1 : 0;
-        if (n >= 3 && near_ >= 2)
-            any = true;
-        else
-            on[i] = 2;
+// A list opened over a menu, found in the menu's picture (blue, green, red, one more; w x h, `pitch` bytes a row).
+// The game draws every such list alike: black inside, with white or grey texts and one line marked blue, a thin
+// light line along its left side - from its field's top down - that meets one along its bottom in a corner.
+// Nothing else on the screens does: a field is one line high, the frames of texts have round corners or coloured
+// ones.
+static inline bool mcGrey(const unsigned char *p) { // as good as no colour
+    return abs(p[0] - p[1]) <= 24 && abs(p[1] - p[2]) <= 24 && abs(p[0] - p[2]) <= 24;
+}
+static inline bool mcListLight(const unsigned char *p, int least) { // a piece of those lines
+    return p[0] >= least && p[1] >= least && p[2] >= least && mcGrey(p);
+}
+static inline bool mcListInside(const unsigned char *p) { // black, or the marked line's blue
+    return (p[0] <= 24 && p[1] <= 24 && p[2] <= 24) || (p[0] >= p[1] + 40 && p[0] >= p[2] + 60);
+}
+// Is all of this box (left, top, right, bottom, pixels) a list's: black or blue by half at least, and the rest
+// without colour - but for a twentieth (the pointer's rim)?
+static inline bool mcListIn(const unsigned char *px, int w, int h, int pitch, const int *box) {
+    if (box[0] < 0 || box[1] < 0 || box[2] > w || box[3] > h) return false;
+    int n = 0, in = 0, odd = 0;
+    for (int y = box[1]; y < box[3]; y += 2)
+        for (int x = box[0]; x < box[2]; x += 2) {
+            const unsigned char *p = px + (size_t)y * pitch + x * 4;
+            ++n;
+            if (mcListInside(p))
+                ++in;
+            else if (!mcGrey(p))
+                ++odd;
+        }
+    return n > 0 && in * 2 >= n && odd * 20 <= n;
+}
+// The largest such list; box: without its field, the line above the list's first line is its top. false: none.
+// (The line along the left is nearly white, the one along the bottom a middle grey. What lies beside a list may
+// cut into a line for some pixels, and the left one may lie a pixel to the side in some rows; the pointer over
+// one is as light as it is.)
+static inline bool mcListBox(const unsigned char *px, int w, int h, int pitch, int *box) {
+    const int low = h * 9 / 200, high = h * 35 / 100, wide = w * 4 / 100, widest = w * 55 / 100, cut = 4;
+    int most = 0;
+    for (int x = 1; x + wide < w; ++x) { // (a list further right is too narrow)
+        int top, last;
+        int rows = 0, own = 0; // the line's rows so far (0: no line), and those that have it in this very column
+        for (int y = 0; y <= h; ++y) {
+            if (y < h) {
+                const unsigned char *p = px + (size_t)y * pitch + x * 4;
+                const bool here = mcListLight(p, 75);
+                if (mcListInside(p + 12) && (here || mcListLight(p - 4, 75) || mcListLight(p + 4, 75))) {
+                    if (!rows) top = y;
+                    last = y, rows = y + 1 - top;
+                    if (here) ++own;
+                }
+                if (!rows || y - last <= cut) continue;
+            }
+            const bool line = rows >= low && rows <= high && own * 2 >= rows;
+            rows = own = 0;
+            if (!line) continue;
+            int right = x, end = last; // the line along the bottom: where the left one ends
+            for (int by = last - cut; by <= last + cut && by < h; ++by) {
+                const unsigned char *q = px + (size_t)by * pitch;
+                int to = x;
+                for (int i = x; i < w && i - to <= cut; ++i)
+                    if (mcListLight(q + i * 4, 50)) to = i;
+                if (to >= right) right = to, end = by;
+            }
+            if (right - x < wide || right - x > widest) continue; // (wider: the box of the screen's help text)
+            int b[4] = {x, top, right + 1, end + 1};
+            for (int t = top + h * 3 / 200; t < top + h * 7 / 200; ++t) { // (the line under its field)
+                int n = 0;
+                for (int i = x; i < right; ++i)
+                    if (mcListLight(px + (size_t)t * pitch + i * 4, 50)) ++n;
+                if (n * 5 >= (right - x) * 4) b[1] = t;
+            }
+            const int area = (b[2] - b[0]) * (b[3] - b[1]);
+            if (b[3] - b[1] >= h * 4 / 100 && area > most && // (two fields, one above the other, are lower)
+                mcListIn(px, w, h, pitch, b))
+                most = area, memcpy(box, b, sizeof b);
+        }
     }
-    for (int i = 0; i < w * h; ++i)
-        if (on[i] == 2) on[i] = 0;
-    return any;
+    return most != 0;
 }
 // A monitor's part r that shows the weapon list as it comes (def: the part as it is given to a monitor - nobody
 // changed it by hand): it ends where the list drawn ends (found; a mech has more weapons or fewer), no further
