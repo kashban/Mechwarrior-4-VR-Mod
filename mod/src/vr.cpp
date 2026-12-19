@@ -4009,7 +4009,15 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     if (end.paused && !g_apiScreenWhole && (g_vr.menuScale <= 0 || !g_vr.tracking || !g_vr.hudLayer)) hud = end.hud;
     g_apiHoldA = drawn ? end.hold : 0;
     // the eyes' pictures are finished: their edges smoothed (aa.cpp), before a diagnosis picture or the video takes them
-    for (int e = 0; drawn && !end.dark && e < 2; ++e) aaApply(ctx, g_apiTex[e]);
+    // (Also while a mission's first pictures are held back, dark: they are not shown, but what the mod makes at
+    // its first picture is made then - the smoothing's targets here, the HUD's screen and the turned picture's
+    // shaders below. Made in the first picture shown, the picture stood for a moment right after it came up.)
+    for (int e = 0; drawn && e < 2; ++e) aaApply(ctx, g_apiTex[e]);
+    if (drawn && end.dark && s_turnOn && s_tdDev && s_tdState == 0) { // (under the thread's lock, as the thread)
+        s_tdState = turnDrawMake() ? 1 : -1;
+        logf(s_tdState == 1 ? "vr: world_turn - the turned picture's shaders are made while the picture is held back"
+                            : "vr: world_turn - no shaders: the picture goes as it was drawn");
+    }
     if (drawn || end.flat)
         // (a menu in depth has a picture for each eye too, lab.cpp: both are taken)
         shotFrame(ctx, drawn ? g_apiTex[0] : end.flat, drawn ? g_apiTex[1] : end.flatR, drawn ? hud : nullptr,
@@ -4102,6 +4110,11 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                 }
             }
         }
+    } else if (drawn && end.dark) {
+        // (held back: the HUD's picture goes into its screen and the cross-hair into its own, shown by no layer -
+        // so both screens are there when the picture comes up)
+        if (end.hud && end.p00 > 0 && end.p11 > 0 && g_apiWanted && g_vr.haveRef)
+            vrApiPut(g_apiHudSc, ctx, hud, "the HUD", g_vr.tracking && g_vr.hudLayer && !g_helpOn ? 2 : 1);
     } else if (!end.stereo && end.flat && g_apiWanted && vrApiPut(g_apiFlat, ctx, end.flat, "menus")) {
         if (end.flatR && vrApiPut(g_apiFlatR, ctx, end.flatR, "menus, the right eye")) {
             // [vr] menu_3d: a picture for each eye, each on the screen its relief was made for - screen_width wide,
