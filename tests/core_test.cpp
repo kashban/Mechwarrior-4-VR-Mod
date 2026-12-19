@@ -1861,6 +1861,217 @@ static void testGlanceOnly() {
     NEAR(mcGlanceStep(z, 0.1001f, 0.0f), 0.0101f);
     CHECK(mcGlanceStep(z, 0.1001f, 0.0f) == z.g && fabsf(z.g - 0.0101f) < 1e-6f);
 }
+// a list opened over a menu, found by its frame
+struct ListPic {
+    static const int W = 200, H = 400, PITCH = W * 4 + 12;
+    unsigned char px[PITCH * H];
+    void dot(int x, int y, int r, int g, int b) {
+        unsigned char *p = px + y * PITCH + x * 4;
+        p[0] = (unsigned char)b, p[1] = (unsigned char)g, p[2] = (unsigned char)r, p[3] = 255;
+    }
+    void fill(int x0, int y0, int x1, int y1, int r, int g, int b) {
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) dot(x, y, r, g, b);
+    }
+    ListPic() { memset(px, 0xAA, sizeof px), fill(0, 0, W, H, 40, 90, 60); }
+    // its box, with the lines along its left side and its bottom
+    void list(int x0, int y0, int x1, int y1, int left = 240, int bottom = 119) {
+        fill(x0, y0, x1, y1, 0, 0, 0);
+        fill(x0, y0, x0 + 1, y1, left, left, left);
+        fill(x0, y1 - 1, x1, y1, bottom, bottom, bottom);
+    }
+    bool find(int *b) const { return mcListBox(px, W, H, PITCH, b); }
+    bool is(int x0, int y0, int x1, int y1) const {
+        int b[4] = {-1, -1, -1, -1};
+        return find(b) && b[0] == x0 && b[1] == y0 && b[2] == x1 && b[3] == y1;
+    }
+    bool none() const {
+        int b[4] = {-1, -1, -1, -1};
+        return !find(b) && b[0] == -1 && b[3] == -1;
+    }
+};
+static void testListBox() {
+    g_test = "list box";
+    const unsigned char light[4] = {75, 99, 80, 0}, lightR[4] = {80, 75, 99, 0}, coloured[4] = {75, 100, 80, 0}, dim[4] = {99, 80, 74, 0};
+    CHECK(mcListLight(light, 75) && mcListLight(lightR, 75) && !mcListLight(coloured, 75) && !mcListLight(dim, 75));
+    { // without colour: none of the three 25 apart from another
+        for (int lo = 0; lo < 3; ++lo)
+            for (int hi = 0; hi < 3; ++hi) {
+                unsigned char p[4] = {112, 112, 112, 255};
+                p[lo] = 100, p[hi] = 124;
+                CHECK(mcGrey(p) && mcListLight(p, 100));
+                p[hi] = 125;
+                CHECK(mcGrey(p) == (lo == hi));
+                p[hi] = 112, p[lo] = 100;
+                CHECK(!mcListLight(p, 101));
+            }
+    }
+    const unsigned char black[4] = {24, 24, 24, 0}, b1[4] = {25, 24, 24, 0}, b2[4] = {24, 25, 24, 0}, b3[4] = {24, 24, 25, 0};
+    CHECK(mcListInside(black) && !mcListInside(b1) && !mcListInside(b2) && !mcListInside(b3));
+    const unsigned char blue[4] = {140, 100, 80, 0}, blueG[4] = {140, 101, 80, 0}, blueR[4] = {140, 100, 81, 0};
+    CHECK(mcListInside(blue) && !mcListInside(blueG) && !mcListInside(blueR));
+    static ListPic none;
+    CHECK(none.none());
+    static ListPic a;
+    a.list(50, 100, 130, 180);
+    CHECK(a.is(50, 100, 130, 180));
+    a.fill(51, 120, 130, 130, 39, 94, 200); // the marked line
+    for (int x = 60; x < 120; x += 3) a.fill(x, 140, x + 1, 150, 250, 250, 250); // a text
+    CHECK(a.is(50, 100, 130, 180));
+    { // a larger one counts, whichever comes first; the smaller one does not
+        static ListPic p;
+        p.list(20, 20, 60, 60), p.list(80, 100, 150, 180);
+        CHECK(p.is(80, 100, 150, 180));
+        static ListPic q;
+        q.list(20, 20, 90, 100), q.list(110, 150, 150, 190);
+        CHECK(q.is(20, 20, 90, 100));
+        static ListPic r; // (the same size: the first)
+        r.list(20, 20, 60, 60), r.list(110, 150, 150, 190);
+        CHECK(r.is(20, 20, 60, 60));
+    }
+    { // how high and how wide it has to be: 18 to 140 rows above its bottom line, 8 to 110 columns
+        static ListPic low, lowest, high, highest, narrow, narrowest, wide, widest;
+        low.list(50, 100, 100, 119), lowest.list(50, 100, 100, 118);
+        CHECK(low.is(50, 100, 100, 119) && lowest.none());
+        high.list(50, 100, 100, 241), highest.list(50, 100, 100, 242);
+        CHECK(high.is(50, 100, 100, 241) && highest.none());
+        narrow.list(50, 100, 59, 140), narrowest.list(50, 100, 58, 140);
+        CHECK(narrow.is(50, 100, 59, 140) && narrowest.none());
+        wide.list(50, 100, 161, 140), widest.list(50, 100, 162, 140);
+        CHECK(wide.is(50, 100, 161, 140) && widest.none());
+    }
+    { // its field above it is no part of it: a line across, 6 to 13 rows below the field's top
+        static ListPic f;
+        f.list(50, 100, 130, 180), f.fill(50, 106, 130, 107, 119, 119, 119);
+        CHECK(f.is(50, 106, 130, 180));
+        f.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(f.is(50, 113, 130, 180));
+        static ListPic g; // (further off than a field is high, or nearer: a line in the list)
+        g.list(50, 100, 130, 180), g.fill(50, 105, 130, 106, 119, 119, 119), g.fill(50, 114, 130, 115, 119, 119, 119);
+        CHECK(g.is(50, 100, 130, 180));
+        static ListPic l; // four fifths of the way across are enough (80 from side to side: 64)
+        l.list(50, 100, 131, 180), l.fill(50, 110, 114, 111, 50, 50, 50), l.fill(130, 110, 131, 111, 240, 240, 240);
+        CHECK(l.is(50, 110, 131, 180));
+        l.fill(113, 110, 114, 111, 0, 0, 0);
+        CHECK(l.is(50, 100, 131, 180));
+        static ListPic two, three; // what is left is a line and more: 16 rows
+        two.list(50, 100, 130, 128), two.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(two.none());
+        three.list(50, 100, 130, 129), three.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(three.is(50, 113, 130, 129));
+    }
+    { // a line cut by what lies beside it: four rows or three columns are nothing, one more is its end
+        static ListPic p;
+        p.list(50, 100, 130, 180), p.fill(50, 140, 51, 144, 40, 90, 60), p.fill(80, 179, 83, 180, 40, 90, 60);
+        CHECK(p.is(50, 100, 130, 180));
+        p.fill(80, 179, 84, 180, 0, 0, 0);
+        CHECK(p.is(50, 100, 80, 180));
+        static ListPic q;
+        q.list(50, 100, 130, 180), q.fill(50, 140, 51, 145, 40, 90, 60);
+        CHECK(q.is(50, 145, 130, 180));
+    }
+    { // the left line a pixel to either side in some rows, and where the bottom one lies against its end
+        static ListPic p;
+        p.list(50, 100, 130, 180), p.fill(50, 130, 51, 160, 0, 0, 0), p.fill(49, 130, 50, 145, 240, 240, 240);
+        p.fill(51, 145, 52, 160, 240, 240, 240);
+        int b[4] = {};
+        CHECK(p.find(b) && b[1] == 100 && b[3] == 180 && b[0] >= 49 && b[0] <= 51 && b[2] == 130);
+        static ListPic up, down, far_;
+        up.list(50, 100, 130, 180), up.fill(51, 179, 130, 180, 0, 0, 0), up.fill(51, 175, 130, 176, 119, 119, 119);
+        CHECK(up.is(50, 100, 130, 176));
+        down.list(50, 100, 130, 184), down.fill(50, 180, 51, 184, 0, 0, 0), down.fill(50, 183, 130, 184, 119, 119, 119);
+        CHECK(down.is(50, 100, 130, 184));
+        far_.list(50, 100, 130, 185), far_.fill(50, 180, 51, 185, 0, 0, 0), far_.fill(51, 184, 130, 185, 119, 119, 119);
+        CHECK(far_.none());
+    }
+    { // (that far to the side, no further; as light there; and in its own column for half its rows)
+        static ListPic p, q, r, o, u;
+        p.list(50, 100, 130, 180), p.fill(50, 130, 51, 140, 0, 0, 0), p.fill(48, 130, 49, 140, 240, 240, 240);
+        CHECK(p.is(50, 140, 130, 180));
+        q.list(50, 100, 130, 180), q.fill(50, 130, 51, 140, 0, 0, 0), q.fill(52, 130, 53, 140, 240, 240, 240);
+        CHECK(q.is(50, 140, 130, 180));
+        r.list(50, 100, 130, 180), r.fill(50, 120, 51, 140, 0, 0, 0);
+        r.fill(49, 120, 50, 130, 75, 75, 75), r.fill(51, 130, 52, 140, 75, 75, 75);
+        CHECK(r.is(50, 100, 130, 180));
+        // 40 rows and the bottom's: 20 in its column, 10 to either side - a row less, and it is no line
+        o.list(50, 100, 130, 141), o.fill(50, 120, 51, 140, 0, 0, 0);
+        o.fill(49, 120, 50, 130, 240, 240, 240), o.fill(51, 130, 52, 140, 240, 240, 240);
+        CHECK(o.is(50, 100, 130, 141));
+        o.fill(50, 119, 51, 120, 0, 0, 0), o.fill(51, 119, 52, 120, 240, 240, 240);
+        CHECK(o.none());
+        o.fill(50, 60, 130, 90, 0, 0, 0), o.fill(50, 60, 51, 70, 240, 240, 240); // (another line above it does not help)
+        CHECK(o.none());
+        // a bottom line two pixels thick belongs to the list whole
+        u.list(50, 100, 130, 180), u.fill(50, 180, 130, 181, 119, 119, 119);
+        CHECK(u.is(50, 100, 130, 181));
+    }
+    { // what is below the picture is not looked at
+        static ListPic p, q;
+        int b[4] = {-1, -1, -1, -1};
+        p.fill(50, 383, 130, 400, 0, 0, 0), p.fill(50, 383, 51, 400, 240, 240, 240), p.fill(50, 399, 130, 400, 119, 119, 119);
+        CHECK(p.none()); // 16 rows of a line, and the bottom's
+        q.fill(50, 100, 130, 240, 0, 0, 0), q.fill(50, 100, 51, 240, 240, 240, 240), q.fill(50, 200, 130, 201, 119, 119, 119);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (the bottom's line is the first row below)
+        q.fill(50, 200, 130, 201, 0, 0, 0), q.fill(50, 199, 130, 200, 119, 119, 119);
+        CHECK(mcListBox(q.px, 200, 200, ListPic::PITCH, b) == false); // (100 rows: higher than 70)
+        q.fill(0, 0, 200, 192, 40, 90, 60), q.fill(50, 192, 51, 200, 240, 240, 240);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (7 rows, 9 are needed: with the row below 8)
+        q.fill(50, 191, 130, 199, 0, 0, 0), q.fill(50, 191, 51, 200, 240, 240, 240), q.fill(53, 200, 54, 201, 0, 0, 0);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (8 rows; the row below would be the ninth)
+        q.fill(50, 190, 130, 199, 0, 0, 0), q.fill(50, 190, 51, 200, 240, 240, 240);
+        CHECK(mcListBox(q.px, 200, 200, ListPic::PITCH, b) && b[1] == 190 && b[3] == 200);
+    }
+    { // how light the lines are
+        static ListPic p, q, r;
+        p.list(50, 100, 130, 180, 75, 50), q.list(50, 100, 130, 180, 74, 50), r.list(50, 100, 130, 180, 75, 49);
+        CHECK(p.is(50, 100, 130, 180) && q.none() && r.none());
+    }
+    { // at the picture's rims
+        static ListPic p;
+        p.list(1, 300, 60, ListPic::H);
+        CHECK(p.is(1, 300, 60, ListPic::H));
+        static ListPic q;
+        q.list(150, 0, ListPic::W, 60);
+        CHECK(q.is(150, 0, ListPic::W, 60));
+    }
+    { // what is in a list: half black or blue at least, a twentieth coloured at most (every other pixel is looked at)
+        static ListPic p;
+        const int box[4] = {0, 0, 40, 40}; // 400 of them
+        p.fill(0, 0, 40, 40, 0, 0, 0);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 2, 40, 90, 60);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 20
+        p.fill(0, 2, 2, 4, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 21
+        p.fill(0, 0, 40, 20, 250, 250, 250);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 200
+        p.fill(0, 20, 2, 22, 250, 250, 250);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 201
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(0, 0, 40, 4, 100, 100, 124); // a little colour is none
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 100, 124, 124);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 100, 100, 125);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 99, 124, 124);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(4, 0, 5, 40, 40, 90, 60), p.fill(8, 0, 9, 40, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // every second column ...
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(0, 4, 40, 5, 40, 90, 60), p.fill(0, 8, 40, 9, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // ... and row
+        static ListPic k;
+        k.fill(0, 0, 200, 400, 0, 0, 0);
+        const int all[4] = {0, 0, 200, 400}, l[4] = {-1, 0, 20, 20}, t[4] = {0, -1, 20, 20}, r[4] = {180, 0, 201, 20},
+                  b[4] = {0, 380, 20, 401}, e[4] = {20, 20, 20, 20};
+        CHECK(mcListIn(k.px, 200, 400, ListPic::PITCH, all));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, l) && !mcListIn(k.px + 10 * ListPic::PITCH, 200, 380, ListPic::PITCH, t));
+        const int one[4] = {20, 20, 21, 21};
+        CHECK(mcListIn(k.px, 200, 400, ListPic::PITCH, one));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, r) && !mcListIn(k.px, 200, 400, ListPic::PITCH, b));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, e));
+    }
+}
+
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
     float a = -1, b = -1;
@@ -2859,7 +3070,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testListBox(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();

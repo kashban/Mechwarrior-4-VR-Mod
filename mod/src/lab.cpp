@@ -62,6 +62,7 @@ static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
 static unsigned g_layFrame = ~0u;    // the frame the menu's pictures are being drawn in
 static unsigned g_layN;              // its flat draws so far
+static unsigned g_layStageN[3];      // ... and how many of them went into each stage
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
@@ -582,16 +583,14 @@ float4 ps(V i) : SV_Target {
 // The backdrop as a relief: a mesh over the picture, each corner to the side as its depth says - white (1) in
 // the screen's plane, black reliefFar metres behind it.
 Texture2D<float> relief : register(t1);
-// (a few cells over the picture: x a cell's own depth, the middle one of its map; y how much the relief is made
-// level there - see labLevel)
-Texture2D<float2> level : register(t2);
 SamplerState lin : register(s0);
 cbuffer R : register(b1) {
     float2 grid;
     float2 eye; // where the eye is, from the screen's middle: to the side and up, in halves of the screen
     float dist; // how far the eye is from the screen
     float reliefFar;
-    float2 plane; // x above 0: all of it in one plane, y metres behind the screen; x below 0: made level by cells
+    float2 plane; // x above 0: all of it in one plane, y metres behind the screen; x below 0: level in the box, y deep
+    float4 box;   // (left, top, right, bottom of the picture: an opened list - see labList)
 };
 V vs_relief(uint id : SV_VertexID) {
     static const float2 corner[6] = {float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1)};
@@ -600,10 +599,7 @@ V vs_relief(uint id : SV_VertexID) {
     V o;
     o.uv = (float2(q % gx, q / gx) + corner[id % 6]) / grid;
     float d = relief.SampleLevel(lin, o.uv, 0);
-    if (plane.x < -0.5) {
-        float2 lv = level.SampleLevel(lin, o.uv, 0);
-        d = lerp(d, lv.x, saturate(lv.y * 2.0));
-    }
+    if (plane.x < -0.5 && all(o.uv >= box.xy) && all(o.uv <= box.zw)) d = plane.y;
     float behind = plane.x > 0.5 ? plane.y : (1.0 - d) * reliefFar;
     // (what is behind the screen goes with the eye: the left eye sees it further left; a whole screen is 2 wide)
     float2 at = float2(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0) + eye * behind / (dist + behind);
@@ -1060,7 +1056,7 @@ static bool labCreate() {
     sm.AddressU = sm.AddressV = sm.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sm.MaxLOD = D3D11_FLOAT32_MAX;
     D3D11_BUFFER_DESC vd = {};
-    vd.ByteWidth = 32, vd.Usage = D3D11_USAGE_DYNAMIC, vd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    vd.ByteWidth = 48, vd.Usage = D3D11_USAGE_DYNAMIC, vd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     vd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(g_dev->CreateDepthStencilState(&don, &g_labDepthOn)) &&
            SUCCEEDED(g_dev->CreateSamplerState(&sm, &g_labLin)) &&
@@ -1175,12 +1171,15 @@ struct LabScreen {
 static bool g_labPic, g_depPic;
 // A list opened over a screen - a black box with its lines of text - lies on the backdrop's relief as the backdrop
 // itself does: where it reaches over a raised part, a frame's edge, that line of the list stood out before the
-// others. The backdrop's look tells where: a cell that is dark and without colour now, and has colour or is much
-// lighter in the screen's known look, is made level - the relief takes the cell's middle depth there.
-static uint8_t g_lvMid[16 * 12], g_lvOn[16 * 12]; // (LAB_SIG_W x LAB_SIG_H cells)
-static bool g_lvHave, g_lvAny, g_lvNew;
-static ID3D11Texture2D *g_lvTex;
-static ID3D11ShaderResourceView *g_lvSrv;
+// others. So the relief is level where the list is, as deep as its middle there - and nowhere else: the list is
+// found by its frame, to the pixel (core.h, mcListBox). (It was told by the 16 x 12 cells of the screen's look and
+// made level with the cells around them: the frame beside a list, and a map's dark picture, went flat too.)
+static int g_lsBox[4];      // the list in the stage's picture, pixels (right not beyond left: none)
+static float g_lsDepth;     // how deep the relief is there, as the depth map has it (0..1)
+static std::vector<uint8_t> g_lsMap; // the backdrop's depth map
+static UINT g_lsMapW, g_lsMapH;
+static ID3D11Texture2D *g_lsTex;
+static UINT g_lsW, g_lsH;
 static std::vector<LabScreen> g_screens;
 static bool g_screensRead;
 static int g_scr = -1, g_depScr = -2; // this frame's screen (-1: not known); the one the depth maps are of
@@ -1189,7 +1188,6 @@ static unsigned g_sigFrame, g_sigN = ~0u, g_sigSince; // when it was looked at, 
 static ID3D11Texture2D *g_sigTex;
 static UINT g_sigW, g_sigH;
 static const UINT LAB_SIG_W = 16, LAB_SIG_H = 12;
-static_assert(sizeof g_lvMid == LAB_SIG_W * LAB_SIG_H, "the cells of labLevel are the look's");
 static const float LAB_SIG_NEAR = 5.0f; // two looks so far apart at most are one screen (labFar)
 // (the screen that was shown stays the screen while its look is so far off at most, and no other is nearer: a list
 // opened over a part of it - the MechLab's types, 6.0 to 6.6 off - made all of it flat for as long)
@@ -1209,6 +1207,10 @@ static const float LAB_TIT_NEAR = 7.0f; // a title so far off the nearest known 
 static const float LAB_TIT_SAME = 4.0f; // screens whose titles are so near the nearest one share it (Options' tabs)
 // (with its title known, a screen may be as far off in its look as one that stays - its tabs are 12 and more apart)
 static const float LAB_SIG_TITLED = LAB_SIG_STAY;
+// ... and further where it is the only screen with that title: nothing else known could be meant. Instant Action,
+// its title 6.5 off, its look 7.2 to 7.9 with the pointer on one of its lists and 8.0 to 8.2 beside them: it fell
+// flat whenever the pointer left a list, and came back in depth on it (v13.5, a window of 1300 x 975).
+static const float LAB_SIG_LONE = 12.0f;
 static ID3D11Texture2D *g_titTex;
 static UINT g_titW, g_titH;
 static bool g_labInMovie;
@@ -1541,6 +1543,63 @@ static bool labTitle(ID3D11DeviceContext *c, std::vector<uint8_t> &tit, bool &ha
     return true;
 }
 
+// How deep the relief is under the list: the middle of the depth map's values there.
+static void labListDepth() {
+    g_lsDepth = 1.0f;
+    if (g_lsMap.empty() || g_lsBox[2] <= g_lsBox[0] || !g_layW || !g_layH) return;
+    unsigned hist[256] = {}, n = 0, v = 0, sum = 0;
+    for (UINT y = g_lsBox[1] * g_lsMapH / g_layH; y < g_lsBox[3] * g_lsMapH / g_layH; ++y)
+        for (UINT x = g_lsBox[0] * g_lsMapW / g_layW; x < g_lsBox[2] * g_lsMapW / g_layW; ++x)
+            ++hist[g_lsMap[(size_t)y * g_lsMapW + x]], ++n;
+    while (n && v < 255 && (sum += hist[v]) * 2 < n) ++v;
+    if (n) g_lsDepth = (float)v / 255.0f;
+}
+
+// The list opened over this frame's backdrop, if there is one (after labLook: its smaller pictures are made; a
+// picture of 2600 pixels and more is read at half its size).
+static void labList(ID3D11DeviceContext *c) {
+    UINT lv = 0, w = g_layW, h = g_layH;
+    while (w >= 2600) w = max(w / 2, 1u), h = max(h / 2, 1u), ++lv;
+    int box[4] = {};
+    if (!g_labPic && w >= 200 && h >= 200) {
+        if (!g_lsTex || g_lsW != w || g_lsH != h) {
+            if (g_lsTex) g_lsTex->Release();
+            g_lsTex = nullptr;
+            D3D11_TEXTURE2D_DESC sd = {};
+            sd.Width = w, sd.Height = h, sd.MipLevels = 1, sd.ArraySize = 1, sd.Format = g_layFmt, sd.SampleDesc.Count = 1;
+            sd.Usage = D3D11_USAGE_STAGING, sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_lsTex)) || !g_lsTex) return;
+            g_lsW = w, g_lsH = h;
+        }
+        c->CopySubresourceRegion(g_lsTex, 0, 0, 0, 0, g_stage[1].tex, lv, nullptr);
+        D3D11_MAPPED_SUBRESOURCE mp;
+        if (FAILED(c->Map(g_lsTex, 0, D3D11_MAP_READ, 0, &mp))) return;
+        const uint8_t *px = (const uint8_t *)mp.pData;
+        const bool found = mcListBox(px, (int)w, (int)h, (int)mp.RowPitch, box);
+        // (the pointer over a corner hides the list, or a part of it: it stays while its place looks like one)
+        int was[4];
+        for (int k = 0; k < 4; ++k) was[k] = g_lsBox[k] >> lv;
+        const int area = (was[2] - was[0]) * (was[3] - was[1]);
+        if (area > 0 && (!found || (box[2] - box[0]) * (box[3] - box[1]) < area) &&
+            mcListIn(px, (int)w, (int)h, (int)mp.RowPitch, was))
+            memcpy(box, was, sizeof box);
+        c->Unmap(g_lsTex, 0);
+        for (int &v : box) v <<= lv;
+    }
+    if (!memcmp(box, g_lsBox, sizeof box)) return;
+    memcpy(g_lsBox, box, sizeof box);
+    labListDepth();
+    static unsigned told;
+    if (told < 40) {
+        ++told;
+        if (box[2] > box[0])
+            logf("lab: frame %u: a list lies over the screen, %d, %d - %d, %d of %u x %u - the relief is level there (%.2f)",
+                 g_frame, box[0], box[1], box[2], box[3], g_layW, g_layH, g_lsDepth);
+        else
+            logf("lab: frame %u: no list lies over the screen any more", g_frame);
+    }
+}
+
 // Which screen this frame shows: looked at when its draws are other than the frame's before, and now and then.
 static void labScreen(ID3D11DeviceContext *c) {
     if (!g_screensRead) labScreens();
@@ -1565,71 +1624,21 @@ static void labScreen(ID3D11DeviceContext *c) {
     for (size_t i = 0; titRead && titHas && i < g_screens.size(); ++i)
         if (!g_screens[i].title.empty()) titOff = min(titOff, labOff(tit, g_screens[i].title));
     const bool titled = titOff <= LAB_TIT_NEAR;
-    int best = -1;
+    int best = -1, sharers = 0; // sharers: the screens that have the frame's title
     float off = 255.0f;
     for (size_t i = 0; i < g_screens.size(); ++i) {
         const LabScreen &k = g_screens[i];
         if (titled && (k.title.empty() || labOff(tit, k.title) > titOff + LAB_TIT_SAME)) continue;
+        ++sharers;
         const bool pic = g_labPic && !k.whole.empty();
         const float o = labFar(sig, pic ? k.whole : k.sig, pic ? k.use : k.part);
         if (o < off) off = o, best = (int)i;
     }
-    const int scr = off <= (titled ? LAB_SIG_TITLED : LAB_SIG_NEAR) || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY)
+    const float limit = !titled ? LAB_SIG_NEAR : sharers == 1 ? LAB_SIG_LONE : LAB_SIG_TITLED;
+    const int scr = off <= limit || (best >= 0 && best == g_scr && off <= LAB_SIG_STAY)
                         ? best
                         : -1;
-    { // (the cells a list lies over: dark and grey now, or dark with its marked line's blue, and not so in the
-      // screen's known look)
-        uint8_t on[sizeof g_lvOn] = {};
-        bool any = false;
-        const std::vector<uint8_t> *was = scr >= 0 && !g_labPic ? &g_screens[scr].sig : nullptr;
-        // (not where the screen's picture changes: a dark picture there is no list)
-        const std::vector<uint8_t> *part = was && g_screens[scr].part.size() == sig.size() / 3 ? &g_screens[scr].part : nullptr;
-        for (size_t i = 0; was && was->size() == sig.size() && i < sig.size() / 3 && i < sizeof on; ++i) {
-            if (part && !(*part)[i]) continue;
-            const int r = sig[i * 3], g = sig[i * 3 + 1], b = sig[i * 3 + 2];
-            const int hi = max(r, max(g, b)), lo = min(r, min(g, b));
-            const int wr = (*was)[i * 3], wg = (*was)[i * 3 + 1], wb = (*was)[i * 3 + 2];
-            const int whi = max(wr, max(wg, wb)), wlo = min(wr, min(wg, wb));
-            // (a list's box is black, its text white: dark and without colour - where the screen has colour, or is
-            // a good deal lighter. A frame's steel is dark and grey too, but it is so in the known look as well.)
-            if (hi < 90 && hi - lo < 14 && (whi - wlo >= 18 || whi - hi > 30)) on[i] = 255, any = true;
-            // (the list's marked line is blue, and a cell it runs through is black with blue in it - no grey. The
-            // line may fill the only cells that would tell of the list: the list was not seen then, and the line
-            // over a frame's edge stood out for as long as the pointer was on it.)
-            if (b >= g + 12 && g >= r && b < 130 && wb < wg + 6) on[i] = 255, any = true;
-            // (a cell full of the list's lines: black with white text is no darker than the dull green it lies over,
-            // and that green has little colour - but the list has none at all, which no part of a screen's art has
-            // that had some. Without this the list's left part, where its texts stand, was told by the marked line
-            // alone: with the pointer on the list's scroll bar no line is marked, and the line over a frame's edge
-            // stood out again.)
-            if (hi < 90 && hi - lo <= 3 && whi - wlo >= hi - lo + 6) on[i] = 255, any = true;
-        }
-        { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
-            unsigned n = 0;
-            for (uint8_t v : on) n += v ? 1 : 0;
-            if (n < 3) memset(on, 0, sizeof on), any = false;
-        }
-        if (any) { // (and the cells around those: a list's rim covers a part of a cell, its marked line has colour)
-            uint8_t wide[sizeof on] = {};
-            for (int y = 0; y < (int)LAB_SIG_H; ++y)
-                for (int x = 0; x < (int)LAB_SIG_W; ++x)
-                    for (int k = 0; k < 9 && !wide[y * LAB_SIG_W + x]; ++k) {
-                        const int u = x + k % 3 - 1, v = y + k / 3 - 1;
-                        if (u >= 0 && v >= 0 && u < (int)LAB_SIG_W && v < (int)LAB_SIG_H && on[v * LAB_SIG_W + u])
-                            wide[y * LAB_SIG_W + x] = 255;
-                    }
-            memcpy(on, wide, sizeof on);
-        }
-        if (memcmp(on, g_lvOn, sizeof on) != 0) memcpy(g_lvOn, on, sizeof on), g_lvNew = true;
-        static unsigned toldLevel;
-        if (any && !g_lvAny && toldLevel < 6) {
-            ++toldLevel;
-            unsigned n = 0;
-            for (uint8_t v : on) n += v ? 1 : 0;
-            logf("lab: frame %u: a list lies over the screen - the relief is made level in %u of its cells", g_frame, n);
-        }
-        g_lvAny = any;
-    }
+    labList(c);
     static unsigned told;
     if (scr != g_scr && scr >= 0 && titled)
         logf("lab: frame %u: the screen is %ls (its title off by %.1f, its look by %.1f)", g_frame,
@@ -1688,18 +1697,10 @@ static void labDepth() {
                 logf("lab: screen %ls, stage %d: a depth map of %u x %u, black %.2f m behind the screen", name.c_str(), st,
                      w, h, dp.farZ), ++found;
         }
-        if (st == 1) { // (each cell's middle depth, for labLevel)
-            g_lvHave = dp.have && w >= LAB_SIG_W && h >= LAB_SIG_H && px.size() >= (size_t)w * h;
-            for (UINT cy = 0; g_lvHave && cy < LAB_SIG_H; ++cy)
-                for (UINT cx = 0; cx < LAB_SIG_W; ++cx) {
-                    unsigned hist[256] = {}, n = 0;
-                    for (UINT y = cy * h / LAB_SIG_H; y < (cy + 1) * h / LAB_SIG_H; y += 2)
-                        for (UINT x = cx * w / LAB_SIG_W; x < (cx + 1) * w / LAB_SIG_W; x += 2) ++hist[px[(size_t)y * w + x]], ++n;
-                    unsigned v = 0, sum = 0;
-                    while (v < 255 && (sum += hist[v]) * 2 < n) ++v;
-                    g_lvMid[cy * LAB_SIG_W + cx] = (uint8_t)v;
-                }
-            g_lvNew = true;
+        if (st == 1) { // (for labListDepth)
+            g_lsMap.clear();
+            if (dp.have && px.size() >= (size_t)w * h) g_lsMap = px, g_lsMapW = w, g_lsMapH = h;
+            labListDepth();
         }
         if (px.empty()) px.assign(1, 255), w = h = 1; // (all in the screen's plane)
         D3D11_TEXTURE2D_DESC td = {};
@@ -1939,6 +1940,7 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
             g_stageUsed[st] = false;
         }
         g_layN = 0, g_layMechSeen = false, g_layOverWorld = false;
+        g_layStageN[0] = g_layStageN[1] = g_layStageN[2] = 0;
         g_layFrame = g_frame, g_labPic = false;
     }
     // (the game's target is known by its size and kind: the renderer has more than one of them in a frame)
@@ -1974,40 +1976,16 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
     for (ID3D11RenderTargetView *v : oRT)
         if (v) v->Release();
     if (oDSV) oDSV->Release();
-    ++g_layN;
+    ++g_layN, ++g_layStageN[stage];
     return true;
 }
 
 // each eye's picture, put together: the stages as reliefs, the mech between them
-// the cells' texture for the relief's shader (labLevel), written anew when the cells changed
-static void labLevel(ID3D11DeviceContext *c) {
-    if (!g_lvTex) {
-        D3D11_TEXTURE2D_DESC td = {};
-        td.Width = LAB_SIG_W, td.Height = LAB_SIG_H, td.MipLevels = 1, td.ArraySize = 1, td.Format = DXGI_FORMAT_R8G8_UNORM;
-        td.SampleDesc.Count = 1, td.Usage = D3D11_USAGE_DYNAMIC, td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_lvTex)) || !g_lvTex) return;
-        g_dev->CreateShaderResourceView(g_lvTex, nullptr, &g_lvSrv);
-        g_lvNew = true;
-    }
-    if (!g_lvNew) return;
-    D3D11_MAPPED_SUBRESOURCE mp;
-    if (FAILED(c->Map(g_lvTex, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) return;
-    for (UINT y = 0; y < LAB_SIG_H; ++y) {
-        uint8_t *row = (uint8_t *)mp.pData + (size_t)y * mp.RowPitch;
-        for (UINT x = 0; x < LAB_SIG_W; ++x)
-            row[x * 2] = g_lvMid[y * LAB_SIG_W + x], row[x * 2 + 1] = g_lvOn[y * LAB_SIG_W + x];
-    }
-    c->Unmap(g_lvTex, 0);
-    g_lvNew = false;
-}
-
 static bool labCompose(ID3D11DeviceContext *c) {
     if (!g_labState) g_labState = labCreate() ? 1 : -1;
     if (g_labState < 0) return false;
     labScreen(c);
     labDepth();
-    labLevel(c);
     for (const LabDepth &dp : g_dep)
         if (!dp.srv) return false;
     const bool mech = g_labFrame == g_frame && g_lab[0].col;
@@ -2092,11 +2070,14 @@ static bool labCompose(ID3D11DeviceContext *c) {
             if (g_stageUsed[st]) { // the stage, a relief
                 const float farZ = g_dep[st].have ? g_dep[st].farZ * g_labLayers : 0.0f;
                 if (SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-                    // (the backdrop under an opened list, made level: see labLevel)
-                    const bool level = st == 1 && !g_labPic && g_lvHave && g_lvAny && g_lvSrv;
-                    const float cb[8] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
+                    // (level under an opened list, and half a mesh cell around it: its rim stays whole)
+                    const bool level = st == 1 && !g_labPic && !g_lsMap.empty() && g_lsBox[2] > g_lsBox[0];
+                    const float hx = 0.5f / LAB_GX, hy = 0.5f / LAB_GY;
+                    const float cb[12] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
                                          2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
-                                         level ? -1.0f : 0.0f,      0};
+                                         level ? -1.0f : 0.0f,      g_lsDepth,
+                                         (float)g_lsBox[0] / g_layW - hx, (float)g_lsBox[1] / g_layH - hy,
+                                         (float)g_lsBox[2] / g_layW + hx, (float)g_lsBox[3] / g_layH + hy};
                     memcpy(mp.pData, cb, sizeof cb);
                     c->Unmap(g_labVsBuf, 0);
                 }
@@ -2112,7 +2093,6 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
                 c->PSSetShader(whole ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
-                c->VSSetShaderResources(2, 1, &g_lvSrv);
                 c->PSSetShaderResources(0, 2, none);
                 c->PSSetShaderResources(0, 1, &g_stage[st].srv);
                 if (whole) {
@@ -2400,6 +2380,22 @@ bool labStaged(ID3D11DeviceContext *c, ID3D11Texture2D **eyes) {
     }
     last = g_frame;
     labCompose(c);
+    { // (how a frame's draws are shared out among the stages, whenever that changes much: a list opened over a
+      // screen moved the whole picture in depth, and nothing in the log told why)
+        static unsigned was[3] = {~0u, ~0u, ~0u}, told;
+        bool other = false;
+        for (int st = 0; st < 3; ++st)
+            other = other || (was[st] == 0) != (g_layStageN[st] == 0) || was[st] > 2 * g_layStageN[st] + 2 ||
+                    g_layStageN[st] > 2 * was[st] + 2;
+        if (other && told < 80) {
+            ++told;
+            logf("lab: frame %u: the menu's %u flat draws: %u a film's, %u the backdrop's, %u what is worked (before: "
+                 "%d, %d, %d); screen %d, a list over it: %s",
+                 g_frame, g_layN, g_layStageN[0], g_layStageN[1], g_layStageN[2], (int)was[0], (int)was[1], (int)was[2],
+                 g_scr, g_lsBox[2] > g_lsBox[0] ? "yes" : "no");
+            memcpy(was, g_layStageN, sizeof was);
+        }
+    }
     eyes[0] = g_lab[0].lay, eyes[1] = g_lab[1].lay;
     static bool told;
     if (!told) logf("lab: frame %u: %u flat draws of the menu's, put together for each eye", g_frame, g_layN);
