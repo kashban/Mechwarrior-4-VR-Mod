@@ -1861,6 +1861,43 @@ static void testGlanceOnly() {
     NEAR(mcGlanceStep(z, 0.1001f, 0.0f), 0.0101f);
     CHECK(mcGlanceStep(z, 0.1001f, 0.0f) == z.g && fabsf(z.g - 0.0101f) < 1e-6f);
 }
+// a list opened over a menu: the cells that are one, and the fields beside it that are none
+static void testListCells() {
+    g_test = "list cells";
+    struct Case {
+        const char *in, *out; // 5 x 4 cells
+        bool any;
+    };
+    static const Case cases[] = {
+        {".....  .....  .....  .....", ".....  .....  .....  .....", false},
+        {"##...  .....  .....  .....", ".....  .....  .....  .....", false}, // two: a clock
+        {"#.#.#  .....  #.#.#  .....", ".....  .....  .....  .....", false}, // many, each alone
+        {"#.#..  .....  .....  #....", ".....  .....  .....  .....", false}, // ... one in the last row
+        {"###..  .....  .....  .....", "###..  .....  .....  .....", true},
+        {"#....  .#...  ..#..  .....", "#....  .#...  ..#..  .....", true},  // corner to corner
+        {"..#..  .#...  #....  .....", "..#..  .#...  #....  .....", true},
+        {"##..#  .....  .....  .....", "##...  .....  .....  .....", true},  // a field beside a list
+        {"#....  .....  .....  ...##", ".....  .....  .....  ...##", true},
+        {"#....  .....  #....  #....", ".....  .....  #....  #....", true},  // two rows away: alone
+        {"....#  #....  #....  .....", ".....  #....  #....  .....", true},  // a row's end is not the next one's start
+        {"#####  #####  #####  #####", "#####  #####  #####  #####", true},
+    };
+    static const int guards[2] = {2, 255}; // what lies behind the cells
+    for (int behind : guards)
+    for (const Case &c : cases) {
+        unsigned char on[26], want[26]; // (a row and more behind the cells: not read, not written)
+        memset(on, behind, sizeof on), memset(want, behind, sizeof want);
+        int n = 0, m = 0;
+        for (const char *p = c.in; *p; ++p)
+            if (*p != ' ') on[n++] = *p == '#' ? 255 : 0;
+        for (const char *p = c.out; *p; ++p)
+            if (*p != ' ') want[m++] = *p == '#' ? 255 : 0;
+        CHECK(n == 20 && m == 20);
+        CHECK(mcListCells(on, 5, 4) == c.any);
+        CHECK(memcmp(on, want, sizeof on) == 0);
+    }
+}
+
 static void testRadarAlone() {
     const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
     float a = -1, b = -1;
@@ -2859,7 +2896,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testListCells(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();

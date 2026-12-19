@@ -504,6 +504,30 @@ static inline float mcAltBottom(const float *a, float u, float v, float down) {
     return mcHolds(a, u, v) ? fmaxf(a[3], down) : a[3];
 }
 
+// The cells of a menu's picture (w x h, not 0: marked) that look like a list opened over it. A list is three cells
+// large at least, and none of its cells stands alone: fewer marked cells are fields that changed (a clock), and one
+// with no marked cell around it is such a field beside a list - Instant Action's line with the map's name differs
+// from the known look with every map, and with any list open the button above it was made level too. What is no
+// list is unmarked. false: no list.
+static inline bool mcListCells(unsigned char *on, int w, int h) {
+    int n = 0;
+    for (int i = 0; i < w * h; ++i) n += on[i] ? 1 : 0;
+    bool any = false;
+    for (int i = 0; i < w * h; ++i) {
+        if (!on[i]) continue;
+        int near_ = 0; // the marked cells among it and the eight around it (2: marked, to be unmarked)
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                near_ += on[y * w + x] && abs(x - i % w) <= 1 && abs(y - i / w) <= 1 ? 1 : 0;
+        if (n >= 3 && near_ >= 2)
+            any = true;
+        else
+            on[i] = 2;
+    }
+    for (int i = 0; i < w * h; ++i)
+        if (on[i] == 2) on[i] = 0;
+    return any;
+}
 // A monitor's part r that shows the weapon list as it comes (def: the part as it is given to a monitor - nobody
 // changed it by hand): it ends where the list drawn ends (found; a mech has more weapons or fewer), no further
 // down than `most` and not above the part's own middle (by that a part is known). The monitor shows the whole of

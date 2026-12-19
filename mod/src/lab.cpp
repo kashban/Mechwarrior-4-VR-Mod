@@ -1611,11 +1611,7 @@ static void labScreen(ID3D11DeviceContext *c) {
             // stood out again.)
             if (hi < 90 && hi - lo <= 3 && whi - wlo >= hi - lo + 6) on[i] = 255, any = true;
         }
-        { // (a list is some cells large: one or two are a field that changed - the main menu's clock)
-            unsigned n = 0;
-            for (uint8_t v : on) n += v ? 1 : 0;
-            if (n < 3) memset(on, 0, sizeof on), any = false;
-        }
+        any = any && mcListCells(on, (int)LAB_SIG_W, (int)LAB_SIG_H); // (fields that changed are no list)
         if (any) { // (and the cells around those: a list's rim covers a part of a cell, its marked line has colour)
             uint8_t wide[sizeof on] = {};
             for (int y = 0; y < (int)LAB_SIG_H; ++y)
