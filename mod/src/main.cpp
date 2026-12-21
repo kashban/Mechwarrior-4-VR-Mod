@@ -337,6 +337,7 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
 // mw4hook's interface: what the renderer's device makes while a map is loaded, for the mission's first pictures
 // held back ([vr] load_hold; api.cpp). These two methods of the device and no other; nothing of a frame's draws.
 static void hookLoads(ID3D11Device *dev) {
+    waterHook(dev); // ([vr] water_plain; the renderer makes its shaders right after its device)
     if (!g_apiHold) return;
     const bool a = patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
     const bool b = patch(dev, VT_Dev_CreateTexture2D, (void *)H_CreateTexture2D);
@@ -530,6 +531,136 @@ void mouseInstall() {
     }
 }
 
+// [vr] run_behind=1: the game goes on drawing while another window is in front. The game stops its picture when
+// its window leaves the foreground; a headset on its own (WinlatorXR) shows VR only while its OpenXR runtime's
+// own window is in front - the two together would be a still picture. So the three messages that tell the
+// game it left the foreground are kept from it: its window procedure is wrapped, once.
+static WNDPROC g_behindPrev;
+static volatile LONG g_behindKeyAsked; // how often the game or mw4hook asked for a mouse button's state in a menu
+static bool g_behindUni;
+static LRESULT CALLBACK behindProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if ((m == WM_ACTIVATEAPP && !wp) || (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || m == WM_KILLFOCUS) {
+        static int told;
+        if (told++ < 3) logf("focus: the game is not told that it left the foreground (message %04x, run_behind)", m);
+        return 0;
+    }
+    if (m == WM_CLOSE || m == WM_DESTROY) vrShutdown();
+    if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
+        static int seen[2];
+        if (g_menuMode && seen[g_mechSeated ? 1 : 0]++ < 8) {
+            POINT c = {};
+            GetCursorPos(&c);
+            ScreenToClient(h, &c);
+            logf("focus: in a menu the game's window gets the left button %s at %d,%d (the cursor is at %ld,%ld; in front: "
+                 "%s; asked for a mouse button's state %ld times so far)",
+                 m == WM_LBUTTONDOWN ? "down" : "up", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp), c.x, c.y,
+                 GetForegroundWindow() == h ? "the game" : "another window", (long)g_behindKeyAsked);
+        }
+    }
+    return g_behindUni ? CallWindowProcW(g_behindPrev, h, m, wp, lp) : CallWindowProcA(g_behindPrev, h, m, wp, lp);
+}
+// The game and mw4hook also ask the system which window is in front, has the keys, is active (a menu's click counts
+// only then): with run_behind they are told "the game's". Their import slots alone are changed - the mod itself
+// and the headset's runtime go on asking the system.
+static HWND WINAPI behindWindow() { return *(HWND *)GM_HWND; }
+// ... and whether a mouse button is down (a menu's click, where the device's state is not asked): a button the
+// headset's controllers hold is down for them, whatever window the system gave the click to.
+static int behindButton(int vk) {
+    const int bit = vk == VK_LBUTTON ? 1 : vk == VK_RBUTTON ? 2 : vk == VK_MBUTTON ? 4 : 0;
+    if (!bit) return 0;
+    if (g_menuMode) InterlockedIncrement(&g_behindKeyAsked);
+    return (padMouseDown() & bit) != 0;
+}
+static SHORT WINAPI behindAsyncKey(int vk) {
+    static bool was[3];
+    if (behindButton(vk)) {
+        const int i = vk == VK_LBUTTON ? 0 : vk == VK_RBUTTON ? 1 : 2;
+        const bool first = !was[i];
+        was[i] = true;
+        return (SHORT)(0x8000 | (first ? 1 : 0));
+    }
+    if (vk == VK_LBUTTON) was[0] = false;
+    if (vk == VK_RBUTTON) was[1] = false;
+    if (vk == VK_MBUTTON) was[2] = false;
+    return GetAsyncKeyState(vk);
+}
+static SHORT WINAPI behindKey(int vk) { return behindButton(vk) ? (SHORT)0x8000 : GetKeyState(vk); }
+static int behindImports(HMODULE m) {
+    int n = 0;
+    __try {
+        BYTE *base = (BYTE *)m;
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+        if (!m || dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+        const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+        const IMAGE_DATA_DIRECTORY &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress || !dir.Size) return 0;
+        HMODULE user = GetModuleHandleW(L"user32.dll");
+        void *real[3] = {(void *)GetProcAddress(user, "GetForegroundWindow"), (void *)GetProcAddress(user, "GetFocus"),
+                         (void *)GetProcAddress(user, "GetActiveWindow")};
+        void *key[2] = {(void *)GetProcAddress(user, "GetAsyncKeyState"), (void *)GetProcAddress(user, "GetKeyState")};
+        for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
+             d->Name && d->FirstThunk; ++d) {
+            if (_stricmp((const char *)(base + d->Name), "user32.dll") != 0) continue;
+            for (void **slot = (void **)(base + d->FirstThunk); *slot; ++slot) {
+                void *ours = *slot == real[0] || *slot == real[1] || *slot == real[2] ? (void *)behindWindow
+                             : *slot == key[0]                                           ? (void *)behindAsyncKey
+                             : *slot == key[1]                                           ? (void *)behindKey
+                                                                                         : nullptr;
+                if (!ours) continue;
+                DWORD old = 0;
+                if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) continue;
+                *slot = ours;
+                VirtualProtect(slot, sizeof *slot, old, &old);
+                ++n;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return n;
+}
+// [vr] vr_window_front=1 (0 as the mod comes): a headset on its own shows VR only while the window of its OpenXR
+// runtime is in front - in a battle the game's window stayed there, and VR came only after a click beside it. So
+// from a mission's first picture on the runtime's window is put in front, where the game's is: tried once a second,
+// five times a mission at most. Not before the headset got the eyes' pictures for 30 frames on end behind the game's
+// window: at a mission's end the game takes the front itself for its menu, with the last pictures just gone. Taken
+// from it there the menu's cursor could not be moved any more.
+static void vrWindowFront(HWND w) {
+    static int want = -1, tries, steady;
+    static DWORD last;
+    if (want < 0) want = GetPrivateProfileIntW(L"vr", L"vr_window_front", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    if (!want || !w) return;
+    // (a mission's film is drawn for both eyes as well: what counts is that the headset got the eyes' pictures)
+    const unsigned ago = g_frame - g_vrEyesFrame;
+    if (ago > 60) tries = 0;
+    steady = ago <= 1 && GetForegroundWindow() == w ? steady + 1 : 0;
+    const DWORD now = GetTickCount();
+    if (steady < 30 || tries >= 5 || now - last < 1000) return;
+    HWND v = FindWindowW(L"OpenXR Simulator", nullptr);
+    if (!v || !IsWindowVisible(v)) return;
+    last = now, ++tries;
+    BringWindowToTop(v);
+    const BOOL ok = SetForegroundWindow(v);
+    static int told;
+    if (told++ < 20)
+        logf("focus: frame %u: the headset's window is put in front (attempt %d) - %s", g_frame, tries,
+             GetForegroundWindow() == v ? "it is" : ok ? "taken, not there yet" : "REFUSED");
+}
+static void runBehind(HWND w) {
+    static int want = -1;
+    if (want < 0) want = GetPrivateProfileIntW(L"vr", L"run_behind", 0, (g_dir + L"mw4vr.ini").c_str());
+    if (!want || !w || g_behindPrev) return;
+    g_behindUni = IsWindowUnicode(w) != 0;
+    g_behindPrev = (WNDPROC)(g_behindUni ? SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)behindProc)
+                                        : SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)behindProc));
+    logf("focus: [vr] run_behind=1 - the game goes on drawing behind another window%s",
+         g_behindPrev ? "" : " (NOT: its window procedure could not be wrapped)");
+    if (!g_behindPrev) want = 0;
+    if (g_behindPrev)
+        logf("focus: who is in front, has the keys, is active - the game is told its own window in %d places, mw4hook in %d",
+             behindImports(GetModuleHandleW(nullptr)), behindImports(GetModuleHandleW(L"mw4hook.dll")));
+}
+
 // In a battle the cursor is the mouse's stick: held to one side it runs out of the game's window, and
 // the window under it then takes the input. While the game's window is in front and a battle runs the
 // cursor is kept inside the window ([vr] mouse_capture=0: not). Who is in front is logged when it changes.
@@ -537,6 +668,10 @@ void mouseCapture() {
     static int want = -1;
     if (want < 0) want = GetPrivateProfileIntW(L"vr", L"mouse_capture", 1, (g_dir + L"mw4vr.ini").c_str());
     HWND w = *(HWND *)GM_HWND, fg = GetForegroundWindow();
+    runBehind(w);
+    vrWindowFront(w);
+    acmStart();
+    fastFrame();
     static HWND lastFg = (HWND)(INT_PTR)-1;
     if (fg != lastFg) {
         lastFg = fg;

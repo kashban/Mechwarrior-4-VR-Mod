@@ -643,7 +643,9 @@ $bClose = New-Object Windows.Forms.Button
 $bClose.Text = 'Close'; $bClose.Location = New-Object Drawing.Point(586, $script:y); $bClose.Size = New-Object Drawing.Size(120, 30)
 $bSet = New-Object Windows.Forms.Button
 $bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $script:y); $bSet.Size = New-Object Drawing.Size(120, 30)
-$f.Controls.AddRange(@($bGo, $bSet, $bClose)); $script:y += 38
+$bQuest = New-Object Windows.Forms.Button
+$bQuest.Text = 'Quest...'; $bQuest.Location = New-Object Drawing.Point(270, $script:y); $bQuest.Size = New-Object Drawing.Size(120, 30)
+$f.Controls.AddRange(@($bGo, $bSet, $bQuest, $bClose)); $script:y += 38
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
 $log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (836 - $script:y - 12))
@@ -782,6 +784,13 @@ $bSet.Add_Click({
     # itself. Without the second the settings window never showed - Windows hands a process started hidden that
     # wish for the first window it shows, and that was the settings window; PowerShell's own hiding of the console
     # takes it instead.)
+})
+# the window that copies the game to a Quest, to play there without a PC
+$bQuest.Add_Click({
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $script:Pkg 'mw4vr_quest.ps1') + '"'))
+    $g = $tGame.Text.Trim().TrimEnd('\')
+    if (Test-Game $g) { $a += @('-Game', ('"' + $g + '"')) }
+    Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList $a
 })
 # what stands in the three fields is kept when the installation starts and when the window closes
 function Save-Field {

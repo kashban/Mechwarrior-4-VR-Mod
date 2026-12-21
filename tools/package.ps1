@@ -14,6 +14,8 @@ try {
     New-Item -ItemType Directory build -Force | Out-Null # (a fresh checkout has none; the build's output is written there)
     cmd /c '.\build.bat > build\package_build.txt 2>&1'
     if ($LASTEXITCODE -ne 0) { throw 'the build failed - see mod\build\package_build.txt' }
+    cmd /c '..\tools\quest\build.bat >> build\package_build.txt 2>&1'
+    if ($LASTEXITCODE -ne 0) { throw 'the build of tools\quest failed - see mod\build\package_build.txt' }
 } finally { Pop-Location }
 if (-not $SkipTests) {
     Push-Location $root
@@ -28,7 +30,10 @@ $dir = Join-Path $out $name
 if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
 New-Item -ItemType Directory (Join-Path $dir 'game'), (Join-Path $dir 'cockpit_tools') -Force | Out-Null
 # the setup window
-Copy-Item (Join-Path $root 'tools\setup\MW4VR_Setup.cmd'), (Join-Path $root 'tools\setup\mw4vr_setup.ps1'), (Join-Path $root 'tools\setup\mw4vr_setup_cockpits.ps1') $dir
+Copy-Item (Join-Path $root 'tools\setup\MW4VR_Setup.cmd'), (Join-Path $root 'tools\setup\mw4vr_setup.ps1'), (Join-Path $root 'tools\setup\mw4vr_setup_cockpits.ps1'), (Join-Path $root 'tools\setup\mw4vr_quest.ps1') $dir
+# for a headset of its own: the program its container starts, and what is set differently there
+New-Item -ItemType Directory (Join-Path $dir 'quest') -Force | Out-Null
+Copy-Item (Join-Path $root 'mod\build\mw4vr_quest.exe'), (Join-Path $root 'defaults\quest\mw4vr.ini'), (Join-Path $root 'defaults\quest\mw4hook.ini') (Join-Path $dir 'quest')
 # the players' readme (English and German) on top and in the game's folder; README.md is the developers'
 Copy-Item (Join-Path $root 'docs\mw4vr_readme.txt'), (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $dir
 Copy-Item (Join-Path $root 'docs\mw4vr_readme.txt') (Join-Path $dir 'game')

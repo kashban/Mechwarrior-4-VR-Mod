@@ -21,6 +21,10 @@ bool apiHideMechKnown(); // the renderer has that function
 // The game's own time at this many times its speed until told anew (0..4); Known: the renderer can.
 bool apiGameTimeKnown();
 bool apiGameTime(float scale);
+bool apiFourViews(); // the renderer takes four views in a frame
+// What the client has pressed and moved, told to the game by the renderer (null: nothing any more). Known: it can
+bool apiInputKnown();
+bool apiInput(const MW4InputState *state);
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
 extern int g_apiHold;    // [vr] load_hold: a mission's first pictures are held back until all of it is loaded
 extern bool g_apiMenu;   // this frame is a menu's own screen, one flat picture (no battle, cutscene or loading screen)
@@ -35,6 +39,9 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx);
 // the game camera's view of the frame that begins (the interface's: 4x4, the world -> the eye's space); null:
 // none. For [vr] world_turn: the picture is carried on by the camera's turn and way between the game's frames
 void vrApiCamera(const float *view);
+bool vrApiTurns(); // the mech turned since the frame before: enough for a picture between
+void vrApiBetween(ID3D11DeviceContext *ctx); // [vr] turn_between: is it time for the picture between two frames? (a phase)
+bool vrApiCameraNow(float *m); // ... as it is kept: the camera's matrix into the world (3x4, z ahead); false: none
 // a frame begins. 0: nothing begun (no session); 1: begun, nothing to draw; 2: begun, and eyes holds both eyes'
 // views and images. camera: the frame has a battle's camera
 int vrApiBegin(MW4Eye *eyes, bool camera);
@@ -52,7 +59,7 @@ struct ApiEnd {
     float hold;            // a battle's first pictures come up: a black sheet this dark over the view (0: none)
 };
 // the tangents an eye of this frame is drawn with - left, right, up, down - as vrApiBegin told the renderer
-extern float g_apiTan[2][4];
+extern float g_apiTan[4][4]; // (the third and fourth: the eyes' middles, inset.cpp)
 // the frame ends: the images go back, and on to the headset
 void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end);
 // [vr] enabled=2, on the monitor: into is emptied and gets of the HUD's picture (hud, a copy) what the cockpit's

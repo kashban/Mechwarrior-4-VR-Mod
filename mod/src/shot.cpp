@@ -10,6 +10,7 @@
 static ID3D11Texture2D *g_shotStage;
 static D3D11_TEXTURE2D_DESC g_shotStageD;
 int g_shotOne;           // a single picture is due
+bool g_shotBetween;
 static int g_shotSeries; // frames of the series left
 static unsigned g_shotCount;
 
@@ -152,6 +153,9 @@ void shotKeys() {
         }
     }
     was = down;
+    // [vr] shot_file=1 (off by default; for a headset without a keyboard): a file mw4vr_shot.now beside the
+    // game asks for one picture; looked for once a second (fast.cpp), removed when seen
+    if (fileShotWanted()) g_shotOne = 1;
 }
 
 // with the frame's pictures at hand: l / r this frame's eyes (r null: one picture for both, in l), hud or null
@@ -168,6 +172,7 @@ void shotFrame(ID3D11DeviceContext *ctx, ID3D11Texture2D *l, ID3D11Texture2D *r,
     if (!one && !ser) return;
     if (!ctx || !l) return;
     g_shotOne = 0;
+    g_shotBetween = g_e2eOn && one && !g_shotBetween;
     wchar_t name[80];
     int fmt = 0, hfmt = 0;
     swprintf(name, 80, L"%s_%06u_%s.bmp", one ? L"shot" : L"seq", g_frame, r ? L"stereo" : L"single");

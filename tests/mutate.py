@@ -74,7 +74,23 @@ SCOPES = [
                  # mcListBox: a bottom line found in the row below the picture makes a box mcListIn refuses
                  (r'by <= last \+ cut && by < h;', r'(?<=by) < (?=h)'),
                  # mcQuatFromM: the length is 0.5 at least or no number at all - never the bound itself
-                 (r'^\s*if \(l > 1e-6f\)$', r' > ')]},
+                 (r'^\s*if \(l > 1e-6f\)$', r' > '),
+                 # the inset (headset on its own): a width is even, so over 4096 is over 4097; with no room the middle
+                 # begins at 0 either way; a place at 0 rounds to 0; step 0 is the first step either way; a pause of
+                 # 40 doubled is the cap; a step's share in per cent is never a percent and a half
+                 (r'^\s*if \(out > 4096\) out = 4096,', r' > |(?<= > )4096'),
+                 (r'\|\| px >= whole\) return 0;', r' >= '),
+                 (r'return at <= 0 \? 0 : at >= \(float\)room', r'(?<=at) <= '),
+                 (r'return k\[step < 0 \? 0 :', r'(?<=step) < |(?<=step < )0'),
+                 (r'a\.pause = a\.pause < 40 \? 2 \* a\.pause : 80', r'(?<=pause) < '),
+                 (r'mcInsetScale\(n\) \* 100 < \(float\)percent - 0\.5f', r'(?<=100) < '),
+                 # mcAxisSpan: v is not 0 there (returned before); mcLeverStep: a product and a quotient below 0 alike
+                 # where l.at is not 0, and l.at = 0 sets what is there where it is
+                 (r'^\s*return v < 0 \? -a : a;', r' < '),
+                 (r'^\s*if \(was \* l\.at < 0\) l\.at = 0;', r' \* '),
+                 # McClock: never backwards - at the same time the same answer
+                 (r'^\s*if \(at > c\.last\) c\.last = at;', r' > '),
+                 (r'return q > c\.last \? c\.last = q : c\.last;', r'(?<=q) > ')]},
 ]
 
 

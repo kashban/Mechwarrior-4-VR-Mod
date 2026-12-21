@@ -36,6 +36,8 @@ static volatile int g_m5Looked; // the monitor the pilot looks at (n + 1; 0: non
 // parts more (heat, speed: on the glass, or on monitors of their own) - while a monitor shows the radar.
 #define M5_PARTS 8
 enum { M5_TOP = 5, M5_HEAT = 6, M5_SPEED = 7 };
+// a key of this unit's: the keyboard's, or one the hand controllers' HUD mode holds (pad.cpp; none without it)
+static SHORT m5Key(int vk) { return (SHORT)(GetAsyncKeyState(vk) | padHudKey(vk)); }
 static const wchar_t *const g_m5PartKey[M5_PARTS] = {L"radar", L"target", L"damage", L"lance",
                                                      L"weapons", L"top",  L"heat",   L"speed"};
 static const wchar_t *const g_m5PartName[M5_PARTS] = {L"radar",   L"target",    L"damage",           L"lance list",
@@ -1586,6 +1588,24 @@ void mw5Draw(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int ckTris) {
     mw5DrawMesh(c, draw, e, nullptr);
 }
 
+// Where the cockpit lay in an eye's view in this frame and in the one before (mesh -> view space), for the calm rim
+// (aa.cpp, aaSeat): the cockpit's pixels are found again by it.
+static float g_m5Seat[2][2][12], g_m5SeatNear[2];
+static unsigned g_m5SeatFrame[2][2] = {{~0u, ~0u}, {~0u, ~0u}};
+static void mw5SeatKeep(int e, const float *m, float nearD) {
+    if (g_m5SeatFrame[e][0] != g_frame) {
+        memcpy(g_m5Seat[e][1], g_m5Seat[e][0], sizeof g_m5Seat[e][0]);
+        g_m5SeatFrame[e][1] = g_m5SeatFrame[e][0];
+    }
+    memcpy(g_m5Seat[e][0], m, sizeof g_m5Seat[e][0]);
+    g_m5SeatFrame[e][0] = g_frame, g_m5SeatNear[e] = nearD;
+}
+bool mw5SeatStep(int e, float *step, float *front, float *nearD) {
+    if (g_m5SeatFrame[e][0] != g_frame || g_m5SeatFrame[e][1] + 1 != g_frame) return false;
+    *front = g_mw5DepthFront, *nearD = g_m5SeatNear[e];
+    return mcSeatStep(g_m5Seat[e][1], g_m5Seat[e][0], step);
+}
+
 // The mesh drawn for an eye into what is bound. view: the eye's projection as told (mw4hook's own interface,
 // mw5DrawApi); null: the game's own, as the mod reads it on its own way - and the depth's direction from the
 // game's state.
@@ -1696,6 +1716,7 @@ static void mw5DrawMesh(ID3D11DeviceContext *c, Mw5PFN_DrawIdx draw, int e, cons
     // the head
     cb[16] = view ? view->p00 : g_P00, cb[17] = view ? view->p11 : g_P11;
     cb[18] = min(view ? view->nearD : g_near, 0.02f * S), cb[19] = (float)rev;
+    if (view) mw5SeatKeep(e, cb, cb[18]);
     cb[57] = view ? view->ox : 0, cb[58] = view ? view->oy : 0;
     cb[20] = 0.25f, cb[21] = 0.85f, cb[22] = 0.45f; // the lamp: above, a little ahead and to the right
     cb[23] = g_mw5DepthFront;
@@ -1841,11 +1862,13 @@ static void STDMETHODCALLTYPE mw5DrawIdx(ID3D11DeviceContext *c, UINT n, UINT st
     c->DrawIndexed(n, start, base);
 }
 void mw5DrawApi(ID3D11DeviceContext *c, int e, const MW4FrameInfo *info) {
-    if (e < 0 || e > 1 || !c || !g_mw5On || mw5Waiting()) return;
+    if (e < 0 || e > 3 || !c || !g_mw5On || mw5Waiting()) return;
+    const float *view = g_apiTan[e];
+    e &= 1; // (the third and fourth view are the eyes' middles, inset.cpp: the same eyes, a narrower view)
     if (g_helpOn) return; // (the page of keys is up: nothing of the cockpit before or behind it)
     if (g_mw5State == 0 && g_mw5Name[0]) mw5Load();
     if (g_mw5State != 1 || !g_vrPoseOk[e] || !info->colourRtv || !info->depthDsv || !info->width) return;
-    const float tl = g_apiTan[e][0], tr = g_apiTan[e][1], tu = g_apiTan[e][2], td = g_apiTan[e][3];
+    const float tl = view[0], tr = view[1], tu = view[2], td = view[3];
     if (!(tr > tl && tu > td)) return;
     Mw5View v;
     v.p00 = 2 / (tr - tl), v.ox = -(tr + tl) / (tr - tl);
@@ -2554,17 +2577,17 @@ void mw5OnPresent() {
     if (!g_mw5IniRead) mw5ReadIni();
     mw5ForMech();
     g_mechMw5 = g_mw5On && g_mw5State == 1; // (the seat kept for a cockpit of ours, mech.cpp)
-    bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0, alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    bool ctrl = (m5Key(VK_CONTROL) & 0x8000) != 0, alt = (m5Key(VK_MENU) & 0x8000) != 0;
+    bool shift = (m5Key(VK_SHIFT) & 0x8000) != 0;
     {
         static bool was;
-        bool down = ctrl && alt && (GetAsyncKeyState(VK_F11) & 0x8000);
-        if (down && !was) mw5Next((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
+        bool down = ctrl && alt && (m5Key(VK_F11) & 0x8000);
+        if (down && !was) mw5Next((m5Key(VK_SHIFT) & 0x8000) ? -1 : 1);
         was = down;
     }
     {
         static bool was;
-        bool down = ctrl && !alt && (GetAsyncKeyState(VK_F11) & 0x8000);
+        bool down = ctrl && !alt && (m5Key(VK_F11) & 0x8000);
         if (down && !was) {
             mw5ReadIni();
             if (!g_mw5Name[0] || g_mw5State < 0) {
@@ -2595,7 +2618,7 @@ void mw5OnPresent() {
     {
         static bool wasN[10];
         for (int k = 0; k < 10; ++k) {
-            bool down = ctrl && alt && (GetAsyncKeyState('0' + k) & 0x8000);
+            bool down = ctrl && alt && (m5Key('0' + k) & 0x8000);
             if (down && !wasN[k]) mw5Assign(k, shift);
             wasN[k] = down;
         }
@@ -2604,7 +2627,7 @@ void mw5OnPresent() {
         static bool wasT[2];
         const int turn[2] = {VK_HOME, VK_END};
         for (int k = 0; k < 2; ++k) {
-            bool down = ctrl && alt && shift && (GetAsyncKeyState(turn[k]) & 0x8000);
+            bool down = ctrl && alt && shift && (m5Key(turn[k]) & 0x8000);
             if (down && !wasT[k]) mw5MonitorTurn(k ? 5.0f : -5.0f);
             wasT[k] = down;
         }
@@ -2612,7 +2635,7 @@ void mw5OnPresent() {
     static bool was[8];
     const int keys[8] = {VK_UP, VK_DOWN, VK_RIGHT, VK_LEFT, VK_PRIOR, VK_NEXT, VK_INSERT, VK_DELETE};
     for (int k = 0; k < 8; ++k) {
-        bool down = ctrl && alt && (GetAsyncKeyState(keys[k]) & 0x8000);
+        bool down = ctrl && alt && (m5Key(keys[k]) & 0x8000);
         if (down && !was[k] && shift) {
             mw5GlassAdjust(k);
         } else if (down && !was[k] && k < 6 && g_mw5On) {
