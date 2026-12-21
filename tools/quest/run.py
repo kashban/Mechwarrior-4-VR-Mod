@@ -1,15 +1,17 @@
 """Test runs on a headset of its own (WinlatorXR), driven over adb: nobody wears it, nobody presses a key.
 
-Needed once: mw4run.exe (tools/quest/mw4run.cpp, built by tools/quest/build.bat) in the game's folder on the headset. Every
-run opens the container anew with it (--container: its number in WinlatorXR): a game that had to be ended by force leaves
-a container behind in which the next one hangs.
+Needed once: mw4run.exe (tools/quest/mw4run.cpp, built by tools/quest/build.bat) in the game's folder on the
+headset. Every run opens the container anew with it (--container: its number in WinlatorXR): a game that had to be
+ended by force leaves a container behind in which the next one hangs.
 
     python tools/quest/run.py --pilot <pilot> --map 1 --lance 3 --set now: --set plain:water_plain=0
 
-Every --set is a run: a name, then settings of [vr] in mw4vr.ini for it alone, with commas ("input.<key>=<value>": of [input], "hook.<key>=<value>" is one
-of mw4hook.ini, "env.<name>=<value>" a variable of the container's, the emulator's among them; "container=<number>" another container). The battle is started by mw4hook's "instant action by code", the keys come from a test plan
-(mod/src/e2e.cpp). The headset is told that it is worn while the runs go on, and the settings' files come back at the end.
-A run whose pictures stop for a minute counts as frozen; its log is kept (with jerk_log=1 every thread's place stands in it).
+Every --set is a run: a name, then settings of [vr] in mw4vr.ini for it alone, with commas ("input.<key>=<value>":
+of [input], "hook.<key>=<value>" is one of mw4hook.ini, "env.<name>=<value>" a variable of the container's, the
+emulator's among them; "container=<number>" another container). The battle is started by mw4hook's "instant action
+by code", the keys come from a test plan (mod/src/e2e.cpp). The headset is told that it is worn while the runs go
+on, and the settings' files come back at the end. A run whose pictures stop for a minute counts as frozen; its log
+is kept (with jerk_log=1 every thread's place stands in it).
 """
 
 import argparse
@@ -73,7 +75,7 @@ def changed(data, values):
 
 
 def parse_set(text):
-    """'name:key=value,key=value' as (name, settings of mw4vr.ini, settings of mw4hook.ini, the container's variables)"""
+    """'name:key=value,key=value' as (name, settings of mw4vr.ini, of mw4hook.ini, the container's variables)"""
     name, _, rest = text.partition(':')
     own, hook, env = {}, {}, {}
     for part in filter(None, re.split(r'(?<!\\),', rest)):  # (a comma within a value: \,)
@@ -109,7 +111,7 @@ def seconds(clock):
 
 
 def shown(log, system, spans):
-    """what reached the eyes: new pictures a second and the compositor's count of old ones, from the system's own line"""
+    """what reached the eyes: new pictures a second and the compositor's count of old ones, from the system's line"""
     start = re.search(r"(?m)^([\d:.]+) .*the plan's clock starts", log)
     if not start:
         return {}
@@ -122,7 +124,8 @@ def shown(log, system, spans):
     for name, a, b in spans:
         part = [x for x in lines if a + 1 <= x[0] < b]  # (a line tells of the second before it)
         if part:
-            out[name] = dict(zip(('shown', 'stale', 'app'), (statistics.fmean(c) for c in list(zip(*part))[1:])))
+            columns = list(zip(*part, strict=True))[1:]
+            out[name] = dict(zip(('shown', 'stale', 'app'), map(statistics.fmean, columns), strict=True))
     return out
 
 
