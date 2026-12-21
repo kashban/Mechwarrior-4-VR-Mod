@@ -448,6 +448,7 @@ $bHow.Add_Click({ Say ''; foreach ($l in $QuestSteps -split "`r?`n") { Say $l } 
 $bClose.Add_Click({ $f.Close() })
 $f.Add_FormClosing({
     param($s, $ev)
+    [void]$s # (the form itself: not needed)
     if ($script:Job -and -not $script:Job.HasExited) {
         if ([Windows.Forms.MessageBox]::Show($f, 'The copy is still running. Stop it? (The next one goes on where it was.)', 'MW4VR', 'YesNo') -ne 'Yes') { $ev.Cancel = $true; return }
         try { $script:Job.Kill() } catch { Write-Verbose "passed over: $($_.Exception.Message)" }

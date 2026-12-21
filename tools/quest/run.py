@@ -11,6 +11,7 @@ of mw4hook.ini, "env.<name>=<value>" a variable of the container's, the emulator
 (mod/src/e2e.cpp). The headset is told that it is worn while the runs go on, and the settings' files come back at the end.
 A run whose pictures stop for a minute counts as frozen; its log is kept (with jerk_log=1 every thread's place stands in it).
 """
+
 import argparse
 import csv
 import os
@@ -60,7 +61,12 @@ def changed(data, values):
         line = f'{key}={value}'.encode()
         data, n = re.subn(rb'(?m)^' + re.escape(key.encode()) + rb'=[^\r\n]*', lambda _, new=line: new, data, count=1)
         if not n:
-            data, n = re.subn(rb'(?m)^\[' + (section or 'vr').encode() + rb'\](\r?\n)', lambda m, new=line: m.group(0) + new + m.group(1), data, count=1)
+            data, n = re.subn(
+                rb'(?m)^\[' + (section or 'vr').encode() + rb'\](\r?\n)',
+                lambda m, new=line: m.group(0) + new + m.group(1),
+                data,
+                count=1,
+            )
         if not n:
             raise ValueError(f'no place for {key}')
     return data
@@ -108,8 +114,10 @@ def shown(log, system, spans):
     if not start:
         return {}
     start = seconds(start[1])
-    lines = [(seconds(m[1]) - start, float(m[2]), float(m[3]), float(m[4])) for m in re.finditer(
-        r'(?m)^\S+ ([\d:.]+) .*?FPS=(\d+)/.*?Stale=(\d+),.*?App=([\d.]+)ms', system)]
+    lines = [
+        (seconds(m[1]) - start, float(m[2]), float(m[3]), float(m[4]))
+        for m in re.finditer(r'(?m)^\S+ ([\d:.]+) .*?FPS=(\d+)/.*?Stale=(\d+),.*?App=([\d.]+)ms', system)
+    ]
     out = {}
     for name, a, b in spans:
         part = [x for x in lines if a + 1 <= x[0] < b]  # (a line tells of the second before it)
@@ -146,15 +154,20 @@ class Headset:
 
     def open_container(self, number, env):
         """the app closed and opened anew, with the helper in the container"""
-        entry = ('[Desktop Entry]\nType=Application\nName=mw4run\nExec=env wine D:\\\\\\\\MW4\\\\\\\\mw4run.exe\n'
-                 f'container_id={number}\n\n[Extra Data]\nautoclose=0\n')
+        entry = (
+            '[Desktop Entry]\nType=Application\nName=mw4run\nExec=env wine D:\\\\\\\\MW4\\\\\\\\mw4run.exe\n'
+            f'container_id={number}\n\n[Extra Data]\nautoclose=0\n'
+        )
         if env:
             entry += 'envVars=' + ' '.join(f'{k}={v}' for k, v in env.items()) + '\n'
         adb('shell', f'am force-stop {APP}')
         self.push(entry.encode(), 'mw4run.desktop')
         self.sh('rm -f mw4run_is.txt mw4run_do.txt')
-        adb('shell', f'am start -n {APP}/com.winlator.xr.runtime.MetaQuest --ei container_id {number} '
-                     f'--es shortcut_path {self.folder}/mw4run.desktop')
+        adb(
+            'shell',
+            f'am start -n {APP}/com.winlator.xr.runtime.MetaQuest --ei container_id {number} '
+            f'--es shortcut_path {self.folder}/mw4run.desktop',
+        )
 
     def helper(self):
         """does the helper run?"""
@@ -177,7 +190,9 @@ class Headset:
 def one_run(q, args, plan, out):
     """one_battle, with the system's own figures written along"""
     with open(os.path.join(out, 'system.txt'), 'wb') as f:
-        system = subprocess.Popen(['adb', 'logcat', '-v', 'time', '-T', '1', '-s', 'VrApi:I'], stdout=f, stderr=subprocess.DEVNULL)
+        system = subprocess.Popen(
+            ['adb', 'logcat', '-v', 'time', '-T', '1', '-s', 'VrApi:I'], stdout=f, stderr=subprocess.DEVNULL
+        )
         try:
             return one_battle(q, args, plan, out)
         finally:
@@ -189,7 +204,10 @@ def one_battle(q, args, plan, out):
     """starts the game, waits for the plan's end; 'done', 'frozen', 'ended' or 'late'"""
     q.sh('rm -f ' + ' '.join(n for n in KEPT if n != 'options.ini'))  # (a game that does not start leaves none behind)
     q.push(plan.encode(), 'mw4vr_plan.ini')
-    battle = f'pilot={args.pilot};mech={args.mech};map={args.map};diff={args.diff};lance={args.lance};mates={args.mates}' + args.more
+    battle = (
+        f'pilot={args.pilot};mech={args.mech};map={args.map};diff={args.diff};lance={args.lance};mates={args.mates}'
+        + args.more
+    )
     q.push(f'env MW4VR_E2E=D:\\MW4\\mw4vr_plan.ini\nenv MW4HOOK_IA={battle}\nstart\n'.encode(), 'mw4run_do.txt')
     if not q.wait_for(('running',), 20):
         return 'ended'
@@ -200,7 +218,9 @@ def one_battle(q, args, plan, out):
         if q.state()[0] != 'running':
             why = 'ended'
             break
-        now, _, last = q.sh("stat -c %s mw4vr_e2e.csv; tail -n 2 mw4vr_e2e.csv | head -n 1", check=False).partition('\n')
+        now, _, last = q.sh('stat -c %s mw4vr_e2e.csv; tail -n 2 mw4vr_e2e.csv | head -n 1', check=False).partition(
+            '\n'
+        )
         if now != size:
             size, moved = now, time.monotonic()
         elif time.monotonic() - moved > 60:
@@ -235,7 +255,9 @@ def main():
     p.add_argument('--axes', default='', help="the game's joystick, as e2e.cpp has it")
     p.add_argument('--seconds', type=float, default=90)
     p.add_argument('--phase', action='append', help='name:from:to, seconds of the plan')
-    p.add_argument('--stay-awake', action='store_true', help='another series follows: the headset is not let go to sleep')
+    p.add_argument(
+        '--stay-awake', action='store_true', help='another series follows: the headset is not let go to sleep'
+    )
     p.add_argument('--container', type=int, default=3)
     p.add_argument('--timeout', type=float, default=420)
     p.add_argument('--folder', default='/sdcard/Download/MW4')
