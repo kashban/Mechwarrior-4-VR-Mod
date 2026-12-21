@@ -290,7 +290,11 @@ static bool vrLoadRuntime() {
     // XR_RUNTIME_JSON names another runtime's manifest for this process alone, as the standard loader has it - and
     // like it, not for a process with administrator rights
     DWORD en = GetEnvironmentVariableW(L"XR_RUNTIME_JSON", json, MAX_PATH);
-    bool fromEnv = en > 0 && en < MAX_PATH && !vrElevated();
+    // (Wine runs every program as an administrator: there the variable counts all the same)
+    const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    bool fromEnv = en > 0 && en < MAX_PATH && (wine || !vrElevated());
+    if (en > 0 && en < MAX_PATH && !fromEnv)
+        logf("vr: XR_RUNTIME_JSON is set but left aside - the game runs with administrator rights");
     if (fromEnv)
         logf("vr: the runtime's manifest comes from XR_RUNTIME_JSON");
     else
@@ -362,6 +366,15 @@ static bool vrLoadRuntime() {
     return true;
 }
 
+// [vr] ini_watch=1 (0 as the mod comes): the settings are read again only when one of their files was written. Read
+// anew every two seconds, as without it, they cost a headset on its own (Wine on an emulated processor) 45 ms each
+// time - a jerk every two seconds. true: to be read now
+static bool vrIniDue() {
+    static int watch = -1;
+    if (watch < 0) watch = GetPrivateProfileIntW(L"vr", L"ini_watch", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    if (!watch) return true;
+    return fileIniChanged();
+}
 static void vrReadIni() {
     std::wstring p = g_dir + L"mw4vr.ini";
     aaReadIni();
@@ -498,21 +511,25 @@ static void vrReadIni() {
     if (g_hudLayerOn) g_hudPx = 0; // the HUD is its own layer: no shift inside the eye images
 }
 
+static XrResult vrMakeInstance(XrInstance *to) {
+    const char *exts[] = {"XR_KHR_D3D11_enable"};
+    XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
+    strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
+    ici.applicationInfo.applicationVersion = 1;
+    strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
+    ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+    ici.enabledExtensionCount = 1;
+    ici.enabledExtensionNames = exts;
+    return g_vr.CreateInstance(&ici, to);
+}
+
 // the runtime loaded, its instance made and the headset found: early for the size the game renders at
 // (vrRecommendedHeight, before the game has its device), else at the first Present (vrInit)
 static bool vrInstance() {
     if (!g_vr.instance) {
         if (!vrLoadRuntime()) return false;
         if (!vrGet(g_vr.CreateInstance, "xrCreateInstance")) return false;
-        const char *exts[] = {"XR_KHR_D3D11_enable"};
-        XrInstanceCreateInfo ici = {XR_TYPE_INSTANCE_CREATE_INFO};
-        strcpy_s(ici.applicationInfo.applicationName, "MW4VR probe");
-        ici.applicationInfo.applicationVersion = 1;
-        strcpy_s(ici.applicationInfo.engineName, "MW4Engine");
-        ici.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-        ici.enabledExtensionCount = 1;
-        ici.enabledExtensionNames = exts;
-        if (!vrCheck(g_vr.CreateInstance(&ici, &g_vr.instance), "xrCreateInstance")) return false;
+        if (!vrCheck(vrMakeInstance(&g_vr.instance), "xrCreateInstance")) return false;
     }
     if (g_vr.system == XR_NULL_SYSTEM_ID) {
         if (!vrGet(g_vr.GetSystem, "xrGetSystem")) return false;
@@ -663,6 +680,7 @@ static bool vrInitSized(UINT width, UINT height) {
             logf("vr: no swap chain for the HUD layer");
         }
     }
+    padInit(); // the hand controllers as keys and mouse ([controllers] in mw4vr.ini)
     logf("vr: session ready - swap chains %ux%u format %d, screen %.1f m wide at %.1f m, eye offset %.3f m", g_vr.w,
          g_vr.h, (int)fmt, g_vr.width, g_vr.distance, g_vr.eyeOffset);
     return true;
@@ -672,6 +690,54 @@ static bool vrInitSized(UINT width, UINT height) {
 static std::mutex s_turnM;
 static bool s_turnOn;           // [vr] world_turn, as it was at the start
 static volatile bool s_turnRun; // the session runs: the thread hands frames over
+
+// The game's window closes ([vr] run_behind tells, main.cpp): the session and the instance are given back. A
+// headset on its own stays in VR mode otherwise - with the desktop in it, which cannot be worked there.
+void vrShutdown() {
+    static bool done;
+    if (done || !g_vr.instance) return;
+    done = true;
+    std::lock_guard<std::mutex> lock(s_turnM); // (the thread is not between xrBeginFrame and xrEndFrame)
+    s_turnRun = false;
+    g_vr.running = false;
+    PFN_xrDestroySession ds = nullptr;
+    PFN_xrDestroyInstance di = nullptr;
+    PFN_xrVoidFunction f = nullptr;
+    if (g_vr.session && XR_SUCCEEDED(g_vr.gipa(g_vr.instance, "xrDestroySession", &f)) && f) {
+        ds = (PFN_xrDestroySession)f;
+        ds(g_vr.session);
+    }
+    g_vr.session = XR_NULL_HANDLE;
+    // WinlatorXR's runtime tells the headset in xrEndFrame whether there is VR, and never that it is over: the
+    // headset stayed in VR mode until the container was started anew. With the session gone a frame without a
+    // picture says it. (Only that runtime, known by its window: another one would be asked for a session it has not.)
+    bool told = false;
+    if (ds && g_vr.EndFrame && FindWindowW(L"OpenXR Simulator", nullptr)) {
+        XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
+        ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        told = XR_SUCCEEDED(g_vr.EndFrame(XR_NULL_HANDLE, &ei));
+        Sleep(50); // (it goes out as a datagram, the runtime closes its socket next)
+    }
+    f = nullptr;
+    if (XR_SUCCEEDED(g_vr.gipa(g_vr.instance, "xrDestroyInstance", &f)) && f) {
+        di = (PFN_xrDestroyInstance)f;
+        di(g_vr.instance);
+    }
+    g_vr.instance = XR_NULL_HANDLE;
+    // That frame switches VR off, not the picture split for the two eyes: the desktop stayed split. This runtime
+    // tells the headset to leave both only when an instance is made. So one is made once more and given back.
+    bool flat = false;
+    if (told && di) {
+        XrInstance again = XR_NULL_HANDLE;
+        if (XR_SUCCEEDED(vrMakeInstance(&again)) && again != XR_NULL_HANDLE) {
+            flat = true;
+            Sleep(100); // (the headset reads it with its next frames)
+            di(again);
+        }
+    }
+    logf("vr: the game's window closes - session %s, instance %s%s%s", ds ? "given back" : "left",
+         di ? "given back" : "left", told ? ", the headset told that VR is over" : "", flat ? " and the picture not split" : "");
+}
 
 static void vrPollEvents() {
     XrEventDataBuffer ev = {XR_TYPE_EVENT_DATA_BUFFER};
@@ -779,8 +845,11 @@ static bool vrViewsAt(XrTime when, XrView *views) {
     views[0] = {XR_TYPE_VIEW}, views[1] = {XR_TYPE_VIEW};
     uint32_t n = 0;
     if (XR_FAILED(g_vr.LocateViews(g_vr.session, &li, &vs, 2, &n, views)) || n != 2 ||
-        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT))
-        return false;
+        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+        if (!e2eStill() || n != 2 || !(views[0].fov.angleRight > views[0].fov.angleLeft)) return false;
+    }
+    if (e2eStill())
+        for (int e = 0; e < 2; ++e) views[e].pose = {{0, 0, 0, 1}, {(e ? 0.5f : -0.5f) * g_vr.ipd, 1.2f, 0}};
     const float deg = e2eYawNow(), down = e2ePitchNow();
     if (deg != 0 || down != 0) { // a test run turns the head (e2e.cpp): both eyes about the point between them
         const float a = -deg * 0.0174532925f;  // (about +y a positive angle turns to the left)
@@ -927,7 +996,7 @@ static ULONGLONG g_escTick; // the last press, 0: none yet
 static bool vrEscLately() {
     static unsigned esc = ~0u;
     static bool down;
-    bool now = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    bool now = ((GetAsyncKeyState(VK_ESCAPE) | padGameKey(VK_ESCAPE)) & 0x8000) != 0;
     if (now) {
         if (!down) g_escOpens = !g_fadeMenu;
         esc = g_frame, g_escTick = GetTickCount64();
@@ -1140,7 +1209,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
         if (partSrv) partSrv->Release();
         if (partTex) partTex->Release();
         empty = nullptr, partSrv = nullptr, partTex = nullptr;
-        turnForget(g_crossSc);
+        turnForget(g_crossSc), recForget(g_crossSc);
         if (g_crossSc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(g_crossSc);
         g_crossSc = XR_NULL_HANDLE;
         g_crossW = w, g_crossH = h, fmt = sd.Format;
@@ -1171,7 +1240,7 @@ static bool vrCrossImage(ID3D11DeviceContext *ctx, ID3D11Texture2D *dst, ID3D11T
         }
         failed = !ok;
         if (failed) {
-            turnForget(g_crossSc);
+            turnForget(g_crossSc), recForget(g_crossSc);
             if (g_crossSc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(g_crossSc);
             g_crossSc = XR_NULL_HANDLE;
             logf("hud: the cross-hair stays at full size - no image for its own layer (%ux%u, format %d)", w, h,
@@ -2662,6 +2731,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
     }
     vrKeys();
     vrPollEvents();
+    padFrame();
     e2eKeysStep(); // a test run's keys (e2e.cpp)
     if (!g_vr.running) return;
 
@@ -3358,13 +3428,16 @@ void vrApiCamera(const float *v) {
     }
 }
 
+bool vrApiCameraNow(float *m) { return s_apiBaseOk ? memcpy(m, s_apiBase, sizeof s_apiBase) != nullptr : false; }
+
 static XrFrameState g_apiFs;
+unsigned g_vrEyesFrame = 0x80000000u;
 static bool g_apiWanted;              // a picture is wanted: by the runtime, or by a test run
 static bool g_apiBegun, g_apiHeld[2]; // the frame is begun; an eye's image is acquired
 static ID3D11Texture2D *g_apiTex[2];  // ... and this is it
 static XrPosef g_apiPose[2];
 static XrFovf g_apiFov[2];
-float g_apiTan[2][4];
+float g_apiTan[4][4];
 static bool g_apiHoldPatch;                     // the HUD's image of this frame has the black sheet's pixels
 static float g_apiHoldA;
 
@@ -3394,10 +3467,11 @@ static bool vrApiEyeSize() {
     }
     // (render_height=auto: the runtime's size is for the headset's own view already)
     if (s_apiAuto) w = (s_recW + 1) & ~1u, h = (s_recH + 1) & ~1u;
+    if (g_vr.DestroySwapchain && !s_turnOn) insetSize(&w, &h, (DXGI_FORMAT)g_vr.hudFormat);
     if (!g_vr.DestroySwapchain || (w == g_vr.eyeW && h == g_vr.eyeH)) return true;
     std::lock_guard<std::mutex> lock(s_turnM); // (world_turn: the thread is not between xrBeginFrame and xrEndFrame)
     for (int e = 0; e < 2; ++e) {
-        turnForget(g_vr.sc[e]);
+        turnForget(g_vr.sc[e]), recForget(g_vr.sc[e]);
         g_vr.DestroySwapchain(g_vr.sc[e]);
         g_vr.sc[e] = XR_NULL_HANDLE;
     }
@@ -3412,17 +3486,54 @@ static bool vrApiEyeSize() {
     return ok;
 }
 
+// [vr] host_renew (seconds, 0 as the mod comes: never): WinlatorXR copies the eyes into swap chains of its own. Where
+// it waits longer than some 11 ms for one of their images it goes on without ever releasing it
+// (XrFramebufferAcquire/-Release in its framebuffer.c), and from then on that eye shows an older picture with the
+// newest pose: it judders with every turn of the head until the app is closed - the left eye, whose turn is first. The
+// app makes both chains anew as soon as the eyes' size changes. So two columns and two lines are left out of what it is
+// handed, or handed over again, in turn, every so many seconds: nothing tells the mod when an image was lost, and the
+// change costs a frame less than 10 ms here (measured).
+static int s_hostRenew;  // seconds
+static bool s_hostTrim;  // the two columns and lines are left out now
+static DWORD s_hostAt;   // the last change
+static void hostRenew(const char *why) {
+    s_hostTrim = !s_hostTrim;
+    s_hostAt = GetTickCount();
+    static unsigned n;
+    if (++n <= 5 || n % 100 == 0)
+        logf("vr: frame %u: the eyes are handed over %s two columns and lines, so that the app makes its images anew (%s; "
+             "time %u)", g_frame, s_hostTrim ? "without" : "with", why, n);
+}
+static void hostTrim(XrCompositionLayerProjectionView &v) {
+    if (!s_hostTrim) return;
+    XrExtent2Di &to = v.subImage.imageRect.extent;
+    if (to.width < 16 || to.height < 16) return;
+    const float kx = (float)(to.width - 2) / to.width, ky = (float)(to.height - 2) / to.height;
+    const float l = tanf(v.fov.angleLeft), r = tanf(v.fov.angleRight), u = tanf(v.fov.angleUp), d = tanf(v.fov.angleDown);
+    v.fov.angleRight = atanf(l + (r - l) * kx);
+    v.fov.angleDown = atanf(u + (d - u) * ky);
+    to.width -= 2, to.height -= 2;
+}
+
+static void hostRenewRead() {
+    s_hostRenew = (int)GetPrivateProfileIntW(L"vr", L"host_renew", 0, (g_dir + L"mw4vr.ini").c_str());
+}
+
 int vrApiBegin(MW4Eye *eyes, bool camera) {
     {
         static DWORD lastIni; // the settings are read again now and then, as on the mod's own way
         static int lastMech = -2;
         static bool lastMw5;
         DWORD now = GetTickCount();
-        if (now - lastIni > 2000 || lastMech != g_mechCur || lastMw5 != g_mechMw5)
-            lastIni = now, lastMech = g_mechCur, lastMw5 = g_mechMw5, vrReadIni();
+        const bool other = lastMech != g_mechCur || lastMw5 != g_mechMw5;
+        if (now - lastIni > 2000 || other) {
+            lastIni = now, lastMech = g_mechCur, lastMw5 = g_mechMw5;
+            if (vrIniDue() || other) vrReadIni(), insetRead(), hostRenewRead(), padRead();
+        }
     }
     if (g_vr.ok) vrKeys();
     vrPollEvents();
+    padFrame();
     g_apiBegun = false;
     if (!g_vr.ok || !g_vr.running) return 0;
     g_apiFs = {XR_TYPE_FRAME_STATE};
@@ -3447,8 +3558,8 @@ int vrApiBegin(MW4Eye *eyes, bool camera) {
             PerfScope perf(PF_WAIT);
             waited = paceWait(g_apiFs);
         }
-        if (!vrCheck(waited, "xrWaitFrame") || !vrCheck(g_vr.BeginFrame(g_vr.session, nullptr), "xrBeginFrame"))
-            return 0;
+        if (!vrCheck(waited, "xrWaitFrame")) return 0;
+        if (!vrCheck(g_vr.BeginFrame(g_vr.session, nullptr), "xrBeginFrame")) return 0;
         shown = g_apiFs.predictedDisplayTime;
     }
     g_apiBegun = true;
@@ -3598,7 +3709,7 @@ static bool vrApiPut(ApiScreen &s, ID3D11DeviceContext *ctx, ID3D11Texture2D *sr
     D3D11_TEXTURE2D_DESC d;
     src->GetDesc(&d);
     if (s.sc == XR_NULL_HANDLE || s.w != d.Width || s.h != d.Height) {
-        turnForget(s.sc);
+        turnForget(s.sc), recForget(s.sc);
         if (s.sc != XR_NULL_HANDLE && g_vr.DestroySwapchain) g_vr.DestroySwapchain(s.sc);
         s.sc = XR_NULL_HANDLE, s.w = s.h = 0;
         XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -3982,6 +4093,145 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
     return n;
 }
 
+// ---- [vr] turn_between: one picture more, half way between two of the game's (between.cpp) ----
+static struct {
+    bool ok = false;                        // the last frame's picture may be shown once more, turned
+    XrSwapchain sc[2] = {};                 // its own images, as large as the eyes'
+    std::vector<XrSwapchainImageD3D11KHR> img[2];
+    int made = 0;                           // 1: they are there, -1: they could not be made
+    XrCompositionLayerProjection proj = {}; // the last frame's layer
+    XrCompositionLayerProjectionView pv[2] = {};
+    ID3D11Texture2D *tex[2] = {};           // its pictures (the runtime's images, filled again only three frames later)
+    float tn[2][4] = {};                    // its views, before the app's images were trimmed
+    UINT w = 0, h = 0;
+    XrPosef ref = {};
+    float base[12] = {};                    // the game camera's matrix of that frame
+    LONGLONG at = 0;                        // when it was handed over
+    float dt = 0;                           // ms from a frame to the next, smoothed
+    float waited = 0;                       // how long the picture between waited for the graphics chip (inset_auto)
+    unsigned shown = 0, frames = 0;         // for the log
+    double deg = 0;
+} s_btw;
+
+static void betweenKeep(bool ok, const XrCompositionLayerProjection &proj, const XrCompositionLayerProjectionView *pv) {
+    if (!betweenOn()) return;
+    const LONGLONG now = perfNow();
+    const float ms = s_btw.at ? (float)((double)(now - s_btw.at) * 1000 / (double)perfFreq()) : 0;
+    if (ms > 5 && ms < 100) s_btw.dt = s_btw.dt > 0 ? s_btw.dt + 0.2f * (ms - s_btw.dt) : ms;
+    s_btw.at = now;
+    ID3D11ShaderResourceView *ck[2];
+    s_btw.ok = ok && s_apiBaseOk && g_mechSeated && !g_mechSeat.outside && g_vr.haveRef && betweenMasks(0, false, ck) &&
+               betweenMasks(1, false, ck);
+    if (!s_btw.ok) return;
+    s_btw.proj = proj;
+    s_btw.w = g_vr.eyeW, s_btw.h = g_vr.eyeH;
+    insetUsed(&s_btw.w, &s_btw.h);
+    for (int e = 0; e < 2; ++e) {
+        s_btw.pv[e] = pv[e];
+        s_btw.tex[e] = g_apiTex[e];
+        const XrFovf &f = g_apiFov[e];
+        const float tn[4] = {tanf(f.angleLeft), tanf(f.angleRight), tanf(f.angleUp), tanf(f.angleDown)};
+        memcpy(s_btw.tn[e], tn, sizeof tn);
+    }
+    s_btw.ref = g_vr.ref;
+    memcpy(s_btw.base, s_apiBase, sizeof s_btw.base);
+    if (++s_btw.frames >= 600) {
+        logf("between: %u of %u frames had a picture more after them, turned by %.2f degrees in the mean", s_btw.shown, s_btw.frames,
+             s_btw.shown ? s_btw.deg / s_btw.shown : 0);
+        s_btw.frames = s_btw.shown = 0, s_btw.deg = 0;
+    }
+}
+
+static bool betweenChains() {
+    if (s_btw.made) return s_btw.made > 0;
+    s_btw.made = -1;
+    for (int e = 0; e < 2; ++e) {
+        XrSwapchainCreateInfo ci = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        ci.format = g_vr.hudFormat;
+        ci.sampleCount = ci.faceCount = ci.arraySize = ci.mipCount = 1;
+        ci.width = g_vr.eyeW, ci.height = g_vr.eyeH;
+        if (!vrCheck(g_vr.CreateSwapchain(g_vr.session, &ci, &s_btw.sc[e]), "xrCreateSwapchain (between)")) return false;
+        uint32_t n = 0;
+        g_vr.EnumerateSwapchainImages(s_btw.sc[e], 0, &n, nullptr);
+        s_btw.img[e].assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
+        if (!n || XR_FAILED(g_vr.EnumerateSwapchainImages(s_btw.sc[e], n, &n, (XrSwapchainImageBaseHeader *)s_btw.img[e].data())))
+            return false;
+    }
+    s_btw.made = 1;
+    logf("between: images of %u x %u for the pictures between", g_vr.eyeW, g_vr.eyeH);
+    return true;
+}
+
+static const float BETWEEN_DEG = 0.12f; // (a pixel and a half in the middle: less is not seen)
+bool vrApiTurns() {
+    static float was[12];
+    static unsigned frame = ~0u, wasFrame = ~0u;
+    static bool turns;
+    if (frame == g_frame) return turns;
+    float q[4] = {0, 0, 0, 1};
+    if (s_apiBaseOk && wasFrame + 1 == g_frame) mcTurnQuat(s_apiBase, was, s_apiA, q);
+    turns = 2 * acosf(fminf(1.0f, fabsf(q[3]))) / MC_RAD >= BETWEEN_DEG;
+    if (s_apiBaseOk) memcpy(was, s_apiBase, sizeof was), wasFrame = g_frame;
+    frame = g_frame;
+    return turns;
+}
+
+void vrApiBetween(ID3D11DeviceContext *ctx) {
+    if (!s_btw.ok || !g_apiBegun || s_turnOn || !betweenOn() || !s_apiBaseOk || !(s_btw.dt > 18)) return;
+    const float since = (float)((double)(perfNow() - s_btw.at) * 1000 / (double)perfFreq());
+    if (since < 0.42f * s_btw.dt) return;
+    s_btw.ok = false; // (once)
+    if (since > 0.85f * s_btw.dt && !g_shotBetween) return; // (too late: the next picture is as good as there)
+    float step[4], dq[4];
+    mcTurnQuat(s_apiBase, s_btw.base, s_apiA, step);
+    const float deg = 2 * acosf(fminf(1.0f, fabsf(step[3]))) / MC_RAD;
+    if (deg < BETWEEN_DEG || deg > 20) return; // (nothing to see, or a cut)
+    mcQuatPow(step, fminf(fmaxf(since / s_btw.dt, 0.4f), 0.6f), dq);
+    if (!betweenChains()) return;
+    PerfScope perf(PF_OURS);
+    XrCompositionLayerProjectionView pv[2] = {s_btw.pv[0], s_btw.pv[1]};
+    ID3D11Texture2D *at[2] = {};
+    for (int e = 0; e < 2; ++e) {
+        uint32_t i = 0;
+        XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wi.timeout = XR_INFINITE_DURATION;
+        XrSwapchainImageReleaseInfo ri = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        if (XR_FAILED(g_vr.AcquireSwapchainImage(s_btw.sc[e], &ai, &i))) return;
+        g_vr.WaitSwapchainImage(s_btw.sc[e], &wi);
+        float rows[12];
+        turnRows(s_btw.pv[e].pose, s_btw.ref, dq, rows);
+        const bool ok = i < s_btw.img[e].size() &&
+                        betweenDraw(ctx, s_btw.tex[e], s_btw.img[e][i].texture, rows, s_btw.tn[e], s_btw.w, s_btw.h);
+        at[e] = ok ? s_btw.img[e][i].texture : nullptr;
+        if (e && at[0] && at[1] && g_shotBetween) {
+            g_shotOne = 1;
+            shotFrame(ctx, at[0], at[1], nullptr, "the picture between");
+            g_shotBetween = false;
+        }
+        g_vr.ReleaseSwapchainImage(s_btw.sc[e], &ri);
+        if (!ok) return;
+        pv[e].subImage.swapchain = s_btw.sc[e];
+    }
+    gpuMark(ctx, "the picture between");
+    XrCompositionLayerProjection proj = s_btw.proj;
+    proj.views = pv;
+    const XrCompositionLayerBaseHeader *layer = (const XrCompositionLayerBaseHeader *)&proj;
+    XrFrameEndInfo ei = {XR_TYPE_FRAME_END_INFO};
+    ei.displayTime = g_apiFs.predictedDisplayTime;
+    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    ei.layerCount = 1;
+    ei.layers = &layer;
+    const LONGLONG t0 = perfNow();
+    const XrResult r = g_vr.EndFrame(g_vr.session, &ei);
+    s_btw.waited = (float)((double)(perfNow() - t0) * 1000 / (double)perfFreq());
+    const XrResult b = g_vr.BeginFrame(g_vr.session, nullptr); // (the frame in the making goes on)
+    static unsigned told;
+    if ((XR_FAILED(r) || XR_FAILED(b)) && told++ < 3) logf("between: xrEndFrame %d, xrBeginFrame %d", (int)r, (int)b);
+    ++s_btw.shown, s_btw.deg += deg;
+}
+
 // the layers of the frame that ended last (they live in vrApiEnd's own storage)
 static const XrCompositionLayerBaseHeader *g_apiLayers[VR_LAYERS];
 static uint32_t g_apiLayerN;
@@ -4012,7 +4262,7 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // (Also while a mission's first pictures are held back, dark: they are not shown, but what the mod makes at
     // its first picture is made then - the smoothing's targets here, the HUD's screen and the turned picture's
     // shaders below. Made in the first picture shown, the picture stood for a moment right after it came up.)
-    for (int e = 0; drawn && e < 2; ++e) aaApply(ctx, g_apiTex[e]);
+    for (int e = 0; drawn && !insetOn() && e < 2; ++e) aaApply(ctx, g_apiTex[e]); // (else: inset.cpp)
     if (drawn && end.dark && s_turnOn && s_tdDev && s_tdState == 0) { // (under the thread's lock, as the thread)
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the turned picture's shaders are made while the picture is held back"
@@ -4026,7 +4276,14 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // once released they are the runtime's.
     const bool rec = g_apiBegun && recBegin();
     for (int e = 0; rec && drawn && !end.dark && e < 2; ++e) recImage(g_vr.sc[e], ctx, g_apiTex[e], false);
-    vrApiRelease();
+    // ([vr] layers_in_eyes: the eyes' images stay held until the frame's screens are drawn into them, below)
+    static int mergeWant = -1;
+    if (mergeWant < 0) {
+        mergeWant = (int)GetPrivateProfileIntW(L"vr", L"layers_in_eyes", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+        g_recMerge = mergeWant != 0;
+    }
+    const bool merge = mergeWant && !s_turnOn && g_apiBegun && drawn && !end.dark && g_vr.tracking;
+    if (!merge) vrApiRelease();
     if (!g_apiBegun) return;
     g_apiBegun = false;
     static XrCompositionLayerProjectionView pv[2];
@@ -4039,12 +4296,15 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     if (drawn && !end.dark) {
         static XrCompositionLayerQuad sq[2];
         if (g_vr.tracking) {
+            UINT useW = g_vr.eyeW, useH = g_vr.eyeH;
+            insetUsed(&useW, &useH);
             for (int e = 0; e < 2; ++e) {
                 pv[e].pose = g_apiPose[e];
                 pv[e].fov = g_apiFov[e];
                 pv[e].subImage.swapchain = g_vr.sc[e];
-                pv[e].subImage.imageRect.extent = {(int32_t)g_vr.eyeW, (int32_t)g_vr.eyeH};
+                pv[e].subImage.imageRect.extent = {(int32_t)useW, (int32_t)useH};
             }
+            g_vrEyesFrame = g_frame;
             proj.space = g_vr.space;
             proj.viewCount = 2;
             proj.views = pv;
@@ -4138,6 +4398,20 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
         }
         recScreen(g_apiFlat.sc);
     }
+    // [vr] layers_in_eyes=1: a runtime that shows one screen beside the eyes' pictures and no more (WinlatorXR's, on
+    // the headset itself) gets the eyes' pictures alone - the frame's screens are drawn into them here (rec.cpp),
+    // while the images are still held.
+    gpuMark(ctx, "HUD's screens");
+    if (merge && nl > 1 && layers[0] == (const XrCompositionLayerBaseHeader *)&proj &&
+        recCompose(ctx, layers, nl, &proj, g_apiTex))
+        nl = 1;
+    gpuMark(ctx, "screens into the eyes");
+    // (after the screens: they are drawn over the whole picture, and left out of it here they moved by a pixel)
+    if (nl && layers[0] == (const XrCompositionLayerBaseHeader *)&proj) {
+        if (s_hostRenew > 0 && GetTickCount() - s_hostAt > (DWORD)s_hostRenew * 1000) hostRenew("host_renew");
+        for (XrCompositionLayerProjectionView &v : pv) hostTrim(v);
+    }
+    if (merge) vrApiRelease();
     if (rec) recFrame(ctx, layers, nl); // what the headset is about to show, into the video
     if (s_turnOn) {
         // The thread hands them over, from its next frame on, and carries the eyes' pictures on between the game's
@@ -4160,8 +4434,13 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     XrResult endR;
     {
         PerfScope perf(PF_END);
+        const LONGLONG t0 = insetOn() ? perfNow() : 0;
         endR = g_vr.EndFrame(g_vr.session, &ei);
+        if (insetOn() && drawn && !end.dark)
+            insetPace((float)((double)(perfNow() - t0) * 1000.0 / (double)perfFreq()) + s_btw.waited);
+        s_btw.waited = 0;
     }
+    betweenKeep(XR_SUCCEEDED(endR) && merge && nl == 1 && !end.paused, proj, pv);
     if (XR_SUCCEEDED(endR) && nl > 0)
         paceEnded(g_apiFs); // ([vr] half_rate, and the "pace:" line of the log)
     else

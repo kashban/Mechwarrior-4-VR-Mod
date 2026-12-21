@@ -102,6 +102,7 @@ struct VrState {
     PFN_xrGetD3D11GraphicsRequirementsKHR GetD3D11GraphicsRequirementsKHR;
 };
 extern VrState g_vr;
+void vrShutdown(); // the game's window closes: session and instance are given back
 XrQuaternionf qconj(XrQuaternionf q);
 XrVector3f qrot(XrQuaternionf q, XrVector3f v);
 // eye: 0 left, 1 right, -1 the image is for both (no eye offset this frame)
@@ -125,5 +126,7 @@ int vrRecommendedHeight();
 void vrOnPresent(IDXGISwapChain *swap, int eye);
 // after buildK: the pose this frame is rendered with, for its layer at the next Present
 void vrAfterBuildK();
+
+extern unsigned g_vrEyesFrame; // the last frame the headset got the eyes' pictures of (mw4hook's interface)
 
 #endif // MW4VR_VR_H

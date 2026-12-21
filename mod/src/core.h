@@ -42,6 +42,23 @@ static inline void mcShapeInView(const float *base, const float *A, const float 
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 4; ++j) rel[i * 4 + j] = A[i] * loc[j] + A[3 + i] * loc[4 + j] + A[6 + i] * loc[8 + j];
 }
+// From a point fixed to the cockpit as the eye has it now to where the eye had it a frame ago: now and was are the
+// cockpit's mesh -> view space (3x4, the mesh's scale in their axes; view space is the same size in both). out: 3x4,
+// view a frame ago <- view now. false: no scale to go by.
+static inline bool mcSeatStep(const float *was, const float *now, float *out) {
+    float a[12], b[12], inv[12];
+    const float *from[2] = {was, now};
+    float *to[2] = {a, b};
+    for (int k = 0; k < 2; ++k) {
+        const float *m = from[k];
+        const float s = sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+        if (!(s > 1e-6f)) return false;
+        for (int i = 0; i < 12; ++i) to[k][i] = i % 4 == 3 ? m[i] : m[i] / s;
+    }
+    mcInv34(b, inv);
+    mcMul34(a, inv, out);
+    return true;
+}
 // The small movement from one such pose to the next: a point p of the camera's space that goes with the
 // cockpit moves to p + d + w x p (about the camera). false: no small movement - a cut to another view.
 static inline bool mcShapeStep(const float *prev, const float *cur, float *w, float *d) {
@@ -928,6 +945,168 @@ static inline unsigned mcEyeSide(unsigned side, float lo, float hi) {
     if (!(hi > lo)) return side; // no view told
     const float k = fmaxf((hi - lo) / (2 * fmaxf(-lo, hi)), 0.5f); // (at most 1: neither side is wider than the wider)
     return ((unsigned)((float)side * k + 1.5f)) & ~1u;
+}
+// The finer middle of an eye's view (inset.cpp). Whole: how many pixels the whole view has when a middle of *px
+// pixels spans this share of it; even, 4096 at most (*px is made smaller then, and even).
+static inline unsigned mcInsetWhole(unsigned *px, float share) {
+    unsigned out = ((unsigned)((float)*px / share + 1.0f)) & ~1u;
+    if (out > 4096) out = 4096, *px = ((unsigned)(4096 * share)) & ~1u;
+    return out;
+}
+// At: the pixel of the whole the middle begins at on an axis from lo to hi (tangents, lo < 0 < hi): about the
+// place straight ahead (tangent 0), and nowhere over the edge.
+static inline unsigned mcInsetAt(float lo, float hi, unsigned px, unsigned whole) {
+    if (!(hi > lo) || px >= whole) return 0;
+    const float at = (float)whole * -lo / (hi - lo) - 0.5f * (float)px;
+    const unsigned room = whole - px;
+    return at <= 0 ? 0 : at >= (float)room ? room : (unsigned)(at + 0.5f);
+}
+// The middle made smaller while the graphics chip cannot keep up, and larger again after ([vr] inset_auto). The
+// steps: a side of the middle's picture, parts of what is asked for. Fed with every frame: how long it took and how
+// long the mod waited for the chip at its end, ms. Looked at a second at a time:
+//   down: two seconds in a row over the wanted time by a tenth, and it was the chip that was waited for (twice over
+//         by half: two steps)
+//   up:   four seconds in a row with room - no wait for the chip at all, or the frame short enough for the next
+//         step's pixels too. An attempt that has to be taken back within ten seconds doubles the time to the next.
+enum { MC_INSET_STEPS = 4 };
+static inline float mcInsetScale(int step) {
+    static const float k[MC_INSET_STEPS] = {1.0f, 0.8f, 0.64f, 0.5f};
+    return k[step < 0 ? 0 : step >= MC_INSET_STEPS ? MC_INSET_STEPS - 1 : step];
+}
+struct McInsetAuto {
+    int step = 0;
+    int last = MC_INSET_STEPS - 1;     // the smallest it may become
+    float ms = 0, frames = 0, gpu = 0; // the second now running: its time, frames, waits
+    int slow = 0, room = 0;            // seconds in a row
+    float since = 1000;                // seconds since the last step up
+    float hold = 0, pause = 5;         // no step up for so long; the next such time
+};
+// want: ms a frame. true: the step changed
+static inline bool mcInsetPace(McInsetAuto &a, float ms, float gpu, float want) {
+    if (!(ms > 0) || ms > 150 || !(want > 0)) return false; // (loading, a jerk: it tells nothing)
+    a.ms += ms, a.gpu += gpu, a.frames += 1;
+    if (a.ms < 1000) return false;
+    const float t = a.ms / a.frames, w = a.gpu / a.frames, s = a.ms / 1000;
+    a.ms = a.gpu = a.frames = 0;
+    a.since += s, a.hold -= s;
+    a.slow = t > 1.1f * want && w > 2 ? a.slow + 1 : 0;
+    // (the next step's pixels cost at most as much as the whole frame grows with them)
+    const float k0 = mcInsetScale(a.step), k1 = mcInsetScale(a.step - 1);
+    a.room = w < 1.5f || t * (k1 * k1) / (k0 * k0) < want ? a.room + 1 : 0;
+    if (a.slow >= 2 && a.step < a.last) {
+        if (a.since < 10) a.pause = a.pause < 40 ? 2 * a.pause : 80, a.hold = a.pause;
+        a.step += t > 1.5f * want && a.step < a.last - 1 ? 2 : 1;
+        a.slow = a.room = 0;
+        return true;
+    }
+    if (a.room >= 4 && a.step > 0 && a.hold <= 0) {
+        if (a.since > 60) a.pause = 5;
+        --a.step, a.since = 0, a.slow = a.room = 0;
+        return true;
+    }
+    return false;
+}
+// the last step whose middle still has so many per cent of its lines (the first one always has)
+static inline int mcInsetLast(int percent) {
+    int n = MC_INSET_STEPS - 1;
+    while (n > 0 && mcInsetScale(n) * 100 < (float)percent - 0.5f) --n;
+    return n;
+}
+// A stick's throw as an aim's speed, -1 to 1 on each axis. Past the dead zone it counts from zero again.
+// power 0: each axis for itself, squared. Above: the throw as a whole raised to that power, its direction kept - the
+// higher, the finer near the middle.
+static inline void mcStickAim(float x, float y, float dead, float power, float *ox, float *oy) {
+    if (!(power > 0)) {
+        auto one = [&](float v) {
+            float a = fabsf(v);
+            if (a <= dead) return 0.0f;
+            a = (a - dead) / (1.0f - dead);
+            return (v < 0 ? -1.0f : 1.0f) * a * a;
+        };
+        *ox = one(x), *oy = one(y);
+        return;
+    }
+    const float r = sqrtf(x * x + y * y);
+    *ox = *oy = 0;
+    if (r <= dead) return;
+    const float k = powf(fminf((r - dead) / (1.0f - dead), 1.0f), power) / r;
+    *ox = x * k, *oy = y * k;
+}
+// One axis of a stick as one of the game's joystick's: the throw past the dead zone raised to power. It is at its end
+// from full on: not every stick reaches 1, and a steep curve loses much there.
+static inline float mcStickAxis(float v, float dead, float power, float full = 1) {
+    const float a = fabsf(v);
+    if (a <= dead) return 0;
+    return (v < 0 ? -1.0f : 1.0f) * powf(fminf((a - dead) / (full - dead), 1.0f), power);
+}
+// What the game is told for it: it begins at start (the game has a dead zone of its own) and ends at most.
+static inline float mcAxisSpan(float v, float start, float most) {
+    if (v == 0) return 0;
+    const float a = start + (most - start) * fminf(fabsf(v), 1.0f);
+    return v < 0 ? -a : a;
+}
+// A throttle that stays where it was put, moved by a stick that springs back: y is the stick's throw (-1 to 1), rate
+// how much of the way from standing to full speed it goes in a second at the full throw. It stops at zero, until the
+// stick was let go: nobody walks backwards who wanted to stand.
+struct McLever {
+    float at = 0;        // -1 full astern, 1 full ahead
+    bool stopped = false; // it came to zero under way: the stick is to be let go first
+};
+static inline float mcLeverStep(McLever &l, float y, float rate, float dt) {
+    if (y == 0) l.stopped = false;
+    if (l.stopped) return l.at;
+    const float was = l.at;
+    l.at = fmaxf(-1.0f, fminf(1.0f, was + y * rate * dt));
+    if (was * l.at < 0) l.at = 0;
+    if (l.at == 0 && was != 0) l.stopped = true;
+    return l.at;
+}
+// The throttle as the game's joystick axis has it (measured, 2026-12-20, options.ini as it comes: bithrottlecenter 0.3):
+// -1 full ahead, the mech stands around 0.3 to 0.5, 1 full astern.
+static inline float mcThrottleAxis(float v) {
+    if (v > 0) return 0.3f - 1.3f * fminf(v, 1.0f);
+    return 0.5f + 0.5f * fminf(-v, 1.0f);
+}
+// A clock read from a fast counter, set by a slow exact one ([vr] fast_clock, fast.cpp). The counter's pace is measured
+// against the clock over 50 ms and more; from then on the counter answers, for 2 ms at a time. Never backwards. Where
+// the two part by more than half a millisecond the pace is measured anew, and after 20 times the counter is given up -
+// 20 without a hundred good ones in a row between them: a thread put aside between the two readings looks the same.
+struct McClock {
+    unsigned long long firstT = 0, baseT = 0; // the counter where the pace's measuring began; as it was last set
+    long long firstQ = 0, baseQ = 0, last = 0; // the clock at both; the last answer
+    double pace = 0;                           // the clock's ticks for one of the counter's; 0: not known yet
+    int state = 0, bad = 0, good = 0;          // 0: never set, 1: set, -1: given up
+};
+// false: the clock is to be asked, and mcClockSet told
+static inline bool mcClockRead(McClock &c, unsigned long long t, long long freq, long long *q) {
+    if (c.state != 1 || !(c.pace > 0) || t < c.baseT) return false;
+    const double on = (double)(t - c.baseT) * c.pace;
+    if (on * 500 > (double)freq) return false;
+    const long long at = c.baseQ + (long long)on;
+    if (at > c.last) c.last = at;
+    *q = c.last;
+    return true;
+}
+// the clock says q where the counter says t: what to answer
+static inline long long mcClockSet(McClock &c, unsigned long long t, long long q, long long freq) {
+    if (c.state < 0) return q > c.last ? c.last = q : c.last;
+    bool anew = c.state == 0 || t <= c.baseT || q < c.baseQ;
+    // (long not asked: the counter may have stood still meanwhile, that is no fault of its pace)
+    if (!anew && c.pace > 0 && q - c.baseQ < freq / 10) {
+        const double off = (double)(t - c.baseT) * c.pace - (double)(q - c.baseQ);
+        anew = off * 2000 > (double)freq || off * -2000 > (double)freq;
+        c.good = anew ? 0 : c.good + 1;
+        if (c.good >= 100) c.bad = c.good = 0;
+    } else if (!anew && c.pace > 0)
+        anew = true;
+    if (anew) {
+        if (c.state == 1 && q - c.baseQ < freq / 10 && ++c.bad >= 20) c.state = -1;
+        else c.state = 1;
+        c.firstT = t, c.firstQ = q, c.pace = 0;
+    } else if (q - c.firstQ >= freq / 20)
+        c.pace = (double)(q - c.firstQ) / (double)(t - c.firstT);
+    c.baseT = t, c.baseQ = q;
+    return q > c.last ? c.last = q : c.last;
 }
 static inline float mcGlassScale(float width, float D, float du) { return 2 * D * tanf(0.5f * width * MC_RAD) / du; }
 

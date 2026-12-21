@@ -12,6 +12,9 @@ extern wchar_t g_mw5Name[64];
 // Nor while the camera is outside the mech in a battle (the third-person view, g_mechSeat).
 static inline bool mw5Waiting() { return g_mechOn && g_doubleDraw && (!g_mechSeated || g_mechSeat.outside); }
 static inline bool mw5Active() { return g_mw5On && g_mw5State == 1 && !mw5Waiting(); }
+// An eye's view of the cockpit a frame ago from its view now (3x4), where the cockpit was drawn in both frames. front:
+// the share of the depth range that is the cockpit's alone; nearD: its near plane
+bool mw5SeatStep(int e, float *step, float *front, float *nearD);
 // the monitors show the HUD (the near HUD quads are then left out, vr.cpp)
 bool mw5ScreensOn();
 // a monitor's piece of the HUD image that reaches below the top strip (a list set longer by hand): the far HUD

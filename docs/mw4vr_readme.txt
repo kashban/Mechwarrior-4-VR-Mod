@@ -240,6 +240,17 @@ clutter_trees.txt to the end of Content\Clutter\clutter.txt. Too many for your P
 "enabled = 0" or lower its density there.
 
 
+ON A QUEST 3 WITHOUT A PC (A TRIAL)
+-----------------------------------
+The game, MW4Engine DX11 and MW4VR also run on the headset alone, in WinlatorXR, a free app that runs Windows programs.
+Around 35 to 40 pictures a second, less in big fights; the picture is coarser than from a PC.
+1. The game runs on the PC with MW4Engine DX11. Cockpits and arms you want there too: install them on the PC first.
+2. Headset in developer mode, WinlatorXR installed on it, cable in.
+3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". It needs adb.exe (Android's SDK Platform-Tools).
+   The terrain's HD pictures are left out: with them every battle takes minutes to load there.
+4. In the headset: the window's button "What to do in the headset" says it.
+Copying again brings only what is new. Pilots and settings on the headset stay (a tick sets the settings anew).
+
 TOO FEW PICTURES A SECOND
 -------------------------
 The game draws every picture twice, so a battle with many trees and enemies is heavy; how heavy
@@ -575,6 +586,17 @@ wie schwer, hängt von deinem PC ab. Was hilft, das Stärkste zuerst:
 - Weniger Gegner und kleinere Karten in den Einstellungen der Instant Action.
 Kabel oder gutes 5/6-GHz-WLAN zum PC: kurze Hänger kommen meist vom Netz, nicht vom Spiel.
 
+
+AUF EINER QUEST 3 OHNE PC (VERSUCH)
+-----------------------------------
+Das Spiel, MW4Engine DX11 und MW4VR laufen auch auf dem Headset allein, in WinlatorXR, einer kostenlosen App für
+Windows-Programme. Etwa 35 bis 40 Bilder pro Sekunde, in großen Kämpfen weniger; das Bild ist gröber als vom PC.
+1. Das Spiel läuft auf dem PC mit MW4Engine DX11. Cockpits und Arme, die mit sollen, vorher auf dem PC installieren.
+2. Headset im Entwicklermodus, WinlatorXR darauf installiert, Kabel dran.
+3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". Dafür braucht es adb.exe (Androids SDK Platform-Tools).
+   Die HD-Bilder des Geländes bleiben weg: mit ihnen lädt dort jede Schlacht minutenlang.
+4. Im Headset: siehe Knopf "What to do in the headset" im Fenster.
+Nochmal kopieren bringt nur Neues. Piloten und Einstellungen auf dem Headset bleiben (ein Haken setzt die Einstellungen neu).
 
 WENN ETWAS NICHT STIMMT
 -----------------------

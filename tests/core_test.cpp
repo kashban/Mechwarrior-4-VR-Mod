@@ -830,6 +830,299 @@ static void testGlassScale() {
     CHECK(mcEyeSide(1000, -1, -0.5f) == 500);        // never less than half
     CHECK(mcEyeSide(1000, -1, 0) == 500);
     CHECK(mcEyeSide(1000, -4, -1) == 500);
+    unsigned px = 1000;
+    CHECK(mcInsetWhole(&px, 0.4f) == 2500 && px == 1000);
+    px = 1001;
+    CHECK(mcInsetWhole(&px, 0.5f) == 2002 && px == 1001);
+    px = 998;
+    CHECK(mcInsetWhole(&px, 0.3f) == 3326 && px == 998); // 3326.7: even
+    px = 2048;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // as large as may be
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // too large: the middle gets smaller
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.3f) == 4096 && px == 1228); // 1228.8: even
+    CHECK(mcInsetAt(-1, 1, 1000, 2500) == 750);           // the same to both sides
+    CHECK(mcInsetAt(-1.5f, 0.5f, 1000, 2500) == 1375);    // straight ahead lies at 1875
+    CHECK(mcInsetAt(-0.5f, 1.5f, 1000, 2500) == 125);
+    CHECK(mcInsetAt(-1, 1, 1001, 2500) == 750);           // 749.5: the nearest pixel
+    CHECK(mcInsetAt(-0.2f, 1.8f, 1000, 2500) == 0);       // not over the edge
+    CHECK(mcInsetAt(-1.8f, 0.2f, 1000, 2500) == 1500);
+    CHECK(mcInsetAt(-1, 1, 2500, 2500) == 0);             // nothing but the middle
+    CHECK(mcInsetAt(1, -1, 1000, 2500) == 0);             // no view told
+    px = 1229;
+    CHECK(mcInsetWhole(&px, 0.3f) == 4096 && px == 1229); // 4096 itself: the middle stays as it is
+    px = 2049;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // 4098: one step too large
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.6f) == 4096 && px == 2456); // 2457.6 of the 4096: even
+    CHECK(mcInsetAt(-1, -1, 1000, 2500) == 0);            // no view told: none wide
+    CHECK(mcInsetAt(-0.08f, 0.92f, 0, 10) == 1);          // 0.8: the nearest pixel, not the edge
+    CHECK(mcInsetAt(-1, 0, 0, 33554433) == 33554433);     // at the edge exactly: the edge, where a float is too coarse
+    { // the middle's size after the graphics chip's load: 36 pictures a second wanted
+        const float want = 1000.0f / 36;
+        auto run = [&](McInsetAuto &a, float ms, float gpu, float seconds) {
+            int changes = 0;
+            for (float t = 0; t < seconds * 1000; t += ms) changes += mcInsetPace(a, ms, gpu, want);
+            return changes;
+        };
+        CHECK(mcInsetScale(0) == 1 && mcInsetScale(3) == 0.5f && mcInsetScale(-1) == 1 && mcInsetScale(9) == 0.5f);
+        McInsetAuto a;
+        CHECK(run(a, 27, 8, 20) == 0 && a.step == 0);  // it keeps to it
+        CHECK(run(a, 40, 0.5f, 20) == 0);              // slow, but not by the chip
+        CHECK(run(a, 36, 10, 1.5f) == 0);              // a second is not enough
+        CHECK(run(a, 36, 10, 1) == 1 && a.step == 1);  // two are
+        CHECK(run(a, 29, 6, 30) == 0 && a.step == 1);  // neither slow nor room
+        CHECK(run(a, 25, 6, 30) == 0 && a.step == 1);  // 25 ms x 1.56 would be over
+        CHECK(run(a, 25, 1, 3.5f) == 0);               // no wait for the chip: after four seconds
+        CHECK(run(a, 25, 1, 1) == 1 && a.step == 0);
+        CHECK(run(a, 44, 20, 2.5f) == 1 && a.step == 2); // far over: two steps at once
+        CHECK(a.pause == 10 && a.hold > 9);            // ... and taken back soon: the next attempt comes later
+        CHECK(run(a, 16, 5, 9) == 0);                  // (16 ms x 1.56 fits)
+        CHECK(run(a, 16, 5, 3) == 1 && a.step == 1);
+        McInsetAuto b;
+        CHECK(run(b, 80, 60, 60) == 2 && b.step == 3); // no further than the last step
+        CHECK(!mcInsetPace(b, 5000, 4000, want) && !mcInsetPace(b, 0, 0, want) && b.ms < 1000); // a jerk tells nothing
+        CHECK(!mcInsetPace(b, 30, 10, 0));
+        CHECK(mcInsetLast(50) == 3 && mcInsetLast(64) == 2 && mcInsetLast(65) == 1 && mcInsetLast(80) == 1);
+        CHECK(mcInsetLast(0) == 3 && mcInsetLast(100) == 0 && mcInsetLast(200) == 0);
+        McInsetAuto c;
+        c.last = mcInsetLast(80);
+        CHECK(run(c, 80, 60, 60) == 1 && c.step == 1); // ... than the one allowed, however slow
+        CHECK(run(c, 25, 1, 100) == 1 && c.step == 0);
+        c.last = 0;
+        CHECK(run(c, 80, 60, 60) == 0);
+        b.pause = 80, b.since = 1, b.step = 1;
+        run(b, 44, 20, 2.5f);
+        CHECK(b.pause == 80);
+        CHECK(mcInsetScale(4) == 0.5f && mcInsetScale(1) == 0.8f); // (the first past the last: the last)
+    }
+    { // the middle's size: each bound of mcInsetPace exactly (10 ms a frame wanted; 1.1 and 1.5 times that are exact)
+        CHECK(1.1f * 10 == 11 && 1.5f * 10 == 15);
+        auto second = [](McInsetAuto &a, float ms, float gpu) { // whole frames to one second or a little more
+            bool changed = false;
+            for (float t = 0; t < 1000; t += ms) changed = mcInsetPace(a, ms, gpu, 10) || changed;
+            return changed;
+        };
+        McInsetAuto a;
+        CHECK(!mcInsetPace(a, 0, 3, 10) && a.frames == 0 && a.gpu == 0);     // no time: tells nothing
+        CHECK(!mcInsetPace(a, 151, 3, 10) && a.frames == 0);                 // a jerk tells nothing
+        CHECK(!mcInsetPace(a, 30, 3, 0) && a.frames == 0);                   // no time wanted: nothing to go by
+        CHECK(!mcInsetPace(a, 150, 3, 10) && a.frames == 1 && a.ms == 150);  // 150 ms still counts
+        CHECK(!mcInsetPace(a, 0.5f, 3, 10) && a.frames == 2);                // so does half a millisecond
+        CHECK(!mcInsetPace(a, 30, 3, 0.5f) && a.frames == 3);                // and a wish of half a millisecond
+        McInsetAuto s;
+        for (int i = 0; i < 10; ++i) mcInsetPace(s, 100, 5, 10);           // exactly a second
+        CHECK(s.since == 1001 && s.hold == -1 && s.ms == 0 && s.frames == 0 && s.gpu == 0); // ... and a new one begun
+        CHECK(s.slow == 1 && s.room == 0);                                   // 100 ms, 5 of them the chip's: slow
+        McInsetAuto t;
+        second(t, 11, 5);
+        CHECK(t.slow == 0 && t.room == 0); // 11 ms: over by a tenth exactly is not yet slow
+        second(t, 20, 2);
+        CHECK(t.slow == 0 && t.room == 0); // 2 ms for the chip: not its fault; nor room
+        second(t, 20, 2.5f);
+        CHECK(t.slow == 1);
+        second(t, 20, 1.5f);
+        CHECK(t.slow == 0 && t.room == 0); // 1.5 ms for the chip: no room yet
+        second(t, 10, 5);
+        CHECK(t.room == 0);                // the wanted time exactly: no room either
+        McInsetAuto d;                     // down by a step: back up within ten seconds or not
+        d.slow = 1, d.since = 9;
+        CHECK(second(d, 12.5f, 5) && d.step == 1 && d.pause == 5 && d.since == 10); // ten seconds exactly: not within
+        d.slow = 1, d.since = 8.5f, d.pause = 40.5f;
+        CHECK(second(d, 12.5f, 5) && d.step == 2 && d.pause == 80); // within: twice the time, 80 seconds at most
+        McInsetAuto f;
+        f.slow = 1;
+        CHECK(second(f, 15, 5) && f.step == 1); // over by half exactly: still one step
+        McInsetAuto e;
+        e.slow = 1, e.step = 1;
+        CHECK(second(e, 20, 5) && e.step == 3); // twice over by half: two steps, to the last
+        McInsetAuto u;                          // up again: when the hold is over exactly
+        u.step = 2, u.room = 3, u.hold = 1, u.since = 59, u.pause = 20;
+        CHECK(second(u, 10, 1) && u.step == 1 && u.since == 0 && u.pause == 20); // 60 seconds is not more than 60
+        u.room = 3, u.since = 59.5f, u.hold = 0;
+        CHECK(second(u, 10, 1) && u.step == 0 && u.pause == 5);
+    }
+    { // a stick's throw as an aim's speed
+        float x, y;
+        mcStickAim(0.575f, -1, 0.15f, 0, &x, &y); // each axis squared, past the dead zone
+        CHECK(nearly(x, 0.25f) && nearly(y, -1));
+        mcStickAim(0.15f, -0.1f, 0.15f, 0, &x, &y);
+        CHECK(x == 0 && y == 0);
+        mcStickAim(0.1f, 0.1f, 0.15f, 3, &x, &y); // within the dead zone as a whole
+        CHECK(x == 0 && y == 0);
+        mcStickAim(0.575f, 0, 0.15f, 3, &x, &y);
+        CHECK(nearly(x, 0.125f) && y == 0);
+        mcStickAim(-0.6f, 0.8f, 0.15f, 3, &x, &y); // full throw, its direction kept
+        CHECK(nearly(x, -0.6f) && nearly(y, 0.8f));
+        mcStickAim(1, 1, 0.15f, 3, &x, &y); // (a corner is no faster)
+        CHECK(nearly(x, 0.70711f) && nearly(y, 0.70711f));
+        mcStickAim(0.575f, 0, 0.15f, 1, &x, &y); // power 1: the throw as a whole, straight
+        CHECK(nearly(x, 0.5f) && y == 0);
+        mcStickAim(-0.15f, 0, 0.15f, 0, &x, &y); // on the dead zone's edge: a plain zero, not a negative one
+        CHECK(x == 0 && !std::signbit(x));
+        mcStickAim(-0.15f, 0, 0.15f, 3, &x, &y);
+        CHECK(x == 0 && !std::signbit(x) && y == 0);
+        mcStickAim(0, 0, -0.1f, 0, &x, &y); // a dead zone below zero: the middle itself counts as ahead
+        CHECK(nearly(x, 1 / 121.0f) && nearly(y, 1 / 121.0f));
+    }
+    { // one axis of the game's joystick: its curve, where it begins and ends
+        CHECK(mcStickAxis(0.15f, 0.15f, 2) == 0 && mcStickAxis(-0.1f, 0.15f, 2) == 0);
+        CHECK(nearly(mcStickAxis(0.575f, 0.15f, 2), 0.25f) && nearly(mcStickAxis(-0.575f, 0.15f, 1), -0.5f));
+        CHECK(nearly(mcStickAxis(1.2f, 0.15f, 2), 1) && nearly(mcStickAxis(-1, 0.15f, 3), -1));
+        CHECK(nearly(mcStickAxis(0.95f, 0.15f, 3, 0.95f), 1) && nearly(mcStickAxis(-0.55f, 0.15f, 3, 0.95f), -0.125f));
+        CHECK(mcStickAxis(-0.15f, 0.15f, 2) == 0 && !std::signbit(mcStickAxis(-0.15f, 0.15f, 2))); // a plain zero
+        CHECK(nearly(mcStickAxis(0, -0.1f, 1), 1 / 11.0f)); // a dead zone below zero: the middle counts as ahead
+        CHECK(mcAxisSpan(0, 0.1f, 0.6f) == 0 && nearly(mcAxisSpan(0.5f, 0.1f, 0.6f), 0.35f));
+        CHECK(nearly(mcAxisSpan(-1, 0.1f, 0.6f), -0.6f) && nearly(mcAxisSpan(2, 0.1f, 0.6f), 0.6f));
+        CHECK(nearly(mcAxisSpan(0.001f, 0.1f, 0.6f), 0.1005f) && nearly(mcAxisSpan(-0.3f, 0, 1), -0.3f));
+    }
+    { // the throttle: it stays, and stops at zero until the stick is let go
+        McLever l;
+        for (int i = 0; i < 10; ++i) mcLeverStep(l, 1, 0.5f, 0.1f);
+        CHECK(nearly(l.at, 0.5f) && nearly(mcLeverStep(l, 0, 0.5f, 0.1f), 0.5f));
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, 1, 0.5f, 0.1f);
+        CHECK(l.at == 1);
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, -1, 0.5f, 0.13f);
+        CHECK(l.at == 0 && l.stopped);
+        mcLeverStep(l, 0, 0.5f, 0.1f);
+        CHECK(mcLeverStep(l, -1, 0.5f, 0.1f) < 0);
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, -1, 0.5f, 0.1f);
+        CHECK(l.at == -1);
+        CHECK(nearly(mcThrottleAxis(1), -1) && nearly(mcThrottleAxis(0), 0.5f) && nearly(mcThrottleAxis(-1), 1));
+        CHECK(nearly(mcThrottleAxis(0.5f), -0.35f) && mcThrottleAxis(2) == mcThrottleAxis(1) && mcThrottleAxis(-2) == 1);
+    }
+    { // the clock read from a fast counter: 10 MHz, the counter 1.92 times as fast
+        const long long F = 10000000;
+        struct Sim {
+            McClock c;
+            double q = 5e9, rate = 1.92, t = 7e9;
+            unsigned asked = 0;
+            long long ask() { // as fast.cpp asks
+                long long a;
+                if (mcClockRead(c, (unsigned long long)t, F, &a)) return a;
+                ++asked;
+                return mcClockSet(c, (unsigned long long)t, (long long)q, F);
+            }
+            void on(double us) { q += us * 10, t += us * 10 * rate; }
+        } s;
+        auto run = [&](Sim &m, double us, int n, double *worst) {
+            long long was = m.c.last;
+            bool back = false;
+            for (int i = 0; i < n; ++i) {
+                m.on(us);
+                const long long a = m.ask();
+                back = back || a < was, was = a;
+                *worst = fmax(*worst, fabs((double)a - m.q));
+            }
+            return !back;
+        };
+        double worst = 0;
+        CHECK(run(s, 10, 4900, &worst) && s.asked == 4900 && s.c.pace == 0); // 49 ms: the real clock alone
+        CHECK(run(s, 10, 200, &worst) && fabs(s.c.pace - 1 / 1.92) < 1e-5);
+        s.asked = 0;
+        CHECK(run(s, 5, 200000, &worst) && s.asked > 400 && s.asked < 510); // a second: asked every 2 ms
+        CHECK(worst < 10 && s.c.state == 1 && s.c.bad == 0);                // ... and never a microsecond off
+        for (int i = 0; i < 60; ++i) { // now and then put aside between the two readings: no reason to give up
+            s.on(2100), s.t += 7000 * 1.92;
+            s.ask();
+            s.t -= 7000 * 1.92;
+            CHECK(run(s, 10, 60000, &worst));
+        }
+        CHECK(s.c.state == 1 && s.c.bad < 3 && s.c.pace > 0);
+        s.on(3e6); // three seconds not asked
+        CHECK(fabs((double)s.ask() - s.q) < 2 && s.c.pace == 0 && s.c.bad == 0);
+        CHECK(run(s, 10, 6000, &worst) && s.c.pace > 0 && worst < 10);
+        s.rate = 4; // the counter runs away: measured anew, and no answer goes back
+        CHECK(run(s, 10, 20000, &worst) && fabs(s.c.pace - 0.25) < 1e-3 && s.c.bad >= 1 && s.c.bad < 20);
+        CHECK(worst < 0.005 * F);
+        s.c.last += 50; // (ahead by a little: it stands until the clock is there)
+        CHECK(s.ask() == s.c.last);
+        s.c.bad = 0;
+        for (int i = 0; i < 60 && s.c.state == 1; ++i) s.rate = i & 1 ? 1.5 : 3, run(s, 10, 12000, &worst); // never even
+        CHECK(s.c.state == -1);
+        s.asked = 0;
+        CHECK(run(s, 10, 100, &worst) && s.asked == 100);
+        McClock z;
+        long long q = 0;
+        CHECK(!mcClockRead(z, 100, F, &q) && mcClockSet(z, 100, 1000, F) == 1000 && z.state == 1);
+        CHECK(mcClockSet(z, 90, 1100, F) == 1100 && z.baseT == 90); // a counter gone back
+        z.pace = 1;
+        CHECK(!mcClockRead(z, 80, F, &q));
+        CHECK(mcClockSet(z, 200, 900, F) == 1100); // a clock gone back: the answer does not
+    }
+    { // the clock: each bound exactly (10 MHz; a clock set at counter 1000, clock 5000)
+        const long long F = 10000000;
+        auto set = [](double pace) {
+            McClock c;
+            c.state = 1, c.pace = pace, c.firstT = c.baseT = 1000, c.firstQ = c.baseQ = c.last = 5000;
+            return c;
+        };
+        long long q = 0;
+        McClock c = set(1);
+        CHECK(mcClockRead(c, 1000, F, &q) && q == 5000);           // where it was set: the counter answers
+        CHECK(mcClockRead(c, 21000, F, &q) && q == 25000);         // 2 ms on exactly: still the counter
+        CHECK(!mcClockRead(c, 21001, F, &q));                      // ... and no further
+        c = set(0.5);
+        CHECK(mcClockSet(c, 1000, 5010, F) == 5010 && c.pace == 0 && c.bad == 1); // the counter stood: measured anew
+        c = set(0.5);
+        CHECK(mcClockSet(c, 1002, 5000, F) == 5000 && c.pace == 0.5 && c.good == 1 && c.bad == 0); // the clock stood
+        c = set(0.5);
+        mcClockSet(c, 2001000, 1005000, F); // 100 ms not asked exactly: too long to judge the pace by, no fault
+        CHECK(c.pace == 0 && c.bad == 0 && c.good == 0);
+        c = set(0.5);
+        mcClockSet(c, 1901000, 955000, F); // 95 ms: judged, and fine
+        CHECK(c.pace == 0.5 && c.good == 1);
+        c = set(0.5);
+        mcClockSet(c, 1000, 955000, F); // the counter stood for 95 ms: a fault
+        CHECK(c.bad == 1);
+        c = set(1);
+        mcClockSet(c, 16000, 15000, F); // half a millisecond apart exactly: fine
+        CHECK(c.pace == 1 && c.good == 1);
+        c = set(1);
+        mcClockSet(c, 6000, 15000, F); // the same the other way
+        CHECK(c.pace == 1 && c.good == 1);
+        c = set(1), c.good = 5;
+        mcClockSet(c, 16001, 15000, F); // a tick more: measured anew, the good ones counted from nothing
+        CHECK(c.pace == 0 && c.good == 0 && c.bad == 1);
+        c = set(1), c.good = 99, c.bad = 3;
+        mcClockSet(c, 1010, 5010, F); // the hundredth good one in a row: the faults are forgotten
+        CHECK(c.good == 0 && c.bad == 0 && c.state == 1);
+        c = set(1), c.bad = 19;
+        mcClockSet(c, 1000, 5010, F); // the twentieth fault: given up
+        CHECK(c.state == -1);
+        c = set(0.5);
+        c.firstT = 0, c.firstQ = 0, c.baseT = 999000, c.baseQ = c.last = 499000;
+        mcClockSet(c, 1001000, 500000, F); // 50 ms measured exactly: the pace from them
+        CHECK(c.pace == 500000.0 / 1001000);
+    }
+    { // the cockpit's own way from this frame's view back to the last one's
+        const float c = cosf(0.1f), n = sinf(0.1f);
+        const float was[12] = {5, 0, 0, 1, 0, 5, 0, 2, 0, 0, 5, 3};                             // (scale 5)
+        const float now[12] = {5 * c, 0, 5 * n, 1.5f, 0, 5, 0, 1.75f, -5 * n, 0, 5 * c, 3.25f}; // turned and moved
+        float m[12] = {};
+        CHECK(mcSeatStep(was, now, m));
+        const float p[3] = {0.3f, -0.4f, 0.7f}; // a point of the mesh, seen in both
+        bool same = true;
+        for (int i = 0; i < 3; ++i) {
+            float a[3], b = was[i * 4 + 3];
+            for (int k = 0; k < 3; ++k)
+                a[k] = now[k * 4] * p[0] + now[k * 4 + 1] * p[1] + now[k * 4 + 2] * p[2] + now[k * 4 + 3];
+            for (int k = 0; k < 3; ++k) b += was[i * 4 + k] * p[k];
+            const float got = m[i * 4] * a[0] + m[i * 4 + 1] * a[1] + m[i * 4 + 2] * a[2] + m[i * 4 + 3];
+            same = same && fabsf(got - b) < 1e-4f;
+        }
+        CHECK(same);
+        CHECK(mcSeatStep(now, now, m) && fabsf(m[0] - 1) < 1e-5f && fabsf(m[3]) < 1e-5f && fabsf(m[2]) < 1e-5f);
+        const float none[12] = {};
+        CHECK(!mcSeatStep(none, now, m));
+        CHECK(!mcSeatStep(was, none, m));
+        const float turned[12] = {5 * c, -5 * n, 0, 1, 5 * n, 5 * c, 0, 2, 0, 0, 5, 3}; // about the other axis
+        CHECK(mcSeatStep(was, turned, m) && fabsf(m[0] - c) < 1e-5f && fabsf(m[1] - n) < 1e-5f);
+        CHECK(fabsf(m[4] + n) < 1e-5f && fabsf(m[5] - c) < 1e-5f && fabsf(m[10] - 1) < 1e-5f);
+        const float tiny[12] = {1e-6f, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3};
+        CHECK(sqrtf(1e-6f * 1e-6f) == 1e-6f && !mcSeatStep(tiny, now, m)); // a scale of 1e-6 is none
+    }
     CHECK(mcEyeSide(1000, 0, 0) == 1000);            // no view told: as it is
     CHECK(mcEyeSide(1000, 1, -1) == 1000);
     CHECK(mcEyeSide(1000, 1, 1) == 1000);

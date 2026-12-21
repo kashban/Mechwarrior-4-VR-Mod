@@ -192,7 +192,7 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
                                   G[6 + i] * info->mainCamera.view[8 + c];
     }
     vrApiCamera(info->cameraValid ? base : nullptr); // (for [vr] world_turn)
-    MW4Eye eyes[2] = {};
+    MW4Eye eyes[4] = {};
     if (vrApiBegin(eyes, info->cameraValid != 0) != 2) return;
     for (int e = 0; e < 2 && g_apiYawUsed != 0; ++e) { // the eye against the camera as it is, glance and all: G eye
         float m[12];
@@ -202,7 +202,14 @@ static void apiFrameBegin(const MW4FrameInfo *info) {
                 eyes[e].fromCamera[i * 4 + c] = G[i * 3] * m[c] + G[i * 3 + 1] * m[4 + c] + G[i * 3 + 2] * m[8 + c];
     }
     static unsigned refused;
-    if (!g_api->SetEyes(eyes, 2) && refused++ < 8) logf("api: frame %u: the renderer did not take the eyes", g_frame);
+    // ([vr] inset: each eye's middle once more, finer. Not taken: the two whole views alone)
+    bool taken = false;
+    if (insetViews(eyes) == 4) {
+        static unsigned refusedFour;
+        taken = g_api->SetEyes(eyes, 4) != 0;
+        if (!taken && refusedFour++ < 4) logf("api: frame %u: the renderer did not take four views", g_frame);
+    }
+    if (!taken && !g_api->SetEyes(eyes, 2) && refused++ < 8) logf("api: frame %u: the renderer did not take the eyes", g_frame);
     // Nothing is drawn beyond the fog: the far plane where the map's fog is whole, as the mod's own way has it
     // (core.h, mcFogCut) - the host takes a distance of the client's. An older host cuts only where it calls it safe.
     if (g_apiFar) {
@@ -309,6 +316,9 @@ bool apiHideMech() {
 // The game's own time runs at this many times its speed (0..4) until told anew. false: the host has no such
 // function, or did not take it.
 bool apiGameTimeKnown() { return API_FN(SetGameTimeScale); }
+bool apiFourViews() { return API_FN(SetPlayerMechVisible); } // (came with the same build, without a sign of its own)
+bool apiInputKnown() { return API_FN(SetInputState); }
+bool apiInput(const MW4InputState *state) { return API_FN(SetInputState) && g_api->SetInputState(state) != 0; }
 bool apiGameTime(float scale) { return API_FN(SetGameTimeScale) && g_api->SetGameTimeScale(scale) != 0; }
 
 static float apiHoldStep(const MW4FrameInfo *info, bool stereo) {
@@ -479,6 +489,12 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
     g_srcCamActive = battle, g_menuMode = !battle || info->screen == MW4_PAUSED;
     mouseCapture();
     e2eKeysStep();
+    if (stereo) { // ([vr] inset: the headset's images come of the four views here, before anything looks at them)
+        PerfScope perf(PF_OURS);
+        gpuMark(info->context, "renderer: HUD");
+        insetCompose(info->context, vrApiEyeTex(0), vrApiEyeTex(1));
+        gpuMark(info->context, "put together");
+    }
     {
         ID3D11Texture2D *l = vrApiEyeTex(0), *r = vrApiEyeTex(1);
         if (screenUp)
@@ -511,6 +527,8 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
         end.nCam = g_apiCamN;
         memcpy(end.cam, g_apiCam, sizeof end.cam);
         vrApiEnd(info->context, end);
+        gpuMark(info->context, "handed over");
+        gpuFrame(info->context);
     }
     g_apiCamWasN = g_apiCamN;
     memcpy(g_apiCamWas, g_apiCam, sizeof g_apiCamWas);
@@ -572,6 +590,7 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         hotpatchScan(g_imm);
     }
     if (phase == MW4_FRAME_BEGIN) {
+        gpuMark(info->context, "between the frames");
         {
             PerfScope perf(PF_OURS);
             apiFrameBegin(info);
@@ -710,14 +729,28 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
         }
         // the world's picture is whole: mixed with its frames before (aa.cpp) - before our cockpit, which has no
         // way of its own in the renderer's motion. The game's own cockpit is told by its depth (as mask.cpp does).
-        if (eye == 0 || eye == 1) {
+        static const char *const worlds[4] = {"renderer: whole left", "renderer: whole right", "renderer: middle left",
+                                              "renderer: middle right"};
+        if (eye >= 0 && eye < 4) gpuMark(info->context, worlds[eye]);
+        if (eye >= 0 && eye < 4) {
             const float nearD = info->viewNearDistance > 0 ? info->viewNearDistance : 0.1f;
             const bool own = (!known || info->cockpitView) && !mw5Active() && maskRange() > nearD;
             const float edge = nearD / maskRange();
             aaTemporal(info, eye, !own ? 0 : info->reversedDepth ? edge : 1 - edge);
+            gpuMark(info->context, "world calmed");
         }
         // (ours only where the game has its own: not in the view from outside)
-        if ((eye == 0 || eye == 1) && (!known || info->cockpitView)) mw5DrawApi(info->context, eye, info);
+        if (eye >= 0 && eye < 4 && (!known || info->cockpitView)) {
+            mw5DrawApi(info->context, eye, info);
+            gpuMark(info->context, eye < 2 ? "cockpit, whole" : "cockpit, middle");
+            aaSeat(info, eye);
+            gpuMark(info->context, "cockpit calmed");
+        }
+        if (eye >= 0 && eye < 4) {
+            if (vrApiTurns()) betweenMask(info->context, eye, info->depthSrv, info->reversedDepth != 0,
+                        info->viewNearDistance > 0 ? info->viewNearDistance : 0.1f, !known || info->cockpitView != 0);
+            vrApiBetween(info->context);
+        }
         // [vr] world_turn: the eye's mask - what is the cockpit, how far the world is - from the depth as it is now
         if (g_maskOn && (eye == 0 || eye == 1) && info->depth && g_vr.eyeW) {
             static bool told;
@@ -736,16 +769,20 @@ static void __cdecl apiPhase(MW4Phase phase, int eye, const MW4FrameInfo *info, 
                          info->size >= offsetof(MW4FrameInfo, jitterPixels) ? info->worldToClip : nullptr);
         }
     } else if (phase == MW4_EYE_DONE) {
-        g_perfEye = eye == 0 ? 1 : -1;
-        if (g_perfOn && (eye == 0 || eye == 1)) { // (the left eye's time holds what is made once for both)
+        gpuMark(info->context, "renderer: after the world");
+        insetDone(eye);
+        vrApiBetween(info->context);
+        g_perfEye = eye == 0 || eye == 2 ? 1 : eye == 1 && insetOn() ? 0 : -1;
+        if (g_perfOn && eye >= 0 && eye < 4) { // (the left eye's time holds what is made once for both)
             const LONGLONG now = perfNow();
-            g_perfAcc[eye ? PF_EYE1 : PF_EYE0] += now - g_apiT;
+            g_perfAcc[eye & 1 ? PF_EYE1 : PF_EYE0] += now - g_apiT;
             g_apiT = now;
         }
     } else if (phase == MW4_SMALL_CAMERA_BEGIN) {
         const float *r = info->smallRect;
         if (g_apiCamN < 4 && r[2] > r[0] && r[3] > r[1]) memcpy(g_apiCam[g_apiCamN++], r, sizeof g_apiCam[0]);
     } else if (phase == MW4_HUD_BEGIN) {
+        gpuMark(info->context, "renderer: before the HUD");
         if (g_flat) {
             if (g_flatOwn) g_flatOwn->Release();
             g_flatOwn = g_flatHud && info->colour != g_apiHudTarget ? info->colour : nullptr;

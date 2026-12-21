@@ -57,6 +57,10 @@ static double g_labXSum;
 static float g_labX0, g_labFeet, g_labTop, g_labFeetNow, g_labTopNow; // the mech's parts, clip space, a frame late
 static bool g_labWas; // there was a mech in the frame before
 static unsigned g_labTold;
+// [vr] menu_3d_keys (1 as it comes): where a screen has a key map its writing, its pointer and its mech are taken out of
+// the relief and stand in planes of their own. 0: they lie on the relief, as on the screens without one - a headset on
+// its own made 26 pictures a second of the main menu with it, fewer than the film in it has.
+static bool g_labKeys = true;
 static int g_labHead = 1;       // the eyes' own places count: what is behind the screen moves as the head does
 static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
@@ -85,6 +89,7 @@ void labReadIni() {
     GetPrivateProfileStringW(L"vr", L"menu_3d_layers", L"1.0", b, 64, ini.c_str());
     g_labLayers = (float)_wtof(b);
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
+    g_labKeys = GetPrivateProfileIntW(L"vr", L"menu_3d_keys", 1, ini.c_str()) != 0;
     GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"0", b, 64, ini.c_str());
     g_labTilt = (float)_wtof(b);
     GetPrivateProfileStringW(L"vr", L"menu_3d_horizon", L"0.17", b, 64, ini.c_str());
@@ -1710,6 +1715,7 @@ static void labDepth() {
         if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
+    if (!g_labKeys) g_apiStands = -1.0f;
     for (int k = 0; k < 2; ++k) { // the key map and the picture of the writing (labApi)
         LabDepth &dp = k ? g_keyLayer : g_key;
         if (dp.srv) dp.srv->Release();
@@ -1717,7 +1723,7 @@ static void labDepth() {
         dp = {};
         std::vector<uint8_t> px;
         UINT w = 0, h = 0;
-        if (g_labPic && g_scr >= 0) {
+        if (g_labKeys && g_labPic && g_scr >= 0) {
             const std::wstring file = g_dir + L"mw4vr_menu\\" + g_screens[g_scr].name;
             dp.have = k ? labBmp(file + L"_w.bmp", w, h, px)
                         : labPnm(file + L"_k.pgm", '5', w, h, px, &dp.farZ, nullptr);
