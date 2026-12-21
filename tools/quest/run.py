@@ -61,14 +61,16 @@ def changed(data, values):
     for name, value in values.items():
         section, _, key = name.rpartition('.')
         line = f'{key}={value}'.encode()
-        data, n = re.subn(rb'(?m)^' + re.escape(key.encode()) + rb'=[^\r\n]*', lambda _, new=line: new, data, count=1)
+
+        def instead(_m: re.Match[bytes], new: bytes = line) -> bytes:  # (a function: the value may hold backslashes)
+            return new
+
+        def below(m: re.Match[bytes], new: bytes = line) -> bytes:
+            return m.group(0) + new + m.group(1)
+
+        data, n = re.subn(rb'(?m)^' + re.escape(key.encode()) + rb'=[^\r\n]*', instead, data, count=1)
         if not n:
-            data, n = re.subn(
-                rb'(?m)^\[' + (section or 'vr').encode() + rb'\](\r?\n)',
-                lambda m, new=line: m.group(0) + new + m.group(1),
-                data,
-                count=1,
-            )
+            data, n = re.subn(rb'(?m)^\[' + (section or 'vr').encode() + rb'\](\r?\n)', below, data, count=1)
         if not n:
             raise ValueError(f'no place for {key}')
     return data
@@ -302,7 +304,7 @@ def main():
                 for name_ in ('mw4vr.log', 'system.txt'):
                     with open(os.path.join(out, name_), encoding='utf-8', errors='replace') as f:
                         texts.append(f.read())
-                seen = shown(*texts, spans)
+                seen = shown(texts[0], texts[1], spans)
                 for phase, v in phases(rows, spans).items():
                     v.update(seen.get(phase, {}))
                     print(f'   {phase}: ' + ' '.join(f'{k} {x:.1f}' for k, x in v.items()), flush=True)
