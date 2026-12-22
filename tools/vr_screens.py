@@ -333,9 +333,10 @@ def main(argv, log=print):
     if len(argv) < 3:
         sys.exit('python vr_screens.py <blueprint.uasset> <folder of the saved packages>')
     for part, centre, _right, _up, front, width, height in screens(argv[1], argv[2], log):
+        x, y, z = (float(v) for v in centre)
         log(
             '%-8s %5.1f x %5.1f cm, %+.2f m right %+.2f up %+.2f ahead, turned to the eye %.2f'
-            % (part or 'dark', 100 * width, 100 * height, *centre, float(front @ -centre / np.linalg.norm(centre)))
+            % (part or 'dark', 100 * width, 100 * height, x, y, z, float(front @ -centre / np.linalg.norm(centre)))
         )
 
 
