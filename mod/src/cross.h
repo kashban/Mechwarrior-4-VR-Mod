@@ -26,6 +26,18 @@ struct CrossQuad {
     float uv[4];
     bool solid;
 };
+// The box on a target alone ([vr] mark_move). crossMarkFind: hud (w x h), the HUD's picture, is looked through for it,
+// on the graphics card - where it is, and whether there is one, only the card knows. crossMarkDraw: it is drawn over
+// an eye's picture; at: where the HUD picture's top left, top right and bottom left corners lie in that (clip space).
+// crossMarkOut: it is taken out of the HUD layer's image; part: the cross-hair's part of that (left, top, right,
+// bottom, pixels), emptied of the cross-hair already (crossSplit; all 0: not). false: not done
+bool crossMarkFind(ID3D11DeviceContext *c, ID3D11Texture2D *hud);
+bool crossMarkDraw(ID3D11DeviceContext *c, ID3D11Texture2D *eye, const float (*at)[4]);
+bool crossMarkOut(ID3D11DeviceContext *c, ID3D11Texture2D *image, const float *part);
+// ... or into a picture of its own for world_turn's thread: CROSS_MARK_PX square, four floats a pixel; the first row
+// tells where the box lies (mark_hlsl.h, ps_patch). false: not done, or the box is larger than that
+enum { CROSS_MARK_PX = 416 };
+bool crossMarkPatch(ID3D11DeviceContext *c, ID3D11RenderTargetView *to);
 // On the monitor, a mission's first pictures held back (api.cpp). crossSheet: the HUD's picture (premultiplied; the
 // renderer lays it over the world) is a black sheet this dense and nothing else. crossDark: a finished picture of
 // w x h is made this much darker, 1 = black. false: the picture is as it was.

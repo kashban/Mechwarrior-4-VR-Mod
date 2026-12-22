@@ -473,6 +473,32 @@ static inline void mcMoveOut(McRects &q, const float *c, float kind) {
     mcAdd(q, c[0], c[1], c[2], c[3], kind);
 }
 
+// A point p before an eye (its axes: x right, y up, z back) in the eye's picture, whose edges are the tangents tan
+// (left, right, up, down): x, y, z, w for the rasterizer, which leaves out what lies behind the eye. Linear in p: a
+// plane's points lie between its corners', wherever these are. false: no view.
+static inline bool mcMarkPoint(const float *p, const float *tan, float *clip) {
+    const float w = -p[2], dx = tan[1] - tan[0], dy = tan[2] - tan[3];
+    if (!(dx > 0) || !(dy > 0)) return false;
+    clip[0] = (2 * p[0] - (tan[1] + tan[0]) * w) / dx;
+    clip[1] = (2 * p[1] - (tan[2] + tan[3]) * w) / dy;
+    clip[2] = 0.5f * w, clip[3] = w;
+    return true;
+}
+
+// The other way round: which pixel of the HUD picture (w x h) an eye's ray d meets. The picture stands D before the
+// reference, W wide and H high about straight ahead; R: the eye's axes in the reference's (3x3, row-major), o: the
+// eye's place there. rows (3 of 4): the pixel is rows0 * d over rows2 * d, rows1 * d over rows2 * d; where rows2 * d
+// is not below 0 the ray does not go there.
+static inline void mcMarkRows(const float *R, const float *o, float D, float W, float H, float w, float h, float *rows) {
+    const float far_ = -D - o[2];
+    rows[3] = rows[7] = rows[11] = 0;
+    for (int i = 0; i < 3; ++i) {
+        rows[i] = w * ((0.5f + o[0] / W) * R[6 + i] + far_ / W * R[i]);
+        rows[4 + i] = h * ((0.5f - o[1] / H) * R[6 + i] - far_ / H * R[3 + i]);
+        rows[8 + i] = R[6 + i];
+    }
+}
+
 // a monitor's part r (u0 v0 u1 v1) of the HUD image: if it reaches into the top strip (above v = T), its span
 // of u goes into iv, kept in rising order of u0
 static inline void mcTopSpan(float (*iv)[2], int &n, const float *r, float T) {

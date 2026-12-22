@@ -66,6 +66,11 @@ static ID3D11Query *s_tq[TURN_SETS]; // the game's device: the graphics card is 
 static ID3D11Fence *s_tfence, *s_tfenceOpen; // on the game's device; the same, opened on the thread's
 static ID3D11DeviceContext4 *s_tctx4;
 static UINT64 s_tfenceV;
+// the box on a target ([vr] mark_move, markDraw), a small picture of each set: on the game's device, opened on the thread's
+static ID3D11Texture2D *s_mkStage[TURN_SETS], *s_mkOpen[TURN_SETS];
+static ID3D11RenderTargetView *s_mkRtv[TURN_SETS];
+static unsigned s_mkBoxFrame = ~0u;  // the frame whose box is in one
+static float s_mkRows[2][12];        // for each eye: core.h, mcMarkRows
 
 static TurnChain *turnChainOf(XrSwapchain sc) {
     if (sc != XR_NULL_HANDLE)
@@ -1556,6 +1561,8 @@ struct TurnSet {
     double dtMs;     // the time between the two frames
     bool timed;      // ... is known for this frame
     bool moves;      // what moves in the pictures is told with its own way (mask.h, g_maskMv)
+    bool box;        // the box on a target is a picture of its own, laid over the eyes' pictures (markDraw)
+    float boxRows[2][12];
     LONGLONG t;      // when the game began the frame of this picture (perfNow)
     XrPosef ref;     // the reference pose the picture is turned about
     unsigned shown;  // display periods this picture has been handed over for
@@ -1769,7 +1776,10 @@ cbuffer C : register(b0) {
     float4 mo;         // what moves (mask.h, g_maskMv): x above 0.5: it is told; y: how many frames' ways it has
                        // gone on since the picture was drawn; z: the smaller copy to look near a place in;
                        // w: the smaller copy a moving thing's way is taken from
+    float4 h0, h1, h2; // the box on a target: the HUD picture's pixel a ray of the picture as drawn meets (core.h:
+                       // mcMarkRows); h2.w above 0.5: there is a picture of it
 };
+Texture2D<float4> bx : register(t3); // the box on a target (mark_hlsl.h, ps_patch)
 Texture2D mvt : register(t2); // what moves: xy its own way in a frame (parts of the picture, y down), w 1 - else 0
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
@@ -1862,7 +1872,8 @@ float2 back(float2 o, float a) {
     if (x.z > -0.01) return o;
     return saturate(float2((x.x / -x.z - tn.x) / (tn.y - tn.x), (x.y / -x.z - tn.z) / (tn.w - tn.z)));
 }
-float4 ps(V i) : SV_Target {
+void scene(V i, out float4 o) {
+    o = 0;
     float4 here = t.SampleLevel(sm, i.uv, 0);
     float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
     if (k.x > 0.5) { // the cockpit: where it is now
@@ -1887,9 +1898,9 @@ float4 ps(V i) : SV_Target {
             // (An arm was drawn here and has gone on: what it gave way to was never drawn. The world right
             // beside the arm stands in for it - with the arm's own picture left there, its edge stood twice.)
             if (mask(ua) > 0.95) uc = ua;
-            else if (arm) return float4(t.SampleLevel(sm, ua, 0).rgb, 1);
+            else if (arm) { o = float4(t.SampleLevel(sm, ua, 0).rgb, 1); return; }
         }
-        if (mask(uc) > 0.95) return float4(t.SampleLevel(sm, uc, 0).rgb, 1);
+        if (mask(uc) > 0.95) { o = float4(t.SampleLevel(sm, uc, 0).rgb, 1); return; }
     }
     float2 uv = world(i.uv);
     bool carried = false;
@@ -1931,7 +1942,7 @@ float4 ps(V i) : SV_Target {
         }
     }
     // (behind the cockpit nothing was drawn: where the turn would bring that up, the picture stays as it was)
-    if (k.x > 0.5 && mask(uv) > 0.95) return float4(here.rgb, 1);
+    if (k.x > 0.5 && mask(uv) > 0.95) { o = float4(here.rgb, 1); return; }
     // What has hardly gone from its place is taken pixel by pixel, the rest mixed from its neighbours. (The mech
     // the camera follows is nearly where it was drawn: mixed at every half pixel of a step it stood soft. But
     // not by whether a thing counts as moving: a mech that stands while the camera flies about it - a mission's
@@ -1951,7 +1962,36 @@ float4 ps(V i) : SV_Target {
         // stands for a moment -, by its share of the limit: white above 2/3, magenta above 1/3, cyan above 1/6)
         else if (mo.x > 0.5 && m.z > 0.167) c = lerp(c, m.z > 0.667 ? float3(1, 1, 1) : m.z > 0.333 ? float3(1, 0, 1) : float3(0, 1, 1), 0.5);
     }
-    return float4(c, 1);
+    o = float4(c, 1);
+}
+float3 linearOf(float3 c) { return lerp(pow(abs((c + 0.055) / 1.055), 2.4), c / 12.92, step(c, 0.04045)); }
+float3 codeOf(float3 c) { return lerp(1.055 * pow(abs(c), 1 / 2.4) - 0.055, c * 12.92, step(c, 0.0031308)); }
+// The box on a target lies over the picture in one piece, turned with the world alone: carried on pixel by pixel with
+// what is seen under it, it was torn as the mech walked - its edge before a tree near by went with the tree.
+float4 ps(V i) : SV_Target {
+    float4 c;
+    scene(i, c);
+    if (h2.w < 0.5) return c;
+    float4 at = bx.Load(int3(0, 0, 0));
+    if (at.z < 0.5) return c;
+    float3 d = float3(lerp(tn.x, tn.y, i.uv.x), lerp(tn.z, tn.w, i.uv.y), -1);
+    float3 r = float3(dot(m0.xyz, d), dot(m1.xyz, d), dot(m2.xyz, d));
+    float n = dot(h2.xyz, r);
+    if (n > -0.001) return c;
+    float2 p = float2(dot(h0.xyz, r), dot(h1.xyz, r)) / n - at.xy - 0.5;
+    uint w, h;
+    bx.GetDimensions(w, h);
+    if (any(p < -1) || p.x > w - 1.0 || p.y > h - 2.0) return c;
+    int2 q = int2(floor(p));
+    float2 f = p - q;
+    float4 b = 0;
+    for (int y = 0; y <= 1; ++y)
+        for (int x = 0; x <= 1; ++x) {
+            int2 k = q + int2(x, y);
+            if (all(k >= 0)) b += (x ? f.x : 1 - f.x) * (y ? f.y : 1 - f.y) * bx.Load(int3(k + int2(0, 1), 0));
+        }
+    if (b.a < 0.002) return c;
+    return float4(codeOf(linearOf(b.rgb) + linearOf(c.rgb) * (1 - saturate(b.a))), 1); // (as the runtime blends a layer)
 }
 )HLSL";
 static ID3D11VertexShader *s_tdVS;
@@ -1996,7 +2036,7 @@ static bool turnDrawMake() {
     rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE;
     D3D11_DEPTH_STENCIL_DESC dd = {};
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 192, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 240, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return SUCCEEDED(s_tdDev->CreateSamplerState(&sd, &s_tdSm)) &&
            SUCCEEDED(s_tdDev->CreateRasterizerState(&rd, &s_tdRaster)) &&
@@ -2115,7 +2155,7 @@ static void turnRows(const XrPosef &pose, const XrPosef &ref, const float *dq, f
 // drawn, in the reference's axes and the world's units (nullptr: none); pose: the eye's, as the picture was drawn
 static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &fov, const XrPosef &ref,
                      const float *dq, bool mask, const float *dqc, const float *way, const float *arm,
-                     ID3D11ShaderResourceView *moveSrv, float moveF) {
+                     ID3D11ShaderResourceView *moveSrv, float moveF, const float *box) {
     if (s_tdState == 0) {
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the thread draws the turned picture itself"
@@ -2126,6 +2166,8 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     if (!src) return false;
     ID3D11ShaderResourceView *zsrc = mask && c.zopen[set] ? (ID3D11ShaderResourceView *)turnView(c.zopen[set], false) : nullptr;
     if (!zsrc) mask = false;
+    ID3D11ShaderResourceView *bsrc =
+        box && s_mkOpen[set] ? (ID3D11ShaderResourceView *)turnView(s_mkOpen[set], false) : nullptr;
     uint32_t idx = 0;
     XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
     XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
@@ -2136,7 +2178,8 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
     ID3D11RenderTargetView *rt = idx < c.real.size() ? (ID3D11RenderTargetView *)turnView(c.real[idx], true) : nullptr;
     D3D11_MAPPED_SUBRESOURCE m;
     if (rt && SUCCEEDED(s_tdCtx->Map(s_tdCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
-        float v[48] = {};
+        float v[60] = {};
+        if (bsrc) memcpy(v + 48, box, 12 * sizeof(float)), v[59] = 1; // (box: core.h, mcMarkRows)
         if (!mask) moveSrv = nullptr;
         // (the copy a sixteenth as large: what moves within some 30 pixels of the picture)
         if (moveSrv) v[44] = 1, v[45] = moveF, v[46] = 4, v[47] = s_tMoveShow ? 1.0f : 0.0f;
@@ -2171,6 +2214,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->PSSetShaderResources(0, 1, &src);
         s_tdCtx->PSSetShaderResources(1, 1, &zsrc);
         s_tdCtx->PSSetShaderResources(2, 1, &moveSrv);
+        s_tdCtx->PSSetShaderResources(3, 1, &bsrc);
         s_tdCtx->PSSetSamplers(0, 1, &s_tdSm);
         s_tdCtx->PSSetConstantBuffers(0, 1, &s_tdCB);
         s_tdCtx->Draw(3, 0);
@@ -2180,6 +2224,7 @@ static bool turnDraw(TurnChain &c, int set, const XrPosef &pose, const XrFovf &f
         s_tdCtx->PSSetShaderResources(0, 1, &noSrv);
         s_tdCtx->PSSetShaderResources(1, 1, &noSrv);
         s_tdCtx->PSSetShaderResources(2, 1, &noSrv);
+        s_tdCtx->PSSetShaderResources(3, 1, &noSrv);
     } else if (idx < c.real.size()) {
         s_tdCtx->CopyResource(c.real[idx], c.open[set]);
     }
@@ -2287,7 +2332,7 @@ static DWORD WINAPI turnThread(void *) {
             }
             // the eyes' images: anew whenever what they show changes - a new picture of the game's, or its turn
             static bool wasTurned;
-            const bool draw = (deg > 0 || swayNow || walkNow || armNow || moveNow) && s.hasProj;
+            const bool draw = (deg > 0 || swayNow || walkNow || armNow || moveNow || s.box) && s.hasProj;
             if (moveNow) ++s_turnStats.moved;
             if (eyeNew || draw || wasTurned)
                 for (int e = 0; e < 2; ++e) {
@@ -2296,7 +2341,8 @@ static DWORD WINAPI turnThread(void *) {
                     if (!(draw && turnDraw(*c, c->last, s.pose[e], s.pv[e].fov, s.ref, dq, s.cockpit,
                                            swayNow ? dqc : nullptr, walkNow ? way : nullptr,
                                            armNow ? armWay[e] : nullptr,
-                                           moveNow ? turnMoveLoad(e, *c, c->last, s.frame) : nullptr, moveF)))
+                                           moveNow ? turnMoveLoad(e, *c, c->last, s.frame) : nullptr, moveF,
+                                           s.box ? s.boxRows[e] : nullptr)))
                         turnCommit(*c, c->last);
                 }
             wasTurned = draw;
@@ -2467,7 +2513,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     fr->done = false;
     TurnSet &s = fr->set;
     uint32_t nq = 0;
-    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0, s.timed = false, s.moves = false;
+    s.nl = 0, s.hasProj = false, s.turn = false, s.walk = false, s.shown = 0, s.timed = false, s.moves = false, s.box = false;
     for (uint32_t i = 0; i < nl; ++i) {
         if (layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION && !s.hasProj) {
             s.proj = *(const XrCompositionLayerProjection *)layers[i];
@@ -2524,6 +2570,8 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
     s.cockpit = turnable && s.hasProj && g_maskOn && g_maskFrame[0] == g_frame && g_maskFrame[1] == g_frame &&
                 s_tmaskIn[0] && s_tmaskIn[1];
     s.moves = s.cockpit && s_tmoveIn[0] && s_tmoveIn[1];
+    s.box = s.hasProj && s_mkBoxFrame == g_frame;
+    if (s.box) memcpy(s.boxRows, s_mkRows, sizeof s.boxRows);
     // The arms' swing (arms.cpp): how far they went since the frame before, and along which way in each eye's
     // axes - the shapes' forward axis as mw5.cpp drew them (view space has z forward, the runtime's axes z back).
     static unsigned armFrame = ~0u;
@@ -3705,6 +3753,7 @@ static ID3D11Texture2D *vrApiMenuOnly(ID3D11DeviceContext *ctx, ID3D11Texture2D 
     return srcSrv && crossMenu(ctx, srcSrv, keptSrv, menu, d.Width, d.Height) ? menu : src;
 }
 
+static void markOut(ID3D11DeviceContext *ctx, ID3D11Texture2D *image);
 static bool vrApiPut(ApiScreen &s, ID3D11DeviceContext *ctx, ID3D11Texture2D *src, const char *what, int hud = 0) {
     D3D11_TEXTURE2D_DESC d;
     src->GetDesc(&d);
@@ -3738,6 +3787,7 @@ static bool vrApiPut(ApiScreen &s, ID3D11DeviceContext *ctx, ID3D11Texture2D *sr
     const bool ok = XR_SUCCEEDED(vrWaitImage(s.sc, &wi));
     if (ok) ctx->CopySubresourceRegion(s.img[idx].texture, 0, 0, 0, 0, src, 0, nullptr);
     if (hud) g_crossShown = ok && hud == 2 && vrCrossImage(ctx, s.img[idx].texture, src, s.w, s.h);
+    if (ok && hud) markOut(ctx, s.img[idx].texture);
     if (hud) g_apiHoldPatch = false;
     if (ok && hud && g_apiHoldA > 0 && s.w > HOLD_PX && s.h > HOLD_PX) { // (the black sheet's pixels, as vrOnPresent)
         uint32_t px[HOLD_PX * HOLD_PX];
@@ -3813,6 +3863,109 @@ static void vrHudParts(const float (*cam)[4], int nCam, McRects &rects, GlassIte
     // mark's part, shown higher, took a piece out of the page's lower end)
     if (g_helpOn) h.twistDv = 0, h.wide[0] = h.wide[1] = 0;
     mcHudRects(h, rects, shown);
+}
+
+// ---- [vr] mark_move: the box on a target goes with the world ----
+// With world_turn the eyes' pictures are carried on between the game's frames and the HUD's layers stand. The
+// cross-hair belongs there; the box on the target does not: as the mech turned, the target slid on under it and the
+// box jumped after it with the game's next frame. (The renderer does not name it among the HUD's parts, and a layer
+// of its own would need a new image every display period - Virtual Desktop takes a layer's pose only with one.) So
+// the box is taken out of the HUD's image and handed to the thread as a small picture of its own: that lays it over the
+// eyes' pictures, where its layer would show it, turned as far as the world is. (Drawn into the eyes' pictures before
+// that, it was torn: those are carried on by each pixel's distance, and its edge before a tree near by went with the
+// tree.) A picture for a video or a file has it drawn in - the thread's work is not in those.
+static unsigned s_markFrame = ~0u; // the frame whose box is shown by the eyes' pictures
+static bool markPatch(ID3D11DeviceContext *ctx) {
+    static bool failed;
+    if (failed || s_tdState != 1 || !s_tdDev || s_tset < 0 || s_tset >= TURN_SETS) return false;
+    if (!s_mkRtv[s_tset]) {
+        D3D11_TEXTURE2D_DESC d = {};
+        d.Width = d.Height = CROSS_MARK_PX, d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT, d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        IDXGIResource *res = nullptr;
+        HANDLE h = nullptr;
+        ID3D11Texture2D *&own = s_mkStage[s_tset];
+        const bool ok = SUCCEEDED(g_dev->CreateTexture2D(&d, nullptr, &own)) && own &&
+                        SUCCEEDED(own->QueryInterface(__uuidof(IDXGIResource), (void **)&res)) && res &&
+                        SUCCEEDED(res->GetSharedHandle(&h)) && h &&
+                        SUCCEEDED(s_tdDev->OpenSharedResource(h, __uuidof(ID3D11Texture2D), (void **)&s_mkOpen[s_tset])) &&
+                        SUCCEEDED(g_dev->CreateRenderTargetView(own, nullptr, &s_mkRtv[s_tset]));
+        if (res) res->Release();
+        if (!ok) {
+            failed = true;
+            logf("hud: no shared picture for the box on a target - it is drawn into the eyes' pictures");
+            return false;
+        }
+    }
+    return crossMarkPatch(ctx, s_mkRtv[s_tset]);
+}
+static bool vrCrossWanted(const ApiEnd &end) {
+    // Not under a paused battle's menu, not with a small camera's window in the part, not while the page of keys is up.
+    if (end.paused || g_helpOn || !g_vr.tracking || !g_vr.hudLayer || end.hold > 0) return false;
+    for (int c = 0; c < end.nCam; ++c)
+        if (mcMeet(g_vr.cross, end.cam[c][0], end.cam[c][1], end.cam[c][2], end.cam[c][3])) return false;
+    return true;
+}
+// Into the eyes' pictures, while these are held. Only from the mech's seat; with a glance of the game's it stays in
+// the HUD's parts, which are turned for it (vrApiHud).
+// into: this frame's pictures go into a file as well (a shot, a video)
+static void markDraw(ID3D11DeviceContext *ctx, ID3D11Texture2D *hud, const ApiEnd &end, bool into) {
+    static int want = -1;
+    if (want < 0) want = GetPrivateProfileIntW(L"vr", L"mark_move", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    if (!want || !s_turnOn || !hud || !vrCrossWanted(end) || g_fadeA > 0 || !g_apiWanted || !g_vr.haveRef ||
+        !(end.p00 > 0 && end.p11 > 0) || !g_mechSeated || g_mechSeat.outside || apiGlanceTaken() != 0)
+        return;
+    // the HUD picture's corners, where vrApiHud has the far parts
+    const float D = g_vr.hudDistance > 0.1f ? g_vr.hudDistance : 200.0f, W = 2 * D / end.p00, H = 2 * D / end.p11;
+    bool ok = crossMarkFind(ctx, hud);
+    const bool own = ok && !into && markPatch(ctx);
+    D3D11_TEXTURE2D_DESC hd;
+    hud->GetDesc(&hd);
+    for (int e = 0; own && e < 2; ++e) {
+        const XrQuaternionf in = qconj(g_vr.ref.orientation), q = qmul(in, g_apiPose[e].orientation);
+        const XrVector3f x = qrot(q, {1, 0, 0}), y = qrot(q, {0, 1, 0}), z = qrot(q, {0, 0, 1}),
+                         o = qrot(in, XrVector3f{g_apiPose[e].position.x - g_vr.ref.position.x,
+                                                 g_apiPose[e].position.y - g_vr.ref.position.y,
+                                                 g_apiPose[e].position.z - g_vr.ref.position.z});
+        const float R[9] = {x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z}, from[3] = {o.x, o.y, o.z};
+        mcMarkRows(R, from, D, W, H, (float)hd.Width, (float)hd.Height, s_mkRows[e]);
+    }
+    if (own) s_mkBoxFrame = g_frame;
+    for (int e = 0; ok && !own && e < 2; ++e) {
+        const XrFovf &f = g_apiFov[e];
+        const float tn[4] = {tanf(f.angleLeft), tanf(f.angleRight), tanf(f.angleUp), tanf(f.angleDown)};
+        const XrQuaternionf back = qconj(g_apiPose[e].orientation);
+        float at[3][4];
+        for (int j = 0; ok && j < 3; ++j) {
+            const XrVector3f w = qrot(g_vr.ref.orientation,
+                                      XrVector3f{j == 1 ? 0.5f * W : -0.5f * W, j == 2 ? -0.5f * H : 0.5f * H, -D});
+            const XrVector3f v = qrot(back, XrVector3f{g_vr.ref.position.x + w.x - g_apiPose[e].position.x,
+                                                       g_vr.ref.position.y + w.y - g_apiPose[e].position.y,
+                                                       g_vr.ref.position.z + w.z - g_apiPose[e].position.z});
+            const float p[3] = {v.x, v.y, v.z};
+            ok = mcMarkPoint(p, tn, at[j]);
+        }
+        ok = ok && crossMarkDraw(ctx, g_apiTex[e], at);
+    }
+    if (ok) s_markFrame = g_frame;
+    static int told = -1;
+    if (told != (int)ok) {
+        told = ok;
+        logf(ok ? "hud: frame %u: the box on a target goes on with the world"
+                : "hud: frame %u: the box on a target could not be taken out of the HUD - it stays there",
+             g_frame);
+    }
+}
+// ... and out of the HUD layer's image (the cross-hair's part has been taken out of it already)
+static void markOut(ID3D11DeviceContext *ctx, ID3D11Texture2D *image) {
+    if (s_markFrame != g_frame) return;
+    float part[4] = {};
+    if (g_crossShown) {
+        part[0] = (float)g_crossX, part[1] = (float)g_crossY;
+        part[2] = (float)(g_crossX + g_crossW), part[3] = (float)(g_crossY + g_crossH);
+    }
+    crossMarkOut(ctx, image, part);
 }
 
 // [vr] enabled=2, on the monitor: a paused battle's menu. The renderer's picture (into) holds the menu over the HUD
@@ -4263,6 +4416,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // its first picture is made then - the smoothing's targets here, the HUD's screen and the turned picture's
     // shaders below. Made in the first picture shown, the picture stood for a moment right after it came up.)
     for (int e = 0; drawn && !insetOn() && e < 2; ++e) aaApply(ctx, g_apiTex[e]); // (else: inset.cpp)
+    const bool rec = g_apiBegun && recBegin();
+    if (drawn && !end.dark) markDraw(ctx, hud, end, rec || shotDue());
     if (drawn && end.dark && s_turnOn && s_tdDev && s_tdState == 0) { // (under the thread's lock, as the thread)
         s_tdState = turnDrawMake() ? 1 : -1;
         logf(s_tdState == 1 ? "vr: world_turn - the turned picture's shaders are made while the picture is held back"
@@ -4274,7 +4429,6 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                   drawn ? "both eyes, the renderer's own" : end.flatR ? "both eyes, a menu in depth" : "one flat picture");
     // This frame's picture goes into the video (rec.cpp): the eyes' images are copied while they are still held -
     // once released they are the runtime's.
-    const bool rec = g_apiBegun && recBegin();
     for (int e = 0; rec && drawn && !end.dark && e < 2; ++e) recImage(g_vr.sc[e], ctx, g_apiTex[e], false);
     // ([vr] layers_in_eyes: the eyes' images stay held until the frame's screens are drawn into them, below)
     static int mergeWant = -1;
@@ -4330,12 +4484,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
         if (end.hud && end.p00 > 0 && end.p11 > 0 && g_apiWanted && g_vr.haveRef) {
             // The cross-hair is taken out of the HUD's picture by its colour and shown smaller about its own middle;
             // a target's mark stays in the picture, at its size, on its target. (The cross-hair's part shrunk as a
-            // whole took the mark with it: near the cross-hair the mark wandered off its target.) Not under a
-            // paused battle's menu, not with a small camera's window in the part, not while the page of keys is up.
-            bool cross = !end.paused && !g_helpOn && g_vr.tracking && g_vr.hudLayer && !(end.hold > 0);
-            const float *cr = g_vr.cross;
-            for (int c = 0; c < end.nCam; ++c)
-                if (mcMeet(cr, end.cam[c][0], end.cam[c][1], end.cam[c][2], end.cam[c][3])) cross = false;
+            // whole took the mark with it: near the cross-hair the mark wandered off its target.)
+            const bool cross = vrCrossWanted(end);
             if (vrApiPut(g_apiHudSc, ctx, hud, "the HUD", cross ? 2 : 1)) {
                 fadeProbe(ctx, end.hud);
                 wideProbe(ctx, end.hud);

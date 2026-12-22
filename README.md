@@ -221,7 +221,8 @@ the headset shows, edges would double as the mech turns: the mod carries the pic
 stays
 ([how it works and what it costs](docs/PERFORMANCE.md#below-the-headsets-rate-the-picture-carried-on-world_turn)).
 Other mechs, vehicles and helicopters are carried on by their own way too (`world_move=1`, the default, with
-MW4Engine DX11 v1.0.8's interface; 0 turns it off).
+MW4Engine DX11 v1.0.8's interface; 0 turns it off), and so is the box that marks a target (`mark_move=1`, the
+default).
 If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
 
 Short freezes over WiFi are mostly the network; a cable to the PC cured them in our test.

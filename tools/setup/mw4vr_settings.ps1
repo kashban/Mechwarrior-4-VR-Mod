@@ -74,6 +74,7 @@ General|help_pause|Help page pauses the game|A|check|The game waits while the he
 General|help_clock|Pause hidden from the game|A|check|The game does not notice the time the help page was up.
 Troubleshooting|world_turn|Smooth turning|A|choice|Keeps the picture smooth when the game is slower than the headset. Switch it off only if the headset shows no picture or a worse one. Needs a restart.
 Troubleshooting|world_move|Smooth moving things|A|choice|Carries on mechs and vehicles that move, too. Switch it off only if they look wrong. Needs a restart.
+Troubleshooting|mark_move|Smooth target box|A|check|The box on a target goes on with the target. Switch it off only if it looks wrong. Needs a restart.
 Troubleshooting|debug|level|Full log|A|check|Writes everything into mw4vr.log and more files beside it. For reporting faults.
 '@ -split '\r?\n' | Where-Object { $_.Trim() })
 # keys with a few values to choose from: value -> what it means

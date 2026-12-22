@@ -299,6 +299,55 @@ static void testMoveOut() {
     CHECK(same(q, ring, 5));
 }
 
+// where a point of the HUD's plane lies in an eye's picture
+static void testMark() {
+    g_test = "mark";
+    const float tan[4] = {-1.5f, 0.5f, 0.8f, -1.2f}; // left, right, up, down
+    float c[4];
+    const float mid[3] = {-0.5f * 4, -0.2f * 4, -4}; // the view's middle, 4 m ahead
+    CHECK(mcMarkPoint(mid, tan, c));
+    NEAR(c[0], 0), NEAR(c[1], 0), NEAR(c[2], 2), NEAR(c[3], 4);
+    const float corner[3] = {0.5f * 4, 0.8f * 4, -4}, other[3] = {-1.5f * 2, -1.2f * 2, -2};
+    CHECK(mcMarkPoint(corner, tan, c)); // right, up
+    NEAR(c[0], 4), NEAR(c[1], 4);
+    CHECK(mcMarkPoint(other, tan, c)); // left, down
+    NEAR(c[0], -2), NEAR(c[1], -2), NEAR(c[2], 1), NEAR(c[3], 2);
+    const float ahead[3] = {0, 0, -1}; // (straight ahead is not the middle of a view wider to one side)
+    CHECK(mcMarkPoint(ahead, tan, c));
+    NEAR(c[0], 0.5f), NEAR(c[1], 0.2f);
+    const float behind[3] = {1, 0, 2}; // (behind the eye: told by w, for the rasterizer)
+    CHECK(mcMarkPoint(behind, tan, c));
+    NEAR(c[0], 0), NEAR(c[1], -0.4f), NEAR(c[2], -1), NEAR(c[3], -2);
+    // no view: false, and nothing written
+    c[0] = c[1] = c[2] = c[3] = 9;
+    const float flat[4] = {0.5f, 0.5f, 0.8f, -1.2f}, low[4] = {-1.5f, 0.5f, -1.2f, -1.2f};
+    CHECK(!mcMarkPoint(ahead, flat, c) && !mcMarkPoint(ahead, low, c));
+    CHECK(c[0] == 9 && c[1] == 9 && c[2] == 9 && c[3] == 9);
+    const float narrow[4] = {-0.25f, 0.25f, 0.5f, 0.25f}; // (a view less than a tangent of 1 wide and high)
+    const float up[3] = {0.25f, 0.5f, -1};
+    CHECK(mcMarkPoint(up, narrow, c));
+    NEAR(c[0], 1), NEAR(c[1], 1);
+
+    // the pixel a ray meets: for an eye turned by 30 degrees about the upright axis and 10 about its own across,
+    // away from the reference - the ray to a known pixel's place leads back to that pixel
+    const float s1 = 0.5f, c1 = 0.8660254f, s2 = 0.1736482f, c2 = 0.9848078f;
+    const float R[9] = {c1, s1 * s2, s1 * c2, 0, c2, -s2, -s1, c1 * s2, c1 * c2}, o[3] = {0.3f, -0.2f, 0.7f};
+    const float D = 50, W = 120, H = 100, w = 4266, h = 3200;
+    float rows[12];
+    for (float &r : rows) r = 9;
+    mcMarkRows(R, o, D, W, H, w, h, rows);
+    CHECK(rows[3] == 0 && rows[7] == 0 && rows[11] == 0);
+    const float px[4][2] = {{2133, 1600}, {100, 3000}, {3000, 250}, {1000, 1000}};
+    for (const auto &q : px) {
+        const float to[3] = {W * (q[0] / w - 0.5f) - o[0], H * (0.5f - q[1] / h) - o[1], -D - o[2]};
+        float d[3]; // in the eye's axes, of any length
+        for (int i = 0; i < 3; ++i) d[i] = 0.1f * (R[i] * to[0] + R[3 + i] * to[1] + R[6 + i] * to[2]);
+        const float n = mcDot3(rows + 8, d);
+        CHECK(n < 0);
+        CHECK(nearly(mcDot3(rows, d) / n, q[0], 0.02f) && nearly(mcDot3(rows + 4, d) / n, q[1], 0.02f));
+    }
+}
+
 static void testSpans() {
     g_test = "spans";
     float iv[MC_SPANS + 1][2] = {};
@@ -3370,7 +3419,7 @@ int main() {
     testMul34(), testViewAxis();
     testFrustum(), testFrustumSameView(), testFrustumTangent(), testFrustumNear(), testFrustumLayout();
     testWide();
-    testAdd(), testMeet(), testAddCut(), testMoveOut(), testSpans(), testLeftAlt(), testRightAlt();
+    testAdd(), testMeet(), testAddCut(), testMoveOut(), testMark(), testSpans(), testLeftAlt(), testRightAlt();
     testHudPlain(), testHudZoom(), testHudZoomEdges(), testHudScreens(), testHudScreensZoom();
     testSeat();
     testSheet();
