@@ -12,7 +12,7 @@
 
 #include "mod.h"
 
-bool g_apiMode, g_apiPaused, g_apiMenu;
+bool g_apiMode, g_apiPaused, g_apiMenu, g_apiScreenUp;
 bool g_flat;
 // On the monitor the HUD is drawn into a picture of ours, as for the headset: the cockpit's monitors show their
 // parts of it. Without eyes the renderer still lays its own picture of the HUD over the game's (found by trial:
@@ -439,11 +439,13 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
     const bool battle = (stereo || g_flat) && (info->screen == MW4_BATTLE || info->screen == MW4_PAUSED);
     // A screen opened from the paused battle's menu (the options) comes as the HUD's picture too, in a shape of its
     // own; the test's record tells it from the menu by that.
+    // (On the monitor, [vr] enabled=2, a battle's picture is one picture: it is told the same way there.)
     static UINT battleW, battleH;
-    if (stereo && info->screen == MW4_BATTLE && g_apiHudNow) battleW = g_hudW, battleH = g_hudH;
-    const bool paused = stereo && info->screen == MW4_PAUSED;
+    const bool whole = stereo || g_flat;
+    if (whole && info->screen == MW4_BATTLE && g_apiHudNow) battleW = g_hudW, battleH = g_hudH;
+    const bool paused = whole && info->screen == MW4_PAUSED;
     const bool screenUp = paused && g_apiHudNow && battleW && (g_hudW != battleW || g_hudH != battleH);
-    g_apiPaused = paused && !screenUp;
+    g_apiPaused = paused && !screenUp, g_apiScreenUp = screenUp;
     // (what the test's clock goes by.) Seen from outside: the host tells that no cockpit shape of the player's was
     // in the view.
     {
