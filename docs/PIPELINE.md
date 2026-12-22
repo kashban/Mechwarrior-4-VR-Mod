@@ -24,7 +24,7 @@ Five workflows on GitHub Actions (`.github/workflows`). What a workflow checks, 
 | Nothing of MechWarrior 5 or its mods, no large file, no private data - in the files and in all of history | CI | `python tools/ci/guard.py --history` |
 | The package holds nothing of MechWarrior 5 | CI, Release | `tools\package.ps1` |
 | No secrets in the code or its history (gitleaks) | CI | `gitleaks git --redact .` |
-| No known vulnerabilities in the converter's libraries (pip-audit) | CI | `pip-audit -r requirements.txt` |
+| No known vulnerabilities in the converter's libraries (pip-audit) | CI | `pip-audit -r requirements.txt` (one advisory left out by its number since 2026-12-22, see the step in `ci.yml`) |
 | SAST (Semgrep: Python, the workflows) | CI | `semgrep scan --error --config p/python --config p/security-audit --config p/github-actions tools tests docs .github` |
 | The DLLs' hardening (BinSkim, pinned and checksum-verified) | CI, Release | `tools\securityinskim.bat` - an error fails; warnings are listed |
 | The scripts (bandit: Python; PSScriptAnalyzer: PowerShell) | CI | `tools\security\scripts.ps1` - bandit's medium or high findings fail |
