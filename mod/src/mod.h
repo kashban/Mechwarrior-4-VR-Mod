@@ -22,6 +22,11 @@
 #include "rec.h"
 #include "api.h"
 #include "aa.h"
+#include "inset.h"
+#include "between.h"
+#include "acm.h"
+#include "water.h"
+#include "fast.h"
 #include "arms.h"
 #include "mw5.h"
 #include "draws.h"
@@ -30,5 +35,6 @@
 #include "mask.h"
 #include "lab.h"
 #include "main.h"
+#include "pad.h"
 
 #endif // MW4VR_MOD_H

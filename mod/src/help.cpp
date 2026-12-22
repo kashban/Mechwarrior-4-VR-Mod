@@ -37,6 +37,7 @@ static const HelpLine g_helpText[] = {
     {L"      PgUp / PgDn", L"larger / smaller"},
     {L"      Ins / Del", L"farther / nearer"},
     {L"      0", L"hide it"},
+    {L"      1 again", L"the radar on a monitor: its heat and coolant, again its speed - parts of their own"},
     {L"Ctrl+Alt+Shift+8", L"all parts together (no cockpit of ours): then the same keys"},
     {L"Ctrl+Alt+7", L"all parts back to their automatic places"},
     {nullptr, L"MechWarrior 5 cockpits"},
@@ -51,6 +52,7 @@ static const HelpLine g_helpText[] = {
     {L"      on a monitor", L"arrows move what it shows, PgUp / PgDn nearer / more, Ins / Del longer / shorter"},
     {L"      on a monitor", L"Home / End turn the picture left / right (a monitor that hangs askew)"},
     {nullptr, L"Other"},
+    {L"the game's glance keys", L"the arm of that side turns out and aims there - in the headset look there yourself"},
     {L"Ctrl+F2", L"calm leaves and grass on / off (with Shift: smooth edges)"},
     {L"Ctrl+F3 / F4", L"the calmed picture less / more sharpened (with Shift: softer / crisper)"},
     {L"Ctrl+F12", L"a picture of both eyes into mw4vr_shots"},
@@ -170,6 +172,7 @@ typedef BOOL(WINAPI *HelpPFN_Qpc)(LARGE_INTEGER *);
 typedef DWORD(WINAPI *HelpPFN_Ms)(void);
 static HelpPFN_Qpc g_helpQpc;
 static HelpPFN_Ms g_helpTgt, g_helpGtc;
+static bool g_helpHost;         // the renderer's interface slows the game's time: no clock of ours is in between
 volatile LONGLONG g_helpOffQpc; // what the page's time adds up to, in the counter's units
 volatile DWORD g_helpOffMs;     // and in milliseconds
 // The game's clocks alone are behind by this as well (helpSlow: its time nearly stands still while the page is up
@@ -244,6 +247,11 @@ void helpClocks() {
     g_helpClock = g_helpPause && GetPrivateProfileIntW(L"vr", L"help_clock", 1, ini.c_str()) != 0;
     g_helpSize = min(96, max(30, (int)GetPrivateProfileIntW(L"vr", L"help_size", 60, ini.c_str())));
     if (!g_helpClock) return;
+    if (apiGameTimeKnown()) {
+        g_helpHost = true;
+        logf("help: the renderer slows the game's own time while the keys' page is up - no clock is wrapped");
+        return;
+    }
     HMODULE k32 = GetModuleHandleW(L"kernel32.dll"), mm = GetModuleHandleW(L"winmm.dll");
     g_helpQpc = k32 ? (HelpPFN_Qpc)GetProcAddress(k32, "QueryPerformanceCounter") : nullptr;
     g_helpGtc = k32 ? (HelpPFN_Ms)GetProcAddress(k32, "GetTickCount") : nullptr;
@@ -293,6 +301,15 @@ void helpSlow(bool on) {
     static bool was;
     static LONGLONG q0, w0; // the real counter and the wrapped one when the page came up
     static DWORD g0, gw0, t0, tw0;
+    if (g_helpHost) { // (the renderer's interface has the game's time itself: the same twentieth, asked of it)
+        if (on != was) {
+            const bool ok = apiGameTime(on ? 0.05f : 1.0f);
+            logf("help: the keys' page is %s - the game's time %s%s", on ? "up" : "closed",
+                 on ? "runs at a twentieth of its speed" : "runs on", ok ? "" : " (THE RENDERER DID NOT TAKE THAT)");
+        }
+        was = on;
+        return;
+    }
     if (!g_helpClock || !g_helpQpc || !g_helpGtc) return;
     LARGE_INTEGER q;
     g_helpQpc(&q);

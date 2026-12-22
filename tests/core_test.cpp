@@ -830,6 +830,299 @@ static void testGlassScale() {
     CHECK(mcEyeSide(1000, -1, -0.5f) == 500);        // never less than half
     CHECK(mcEyeSide(1000, -1, 0) == 500);
     CHECK(mcEyeSide(1000, -4, -1) == 500);
+    unsigned px = 1000;
+    CHECK(mcInsetWhole(&px, 0.4f) == 2500 && px == 1000);
+    px = 1001;
+    CHECK(mcInsetWhole(&px, 0.5f) == 2002 && px == 1001);
+    px = 998;
+    CHECK(mcInsetWhole(&px, 0.3f) == 3326 && px == 998); // 3326.7: even
+    px = 2048;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // as large as may be
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // too large: the middle gets smaller
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.3f) == 4096 && px == 1228); // 1228.8: even
+    CHECK(mcInsetAt(-1, 1, 1000, 2500) == 750);           // the same to both sides
+    CHECK(mcInsetAt(-1.5f, 0.5f, 1000, 2500) == 1375);    // straight ahead lies at 1875
+    CHECK(mcInsetAt(-0.5f, 1.5f, 1000, 2500) == 125);
+    CHECK(mcInsetAt(-1, 1, 1001, 2500) == 750);           // 749.5: the nearest pixel
+    CHECK(mcInsetAt(-0.2f, 1.8f, 1000, 2500) == 0);       // not over the edge
+    CHECK(mcInsetAt(-1.8f, 0.2f, 1000, 2500) == 1500);
+    CHECK(mcInsetAt(-1, 1, 2500, 2500) == 0);             // nothing but the middle
+    CHECK(mcInsetAt(1, -1, 1000, 2500) == 0);             // no view told
+    px = 1229;
+    CHECK(mcInsetWhole(&px, 0.3f) == 4096 && px == 1229); // 4096 itself: the middle stays as it is
+    px = 2049;
+    CHECK(mcInsetWhole(&px, 0.5f) == 4096 && px == 2048); // 4098: one step too large
+    px = 3000;
+    CHECK(mcInsetWhole(&px, 0.6f) == 4096 && px == 2456); // 2457.6 of the 4096: even
+    CHECK(mcInsetAt(-1, -1, 1000, 2500) == 0);            // no view told: none wide
+    CHECK(mcInsetAt(-0.08f, 0.92f, 0, 10) == 1);          // 0.8: the nearest pixel, not the edge
+    CHECK(mcInsetAt(-1, 0, 0, 33554433) == 33554433);     // at the edge exactly: the edge, where a float is too coarse
+    { // the middle's size after the graphics chip's load: 36 pictures a second wanted
+        const float want = 1000.0f / 36;
+        auto run = [&](McInsetAuto &a, float ms, float gpu, float seconds) {
+            int changes = 0;
+            for (float t = 0; t < seconds * 1000; t += ms) changes += mcInsetPace(a, ms, gpu, want);
+            return changes;
+        };
+        CHECK(mcInsetScale(0) == 1 && mcInsetScale(3) == 0.5f && mcInsetScale(-1) == 1 && mcInsetScale(9) == 0.5f);
+        McInsetAuto a;
+        CHECK(run(a, 27, 8, 20) == 0 && a.step == 0);  // it keeps to it
+        CHECK(run(a, 40, 0.5f, 20) == 0);              // slow, but not by the chip
+        CHECK(run(a, 36, 10, 1.5f) == 0);              // a second is not enough
+        CHECK(run(a, 36, 10, 1) == 1 && a.step == 1);  // two are
+        CHECK(run(a, 29, 6, 30) == 0 && a.step == 1);  // neither slow nor room
+        CHECK(run(a, 25, 6, 30) == 0 && a.step == 1);  // 25 ms x 1.56 would be over
+        CHECK(run(a, 25, 1, 3.5f) == 0);               // no wait for the chip: after four seconds
+        CHECK(run(a, 25, 1, 1) == 1 && a.step == 0);
+        CHECK(run(a, 44, 20, 2.5f) == 1 && a.step == 2); // far over: two steps at once
+        CHECK(a.pause == 10 && a.hold > 9);            // ... and taken back soon: the next attempt comes later
+        CHECK(run(a, 16, 5, 9) == 0);                  // (16 ms x 1.56 fits)
+        CHECK(run(a, 16, 5, 3) == 1 && a.step == 1);
+        McInsetAuto b;
+        CHECK(run(b, 80, 60, 60) == 2 && b.step == 3); // no further than the last step
+        CHECK(!mcInsetPace(b, 5000, 4000, want) && !mcInsetPace(b, 0, 0, want) && b.ms < 1000); // a jerk tells nothing
+        CHECK(!mcInsetPace(b, 30, 10, 0));
+        CHECK(mcInsetLast(50) == 3 && mcInsetLast(64) == 2 && mcInsetLast(65) == 1 && mcInsetLast(80) == 1);
+        CHECK(mcInsetLast(0) == 3 && mcInsetLast(100) == 0 && mcInsetLast(200) == 0);
+        McInsetAuto c;
+        c.last = mcInsetLast(80);
+        CHECK(run(c, 80, 60, 60) == 1 && c.step == 1); // ... than the one allowed, however slow
+        CHECK(run(c, 25, 1, 100) == 1 && c.step == 0);
+        c.last = 0;
+        CHECK(run(c, 80, 60, 60) == 0);
+        b.pause = 80, b.since = 1, b.step = 1;
+        run(b, 44, 20, 2.5f);
+        CHECK(b.pause == 80);
+        CHECK(mcInsetScale(4) == 0.5f && mcInsetScale(1) == 0.8f); // (the first past the last: the last)
+    }
+    { // the middle's size: each bound of mcInsetPace exactly (10 ms a frame wanted; 1.1 and 1.5 times that are exact)
+        CHECK(1.1f * 10 == 11 && 1.5f * 10 == 15);
+        auto second = [](McInsetAuto &a, float ms, float gpu) { // whole frames to one second or a little more
+            bool changed = false;
+            for (float t = 0; t < 1000; t += ms) changed = mcInsetPace(a, ms, gpu, 10) || changed;
+            return changed;
+        };
+        McInsetAuto a;
+        CHECK(!mcInsetPace(a, 0, 3, 10) && a.frames == 0 && a.gpu == 0);     // no time: tells nothing
+        CHECK(!mcInsetPace(a, 151, 3, 10) && a.frames == 0);                 // a jerk tells nothing
+        CHECK(!mcInsetPace(a, 30, 3, 0) && a.frames == 0);                   // no time wanted: nothing to go by
+        CHECK(!mcInsetPace(a, 150, 3, 10) && a.frames == 1 && a.ms == 150);  // 150 ms still counts
+        CHECK(!mcInsetPace(a, 0.5f, 3, 10) && a.frames == 2);                // so does half a millisecond
+        CHECK(!mcInsetPace(a, 30, 3, 0.5f) && a.frames == 3);                // and a wish of half a millisecond
+        McInsetAuto s;
+        for (int i = 0; i < 10; ++i) mcInsetPace(s, 100, 5, 10);           // exactly a second
+        CHECK(s.since == 1001 && s.hold == -1 && s.ms == 0 && s.frames == 0 && s.gpu == 0); // ... and a new one begun
+        CHECK(s.slow == 1 && s.room == 0);                                   // 100 ms, 5 of them the chip's: slow
+        McInsetAuto t;
+        second(t, 11, 5);
+        CHECK(t.slow == 0 && t.room == 0); // 11 ms: over by a tenth exactly is not yet slow
+        second(t, 20, 2);
+        CHECK(t.slow == 0 && t.room == 0); // 2 ms for the chip: not its fault; nor room
+        second(t, 20, 2.5f);
+        CHECK(t.slow == 1);
+        second(t, 20, 1.5f);
+        CHECK(t.slow == 0 && t.room == 0); // 1.5 ms for the chip: no room yet
+        second(t, 10, 5);
+        CHECK(t.room == 0);                // the wanted time exactly: no room either
+        McInsetAuto d;                     // down by a step: back up within ten seconds or not
+        d.slow = 1, d.since = 9;
+        CHECK(second(d, 12.5f, 5) && d.step == 1 && d.pause == 5 && d.since == 10); // ten seconds exactly: not within
+        d.slow = 1, d.since = 8.5f, d.pause = 40.5f;
+        CHECK(second(d, 12.5f, 5) && d.step == 2 && d.pause == 80); // within: twice the time, 80 seconds at most
+        McInsetAuto f;
+        f.slow = 1;
+        CHECK(second(f, 15, 5) && f.step == 1); // over by half exactly: still one step
+        McInsetAuto e;
+        e.slow = 1, e.step = 1;
+        CHECK(second(e, 20, 5) && e.step == 3); // twice over by half: two steps, to the last
+        McInsetAuto u;                          // up again: when the hold is over exactly
+        u.step = 2, u.room = 3, u.hold = 1, u.since = 59, u.pause = 20;
+        CHECK(second(u, 10, 1) && u.step == 1 && u.since == 0 && u.pause == 20); // 60 seconds is not more than 60
+        u.room = 3, u.since = 59.5f, u.hold = 0;
+        CHECK(second(u, 10, 1) && u.step == 0 && u.pause == 5);
+    }
+    { // a stick's throw as an aim's speed
+        float x, y;
+        mcStickAim(0.575f, -1, 0.15f, 0, &x, &y); // each axis squared, past the dead zone
+        CHECK(nearly(x, 0.25f) && nearly(y, -1));
+        mcStickAim(0.15f, -0.1f, 0.15f, 0, &x, &y);
+        CHECK(x == 0 && y == 0);
+        mcStickAim(0.1f, 0.1f, 0.15f, 3, &x, &y); // within the dead zone as a whole
+        CHECK(x == 0 && y == 0);
+        mcStickAim(0.575f, 0, 0.15f, 3, &x, &y);
+        CHECK(nearly(x, 0.125f) && y == 0);
+        mcStickAim(-0.6f, 0.8f, 0.15f, 3, &x, &y); // full throw, its direction kept
+        CHECK(nearly(x, -0.6f) && nearly(y, 0.8f));
+        mcStickAim(1, 1, 0.15f, 3, &x, &y); // (a corner is no faster)
+        CHECK(nearly(x, 0.70711f) && nearly(y, 0.70711f));
+        mcStickAim(0.575f, 0, 0.15f, 1, &x, &y); // power 1: the throw as a whole, straight
+        CHECK(nearly(x, 0.5f) && y == 0);
+        mcStickAim(-0.15f, 0, 0.15f, 0, &x, &y); // on the dead zone's edge: a plain zero, not a negative one
+        CHECK(x == 0 && !std::signbit(x));
+        mcStickAim(-0.15f, 0, 0.15f, 3, &x, &y);
+        CHECK(x == 0 && !std::signbit(x) && y == 0);
+        mcStickAim(0, 0, -0.1f, 0, &x, &y); // a dead zone below zero: the middle itself counts as ahead
+        CHECK(nearly(x, 1 / 121.0f) && nearly(y, 1 / 121.0f));
+    }
+    { // one axis of the game's joystick: its curve, where it begins and ends
+        CHECK(mcStickAxis(0.15f, 0.15f, 2) == 0 && mcStickAxis(-0.1f, 0.15f, 2) == 0);
+        CHECK(nearly(mcStickAxis(0.575f, 0.15f, 2), 0.25f) && nearly(mcStickAxis(-0.575f, 0.15f, 1), -0.5f));
+        CHECK(nearly(mcStickAxis(1.2f, 0.15f, 2), 1) && nearly(mcStickAxis(-1, 0.15f, 3), -1));
+        CHECK(nearly(mcStickAxis(0.95f, 0.15f, 3, 0.95f), 1) && nearly(mcStickAxis(-0.55f, 0.15f, 3, 0.95f), -0.125f));
+        CHECK(mcStickAxis(-0.15f, 0.15f, 2) == 0 && !std::signbit(mcStickAxis(-0.15f, 0.15f, 2))); // a plain zero
+        CHECK(nearly(mcStickAxis(0, -0.1f, 1), 1 / 11.0f)); // a dead zone below zero: the middle counts as ahead
+        CHECK(mcAxisSpan(0, 0.1f, 0.6f) == 0 && nearly(mcAxisSpan(0.5f, 0.1f, 0.6f), 0.35f));
+        CHECK(nearly(mcAxisSpan(-1, 0.1f, 0.6f), -0.6f) && nearly(mcAxisSpan(2, 0.1f, 0.6f), 0.6f));
+        CHECK(nearly(mcAxisSpan(0.001f, 0.1f, 0.6f), 0.1005f) && nearly(mcAxisSpan(-0.3f, 0, 1), -0.3f));
+    }
+    { // the throttle: it stays, and stops at zero until the stick is let go
+        McLever l;
+        for (int i = 0; i < 10; ++i) mcLeverStep(l, 1, 0.5f, 0.1f);
+        CHECK(nearly(l.at, 0.5f) && nearly(mcLeverStep(l, 0, 0.5f, 0.1f), 0.5f));
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, 1, 0.5f, 0.1f);
+        CHECK(l.at == 1);
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, -1, 0.5f, 0.13f);
+        CHECK(l.at == 0 && l.stopped);
+        mcLeverStep(l, 0, 0.5f, 0.1f);
+        CHECK(mcLeverStep(l, -1, 0.5f, 0.1f) < 0);
+        for (int i = 0; i < 100; ++i) mcLeverStep(l, -1, 0.5f, 0.1f);
+        CHECK(l.at == -1);
+        CHECK(nearly(mcThrottleAxis(1), -1) && nearly(mcThrottleAxis(0), 0.5f) && nearly(mcThrottleAxis(-1), 1));
+        CHECK(nearly(mcThrottleAxis(0.5f), -0.35f) && mcThrottleAxis(2) == mcThrottleAxis(1) && mcThrottleAxis(-2) == 1);
+    }
+    { // the clock read from a fast counter: 10 MHz, the counter 1.92 times as fast
+        const long long F = 10000000;
+        struct Sim {
+            McClock c;
+            double q = 5e9, rate = 1.92, t = 7e9;
+            unsigned asked = 0;
+            long long ask() { // as fast.cpp asks
+                long long a;
+                if (mcClockRead(c, (unsigned long long)t, F, &a)) return a;
+                ++asked;
+                return mcClockSet(c, (unsigned long long)t, (long long)q, F);
+            }
+            void on(double us) { q += us * 10, t += us * 10 * rate; }
+        } s;
+        auto run = [&](Sim &m, double us, int n, double *worst) {
+            long long was = m.c.last;
+            bool back = false;
+            for (int i = 0; i < n; ++i) {
+                m.on(us);
+                const long long a = m.ask();
+                back = back || a < was, was = a;
+                *worst = fmax(*worst, fabs((double)a - m.q));
+            }
+            return !back;
+        };
+        double worst = 0;
+        CHECK(run(s, 10, 4900, &worst) && s.asked == 4900 && s.c.pace == 0); // 49 ms: the real clock alone
+        CHECK(run(s, 10, 200, &worst) && fabs(s.c.pace - 1 / 1.92) < 1e-5);
+        s.asked = 0;
+        CHECK(run(s, 5, 200000, &worst) && s.asked > 400 && s.asked < 510); // a second: asked every 2 ms
+        CHECK(worst < 10 && s.c.state == 1 && s.c.bad == 0);                // ... and never a microsecond off
+        for (int i = 0; i < 60; ++i) { // now and then put aside between the two readings: no reason to give up
+            s.on(2100), s.t += 7000 * 1.92;
+            s.ask();
+            s.t -= 7000 * 1.92;
+            CHECK(run(s, 10, 60000, &worst));
+        }
+        CHECK(s.c.state == 1 && s.c.bad < 3 && s.c.pace > 0);
+        s.on(3e6); // three seconds not asked
+        CHECK(fabs((double)s.ask() - s.q) < 2 && s.c.pace == 0 && s.c.bad == 0);
+        CHECK(run(s, 10, 6000, &worst) && s.c.pace > 0 && worst < 10);
+        s.rate = 4; // the counter runs away: measured anew, and no answer goes back
+        CHECK(run(s, 10, 20000, &worst) && fabs(s.c.pace - 0.25) < 1e-3 && s.c.bad >= 1 && s.c.bad < 20);
+        CHECK(worst < 0.005 * F);
+        s.c.last += 50; // (ahead by a little: it stands until the clock is there)
+        CHECK(s.ask() == s.c.last);
+        s.c.bad = 0;
+        for (int i = 0; i < 60 && s.c.state == 1; ++i) s.rate = i & 1 ? 1.5 : 3, run(s, 10, 12000, &worst); // never even
+        CHECK(s.c.state == -1);
+        s.asked = 0;
+        CHECK(run(s, 10, 100, &worst) && s.asked == 100);
+        McClock z;
+        long long q = 0;
+        CHECK(!mcClockRead(z, 100, F, &q) && mcClockSet(z, 100, 1000, F) == 1000 && z.state == 1);
+        CHECK(mcClockSet(z, 90, 1100, F) == 1100 && z.baseT == 90); // a counter gone back
+        z.pace = 1;
+        CHECK(!mcClockRead(z, 80, F, &q));
+        CHECK(mcClockSet(z, 200, 900, F) == 1100); // a clock gone back: the answer does not
+    }
+    { // the clock: each bound exactly (10 MHz; a clock set at counter 1000, clock 5000)
+        const long long F = 10000000;
+        auto set = [](double pace) {
+            McClock c;
+            c.state = 1, c.pace = pace, c.firstT = c.baseT = 1000, c.firstQ = c.baseQ = c.last = 5000;
+            return c;
+        };
+        long long q = 0;
+        McClock c = set(1);
+        CHECK(mcClockRead(c, 1000, F, &q) && q == 5000);           // where it was set: the counter answers
+        CHECK(mcClockRead(c, 21000, F, &q) && q == 25000);         // 2 ms on exactly: still the counter
+        CHECK(!mcClockRead(c, 21001, F, &q));                      // ... and no further
+        c = set(0.5);
+        CHECK(mcClockSet(c, 1000, 5010, F) == 5010 && c.pace == 0 && c.bad == 1); // the counter stood: measured anew
+        c = set(0.5);
+        CHECK(mcClockSet(c, 1002, 5000, F) == 5000 && c.pace == 0.5 && c.good == 1 && c.bad == 0); // the clock stood
+        c = set(0.5);
+        mcClockSet(c, 2001000, 1005000, F); // 100 ms not asked exactly: too long to judge the pace by, no fault
+        CHECK(c.pace == 0 && c.bad == 0 && c.good == 0);
+        c = set(0.5);
+        mcClockSet(c, 1901000, 955000, F); // 95 ms: judged, and fine
+        CHECK(c.pace == 0.5 && c.good == 1);
+        c = set(0.5);
+        mcClockSet(c, 1000, 955000, F); // the counter stood for 95 ms: a fault
+        CHECK(c.bad == 1);
+        c = set(1);
+        mcClockSet(c, 16000, 15000, F); // half a millisecond apart exactly: fine
+        CHECK(c.pace == 1 && c.good == 1);
+        c = set(1);
+        mcClockSet(c, 6000, 15000, F); // the same the other way
+        CHECK(c.pace == 1 && c.good == 1);
+        c = set(1), c.good = 5;
+        mcClockSet(c, 16001, 15000, F); // a tick more: measured anew, the good ones counted from nothing
+        CHECK(c.pace == 0 && c.good == 0 && c.bad == 1);
+        c = set(1), c.good = 99, c.bad = 3;
+        mcClockSet(c, 1010, 5010, F); // the hundredth good one in a row: the faults are forgotten
+        CHECK(c.good == 0 && c.bad == 0 && c.state == 1);
+        c = set(1), c.bad = 19;
+        mcClockSet(c, 1000, 5010, F); // the twentieth fault: given up
+        CHECK(c.state == -1);
+        c = set(0.5);
+        c.firstT = 0, c.firstQ = 0, c.baseT = 999000, c.baseQ = c.last = 499000;
+        mcClockSet(c, 1001000, 500000, F); // 50 ms measured exactly: the pace from them
+        CHECK(c.pace == 500000.0 / 1001000);
+    }
+    { // the cockpit's own way from this frame's view back to the last one's
+        const float c = cosf(0.1f), n = sinf(0.1f);
+        const float was[12] = {5, 0, 0, 1, 0, 5, 0, 2, 0, 0, 5, 3};                             // (scale 5)
+        const float now[12] = {5 * c, 0, 5 * n, 1.5f, 0, 5, 0, 1.75f, -5 * n, 0, 5 * c, 3.25f}; // turned and moved
+        float m[12] = {};
+        CHECK(mcSeatStep(was, now, m));
+        const float p[3] = {0.3f, -0.4f, 0.7f}; // a point of the mesh, seen in both
+        bool same = true;
+        for (int i = 0; i < 3; ++i) {
+            float a[3], b = was[i * 4 + 3];
+            for (int k = 0; k < 3; ++k)
+                a[k] = now[k * 4] * p[0] + now[k * 4 + 1] * p[1] + now[k * 4 + 2] * p[2] + now[k * 4 + 3];
+            for (int k = 0; k < 3; ++k) b += was[i * 4 + k] * p[k];
+            const float got = m[i * 4] * a[0] + m[i * 4 + 1] * a[1] + m[i * 4 + 2] * a[2] + m[i * 4 + 3];
+            same = same && fabsf(got - b) < 1e-4f;
+        }
+        CHECK(same);
+        CHECK(mcSeatStep(now, now, m) && fabsf(m[0] - 1) < 1e-5f && fabsf(m[3]) < 1e-5f && fabsf(m[2]) < 1e-5f);
+        const float none[12] = {};
+        CHECK(!mcSeatStep(none, now, m));
+        CHECK(!mcSeatStep(was, none, m));
+        const float turned[12] = {5 * c, -5 * n, 0, 1, 5 * n, 5 * c, 0, 2, 0, 0, 5, 3}; // about the other axis
+        CHECK(mcSeatStep(was, turned, m) && fabsf(m[0] - c) < 1e-5f && fabsf(m[1] - n) < 1e-5f);
+        CHECK(fabsf(m[4] + n) < 1e-5f && fabsf(m[5] - c) < 1e-5f && fabsf(m[10] - 1) < 1e-5f);
+        const float tiny[12] = {1e-6f, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3};
+        CHECK(sqrtf(1e-6f * 1e-6f) == 1e-6f && !mcSeatStep(tiny, now, m)); // a scale of 1e-6 is none
+    }
     CHECK(mcEyeSide(1000, 0, 0) == 1000);            // no view told: as it is
     CHECK(mcEyeSide(1000, 1, -1) == 1000);
     CHECK(mcEyeSide(1000, 1, 1) == 1000);
@@ -1755,6 +2048,380 @@ static void testAltBottom() {
     CHECK(mcAltBottom(a, 0.12f, 0.05f, 0.58f) == 0.58f);
     CHECK(mcAltBottom(a, 0.5f, 0.05f, 0.58f) == 0.435f);
     CHECK(mcAltBottom(none, 0.12f, 0.05f, 0.58f) == 0);
+}
+
+static void testBoxShare() {
+    g_test = "boxShare";
+    const float a[6] = {0, 0, 0, 2, 4, 8}, b[6] = {1, 1, 2, 5, 5, 10};
+    CHECK(mcBoxShare(a, b) == 0.28125f); // 1 x 3 x 6 of 2 x 4 x 8
+    CHECK(mcBoxShare(b, a) == 0.140625f); // of 4 x 4 x 8
+    CHECK(mcBoxShare(a, a) == 1.0f);
+    const float in[6] = {0.5f, 1, 2, 1.5f, 2, 3}, around[6] = {-1, -1, -1, 3, 5, 9};
+    CHECK(mcBoxShare(in, a) == 1.0f && mcBoxShare(a, around) == 1.0f);
+    CHECK(mcBoxShare(a, in) == 1.0f / 64);
+    for (int k = 0; k < 3; ++k) { // beside it along one axis alone, touching it, and flat
+        float off[6] = {0, 0, 0, 2, 4, 8}, flat[6] = {0, 0, 0, 2, 4, 8};
+        off[k] += 20, off[k + 3] += 20;
+        CHECK(mcBoxShare(a, off) == 0 && mcBoxShare(off, a) == 0);
+        off[k] = a[k + 3], off[k + 3] = a[k + 3] + 1;
+        CHECK(mcBoxShare(a, off) == 0 && mcBoxShare(off, a) == 0);
+        flat[k + 3] = flat[k];
+        CHECK(mcBoxShare(flat, a) == 0 && mcBoxShare(a, flat) == 0);
+        flat[k + 3] = flat[k] - 1; // (and one turned inside out)
+        CHECK(mcBoxShare(flat, a) == 0);
+    }
+    // a Behemoth's right barrel and the block it sticks in (metres from the eye), the barrel on the torso's top not
+    const float barrel[6] = {5.3f, -2.08f, -5.66f, 7.2f, -0.58f, 1.94f}, block[6] = {4.67f, -2.48f, -7.81f, 8.57f, -0.48f, -2.11f};
+    const float top[6] = {-0.3f, 1.56f, -6.26f, 0.5f, 3.26f, -0.56f};
+    CHECK(mcBoxShare(barrel, block) >= MC_ARM_STUCK && mcBoxShare(top, block) < MC_ARM_STUCK);
+    CHECK(MC_ARM_STUCK == 0.25f);
+}
+
+static void testGlanceOnly() {
+    const float deg = 0.01745329252f, q = 1.5707963f, dt = 1.0f / 97;
+    McGlance s = {};
+    CHECK(mcGlanceStep(s, 0.0f, dt) == 0.0f && s.has && s.prev == 0.0f); // the first: none
+    // standing in the steps: a degree to and fro, once a second - no glance
+    for (int i = 1; i <= 200; ++i) CHECK(mcGlanceStep(s, sinf(6.2832f * (float)i * dt) * deg, dt) == 0.0f);
+    // a glance: a degree and a half a frame for 60 frames, the steps' turn on top - taken step by step as it comes
+    float el = s.prev, g = 0;
+    for (int i = 1; i <= 60; ++i) {
+        const float was = el, gWas = g;
+        el = -1.5f * deg * (float)i + sinf(6.2832f * (float)(200 + i) * dt) * deg;
+        g = mcGlanceStep(s, el, dt);
+        NEAR(g - gWas, el - was); // (no step of its own in it)
+    }
+    CHECK(fabsf(g + q) < 2.1f * deg && g != -q); // what the steps added in the pan is still in it
+    // ... and goes out of it standing, slowly: two degrees a second
+    const float off = g + q;
+    float g1 = mcGlanceStep(s, el, dt);
+    NEAR(fabsf(g1 - g), MC_GLANCE_EASE * dt);
+    CHECK(fabsf(g1 + q) < fabsf(off));
+    for (int i = 0; i < 97; ++i) g1 = mcGlanceStep(s, el + 0.2f * deg * sinf((float)i * 0.1f), dt);
+    CHECK(g1 == -q); // (and stays there, the steps' turn left out)
+    for (int i = 0; i < 20; ++i) CHECK(mcGlanceStep(s, el + sinf((float)i * 0.05f) * 0.5f * deg, dt) == -q);
+    // back: the same the other way
+    for (int i = 1; i <= 60; ++i) el += 1.5f * deg, g = mcGlanceStep(s, el, dt);
+    CHECK(fabsf(g) < 1.6f * deg);
+    for (int i = 0; i < 200; ++i) g = mcGlanceStep(s, el, dt);
+    CHECK(g == 0.0f);
+    // the first call in a glance, or in its pan
+    McGlance a = {}, b = {}, c = {}, e = {};
+    NEAR(mcGlanceStep(a, 89.0f * deg, dt), q);
+    NEAR(mcGlanceStep(b, -91.0f * deg, dt), -q);
+    NEAR(mcGlanceStep(c, 40.0f * deg, dt), 40.0f * deg);
+    CHECK(mcGlanceStep(e, 2.99f * deg, dt) == 0.0f);
+    McGlance f = {};
+    NEAR(mcGlanceStep(f, 3.01f * deg, dt), 3.01f * deg); // (from three degrees on: a pan)
+    McGlance f2 = {}, f3 = {};
+    CHECK(mcGlanceStep(f2, MC_GLANCE_NEAR, dt) == MC_GLANCE_NEAR); // (the edge itself: a pan)
+    NEAR(mcGlanceStep(f3, q - 0.2f, dt), q - 0.2f);                // (short of a quarter turn by more: a pan too)
+    // what is a pan: faster than MC_GLANCE_PAN (0.7 a second: at a tenth of a second, 0.07 a call)
+    McGlance h = {};
+    mcGlanceStep(h, 0.5f, 0.1f); // (in a pan, far from a quarter turn: nothing eased)
+    CHECK(mcGlanceStep(h, 0.5f + 0.0699f, 0.1f) == 0.5f && h.prev == 0.5f + 0.0699f); // slower: the steps'
+    NEAR(mcGlanceStep(h, h.prev + 0.0701f, 0.1f), 0.5701f);                            // faster: taken
+    NEAR(mcGlanceStep(h, h.prev - 0.0701f, 0.1f), 0.5f);                               // (to either side)
+    CHECK(mcGlanceStep(h, h.prev - 0.0699f, 0.1f) == h.g && fabsf(h.g - 0.5f) < 1e-6f);
+    McGlance k = {};
+    k.has = true, k.prev = 0, k.g = 0;
+    CHECK(mcGlanceStep(k, 0.07f, 0.1f) == 0.0f); // (the edge itself: not faster)
+    // the easing: only within MC_GLANCE_NEAR of a quarter turn's multiple, never past it, to either side
+    McGlance m = {};
+    m.has = true, m.prev = 1.0f, m.g = q + 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q + 0.052f - 0.0035f);
+    m.g = q - 0.052f;
+    NEAR(mcGlanceStep(m, 1.0f, 0.1f), q - 0.052f + 0.0035f);
+    m.g = q + 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q + 0.053f); // (too far: a pan that stopped half-way stays)
+    m.g = q - 0.053f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q - 0.053f);
+    m.g = MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == MC_GLANCE_NEAR); // (the edge itself: stays)
+    m.g = -MC_GLANCE_NEAR;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -MC_GLANCE_NEAR);
+    m.g = q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q); // (the last of it: to the multiple, not past)
+    m.g = q - 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q);
+    m.g = -q + 0.001f;
+    CHECK(mcGlanceStep(m, 1.0f, 0.1f) == -q);
+    m.g = 2 * q + 0.03f;
+    NEAR(mcGlanceStep(m, 1.0f, 1.0f), 2 * q); // (a second: 0.035, more than was left)
+    // no time told: every change is taken (nothing is held back, nothing eased)
+    McGlance z = {};
+    z.has = true, z.prev = 0.1f, z.g = 0.01f;
+    NEAR(mcGlanceStep(z, 0.1001f, 0.0f), 0.0101f);
+    CHECK(mcGlanceStep(z, 0.1001f, 0.0f) == z.g && fabsf(z.g - 0.0101f) < 1e-6f);
+}
+// a list opened over a menu, found by its frame
+struct ListPic {
+    static const int W = 200, H = 400, PITCH = W * 4 + 12;
+    unsigned char px[PITCH * H];
+    void dot(int x, int y, int r, int g, int b) {
+        unsigned char *p = px + y * PITCH + x * 4;
+        p[0] = (unsigned char)b, p[1] = (unsigned char)g, p[2] = (unsigned char)r, p[3] = 255;
+    }
+    void fill(int x0, int y0, int x1, int y1, int r, int g, int b) {
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) dot(x, y, r, g, b);
+    }
+    ListPic() { memset(px, 0xAA, sizeof px), fill(0, 0, W, H, 40, 90, 60); }
+    // its box, with the lines along its left side and its bottom
+    void list(int x0, int y0, int x1, int y1, int left = 240, int bottom = 119) {
+        fill(x0, y0, x1, y1, 0, 0, 0);
+        fill(x0, y0, x0 + 1, y1, left, left, left);
+        fill(x0, y1 - 1, x1, y1, bottom, bottom, bottom);
+    }
+    bool find(int *b) const { return mcListBox(px, W, H, PITCH, b); }
+    bool is(int x0, int y0, int x1, int y1) const {
+        int b[4] = {-1, -1, -1, -1};
+        return find(b) && b[0] == x0 && b[1] == y0 && b[2] == x1 && b[3] == y1;
+    }
+    bool none() const {
+        int b[4] = {-1, -1, -1, -1};
+        return !find(b) && b[0] == -1 && b[3] == -1;
+    }
+};
+static void testListBox() {
+    g_test = "list box";
+    const unsigned char light[4] = {75, 99, 80, 0}, lightR[4] = {80, 75, 99, 0}, coloured[4] = {75, 100, 80, 0}, dim[4] = {99, 80, 74, 0};
+    CHECK(mcListLight(light, 75) && mcListLight(lightR, 75) && !mcListLight(coloured, 75) && !mcListLight(dim, 75));
+    { // without colour: none of the three 25 apart from another
+        for (int lo = 0; lo < 3; ++lo)
+            for (int hi = 0; hi < 3; ++hi) {
+                unsigned char p[4] = {112, 112, 112, 255};
+                p[lo] = 100, p[hi] = 124;
+                CHECK(mcGrey(p) && mcListLight(p, 100));
+                p[hi] = 125;
+                CHECK(mcGrey(p) == (lo == hi));
+                p[hi] = 112, p[lo] = 100;
+                CHECK(!mcListLight(p, 101));
+            }
+    }
+    const unsigned char black[4] = {24, 24, 24, 0}, b1[4] = {25, 24, 24, 0}, b2[4] = {24, 25, 24, 0}, b3[4] = {24, 24, 25, 0};
+    CHECK(mcListInside(black) && !mcListInside(b1) && !mcListInside(b2) && !mcListInside(b3));
+    const unsigned char blue[4] = {140, 100, 80, 0}, blueG[4] = {140, 101, 80, 0}, blueR[4] = {140, 100, 81, 0};
+    CHECK(mcListInside(blue) && !mcListInside(blueG) && !mcListInside(blueR));
+    static ListPic none;
+    CHECK(none.none());
+    static ListPic a;
+    a.list(50, 100, 130, 180);
+    CHECK(a.is(50, 100, 130, 180));
+    a.fill(51, 120, 130, 130, 39, 94, 200); // the marked line
+    for (int x = 60; x < 120; x += 3) a.fill(x, 140, x + 1, 150, 250, 250, 250); // a text
+    CHECK(a.is(50, 100, 130, 180));
+    { // a larger one counts, whichever comes first; the smaller one does not
+        static ListPic p;
+        p.list(20, 20, 60, 60), p.list(80, 100, 150, 180);
+        CHECK(p.is(80, 100, 150, 180));
+        static ListPic q;
+        q.list(20, 20, 90, 100), q.list(110, 150, 150, 190);
+        CHECK(q.is(20, 20, 90, 100));
+        static ListPic r; // (the same size: the first)
+        r.list(20, 20, 60, 60), r.list(110, 150, 150, 190);
+        CHECK(r.is(20, 20, 60, 60));
+    }
+    { // how high and how wide it has to be: 18 to 140 rows above its bottom line, 8 to 110 columns
+        static ListPic low, lowest, high, highest, narrow, narrowest, wide, widest;
+        low.list(50, 100, 100, 119), lowest.list(50, 100, 100, 118);
+        CHECK(low.is(50, 100, 100, 119) && lowest.none());
+        high.list(50, 100, 100, 241), highest.list(50, 100, 100, 242);
+        CHECK(high.is(50, 100, 100, 241) && highest.none());
+        narrow.list(50, 100, 59, 140), narrowest.list(50, 100, 58, 140);
+        CHECK(narrow.is(50, 100, 59, 140) && narrowest.none());
+        wide.list(50, 100, 161, 140), widest.list(50, 100, 162, 140);
+        CHECK(wide.is(50, 100, 161, 140) && widest.none());
+    }
+    { // its field above it is no part of it: a line across, 6 to 13 rows below the field's top
+        static ListPic f;
+        f.list(50, 100, 130, 180), f.fill(50, 106, 130, 107, 119, 119, 119);
+        CHECK(f.is(50, 106, 130, 180));
+        f.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(f.is(50, 113, 130, 180));
+        static ListPic g; // (further off than a field is high, or nearer: a line in the list)
+        g.list(50, 100, 130, 180), g.fill(50, 105, 130, 106, 119, 119, 119), g.fill(50, 114, 130, 115, 119, 119, 119);
+        CHECK(g.is(50, 100, 130, 180));
+        static ListPic l; // four fifths of the way across are enough (80 from side to side: 64)
+        l.list(50, 100, 131, 180), l.fill(50, 110, 114, 111, 50, 50, 50), l.fill(130, 110, 131, 111, 240, 240, 240);
+        CHECK(l.is(50, 110, 131, 180));
+        l.fill(113, 110, 114, 111, 0, 0, 0);
+        CHECK(l.is(50, 100, 131, 180));
+        static ListPic two, three; // what is left is a line and more: 16 rows
+        two.list(50, 100, 130, 128), two.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(two.none());
+        three.list(50, 100, 130, 129), three.fill(50, 113, 130, 114, 119, 119, 119);
+        CHECK(three.is(50, 113, 130, 129));
+    }
+    { // a line cut by what lies beside it: four rows or three columns are nothing, one more is its end
+        static ListPic p;
+        p.list(50, 100, 130, 180), p.fill(50, 140, 51, 144, 40, 90, 60), p.fill(80, 179, 83, 180, 40, 90, 60);
+        CHECK(p.is(50, 100, 130, 180));
+        p.fill(80, 179, 84, 180, 0, 0, 0);
+        CHECK(p.is(50, 100, 80, 180));
+        static ListPic q;
+        q.list(50, 100, 130, 180), q.fill(50, 140, 51, 145, 40, 90, 60);
+        CHECK(q.is(50, 145, 130, 180));
+    }
+    { // the left line a pixel to either side in some rows, and where the bottom one lies against its end
+        static ListPic p;
+        p.list(50, 100, 130, 180), p.fill(50, 130, 51, 160, 0, 0, 0), p.fill(49, 130, 50, 145, 240, 240, 240);
+        p.fill(51, 145, 52, 160, 240, 240, 240);
+        int b[4] = {};
+        CHECK(p.find(b) && b[1] == 100 && b[3] == 180 && b[0] >= 49 && b[0] <= 51 && b[2] == 130);
+        static ListPic up, down, far_;
+        up.list(50, 100, 130, 180), up.fill(51, 179, 130, 180, 0, 0, 0), up.fill(51, 175, 130, 176, 119, 119, 119);
+        CHECK(up.is(50, 100, 130, 176));
+        down.list(50, 100, 130, 184), down.fill(50, 180, 51, 184, 0, 0, 0), down.fill(50, 183, 130, 184, 119, 119, 119);
+        CHECK(down.is(50, 100, 130, 184));
+        far_.list(50, 100, 130, 185), far_.fill(50, 180, 51, 185, 0, 0, 0), far_.fill(51, 184, 130, 185, 119, 119, 119);
+        CHECK(far_.none());
+    }
+    { // (that far to the side, no further; as light there; and in its own column for half its rows)
+        static ListPic p, q, r, o, u;
+        p.list(50, 100, 130, 180), p.fill(50, 130, 51, 140, 0, 0, 0), p.fill(48, 130, 49, 140, 240, 240, 240);
+        CHECK(p.is(50, 140, 130, 180));
+        q.list(50, 100, 130, 180), q.fill(50, 130, 51, 140, 0, 0, 0), q.fill(52, 130, 53, 140, 240, 240, 240);
+        CHECK(q.is(50, 140, 130, 180));
+        r.list(50, 100, 130, 180), r.fill(50, 120, 51, 140, 0, 0, 0);
+        r.fill(49, 120, 50, 130, 75, 75, 75), r.fill(51, 130, 52, 140, 75, 75, 75);
+        CHECK(r.is(50, 100, 130, 180));
+        // 40 rows and the bottom's: 20 in its column, 10 to either side - a row less, and it is no line
+        o.list(50, 100, 130, 141), o.fill(50, 120, 51, 140, 0, 0, 0);
+        o.fill(49, 120, 50, 130, 240, 240, 240), o.fill(51, 130, 52, 140, 240, 240, 240);
+        CHECK(o.is(50, 100, 130, 141));
+        o.fill(50, 119, 51, 120, 0, 0, 0), o.fill(51, 119, 52, 120, 240, 240, 240);
+        CHECK(o.none());
+        o.fill(50, 60, 130, 90, 0, 0, 0), o.fill(50, 60, 51, 70, 240, 240, 240); // (another line above it does not help)
+        CHECK(o.none());
+        // a bottom line two pixels thick belongs to the list whole
+        u.list(50, 100, 130, 180), u.fill(50, 180, 130, 181, 119, 119, 119);
+        CHECK(u.is(50, 100, 130, 181));
+    }
+    { // what is below the picture is not looked at
+        static ListPic p, q;
+        int b[4] = {-1, -1, -1, -1};
+        p.fill(50, 383, 130, 400, 0, 0, 0), p.fill(50, 383, 51, 400, 240, 240, 240), p.fill(50, 399, 130, 400, 119, 119, 119);
+        CHECK(p.none()); // 16 rows of a line, and the bottom's
+        q.fill(50, 100, 130, 240, 0, 0, 0), q.fill(50, 100, 51, 240, 240, 240, 240), q.fill(50, 200, 130, 201, 119, 119, 119);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (the bottom's line is the first row below)
+        q.fill(50, 200, 130, 201, 0, 0, 0), q.fill(50, 199, 130, 200, 119, 119, 119);
+        CHECK(mcListBox(q.px, 200, 200, ListPic::PITCH, b) == false); // (100 rows: higher than 70)
+        q.fill(0, 0, 200, 192, 40, 90, 60), q.fill(50, 192, 51, 200, 240, 240, 240);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (7 rows, 9 are needed: with the row below 8)
+        q.fill(50, 191, 130, 199, 0, 0, 0), q.fill(50, 191, 51, 200, 240, 240, 240), q.fill(53, 200, 54, 201, 0, 0, 0);
+        CHECK(!mcListBox(q.px, 200, 200, ListPic::PITCH, b)); // (8 rows; the row below would be the ninth)
+        q.fill(50, 190, 130, 199, 0, 0, 0), q.fill(50, 190, 51, 200, 240, 240, 240);
+        CHECK(mcListBox(q.px, 200, 200, ListPic::PITCH, b) && b[1] == 190 && b[3] == 200);
+    }
+    { // how light the lines are
+        static ListPic p, q, r;
+        p.list(50, 100, 130, 180, 75, 50), q.list(50, 100, 130, 180, 74, 50), r.list(50, 100, 130, 180, 75, 49);
+        CHECK(p.is(50, 100, 130, 180) && q.none() && r.none());
+    }
+    { // at the picture's rims
+        static ListPic p;
+        p.list(1, 300, 60, ListPic::H);
+        CHECK(p.is(1, 300, 60, ListPic::H));
+        static ListPic q;
+        q.list(150, 0, ListPic::W, 60);
+        CHECK(q.is(150, 0, ListPic::W, 60));
+    }
+    { // what is in a list: half black or blue at least, a twentieth coloured at most (every other pixel is looked at)
+        static ListPic p;
+        const int box[4] = {0, 0, 40, 40}; // 400 of them
+        p.fill(0, 0, 40, 40, 0, 0, 0);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 2, 40, 90, 60);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 20
+        p.fill(0, 2, 2, 4, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 21
+        p.fill(0, 0, 40, 20, 250, 250, 250);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 200
+        p.fill(0, 20, 2, 22, 250, 250, 250);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // 201
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(0, 0, 40, 4, 100, 100, 124); // a little colour is none
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 100, 124, 124);
+        CHECK(mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 100, 100, 125);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 4, 99, 124, 124);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box));
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(4, 0, 5, 40, 40, 90, 60), p.fill(8, 0, 9, 40, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // every second column ...
+        p.fill(0, 0, 40, 40, 0, 0, 0), p.fill(0, 4, 40, 5, 40, 90, 60), p.fill(0, 8, 40, 9, 40, 90, 60);
+        CHECK(!mcListIn(p.px, 200, 400, ListPic::PITCH, box)); // ... and row
+        static ListPic k;
+        k.fill(0, 0, 200, 400, 0, 0, 0);
+        const int all[4] = {0, 0, 200, 400}, l[4] = {-1, 0, 20, 20}, t[4] = {0, -1, 20, 20}, r[4] = {180, 0, 201, 20},
+                  b[4] = {0, 380, 20, 401}, e[4] = {20, 20, 20, 20};
+        CHECK(mcListIn(k.px, 200, 400, ListPic::PITCH, all));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, l) && !mcListIn(k.px + 10 * ListPic::PITCH, 200, 380, ListPic::PITCH, t));
+        const int one[4] = {20, 20, 21, 21};
+        CHECK(mcListIn(k.px, 200, 400, ListPic::PITCH, one));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, r) && !mcListIn(k.px, 200, 400, ListPic::PITCH, b));
+        CHECK(!mcListIn(k.px, 200, 400, ListPic::PITCH, e));
+    }
+}
+
+static void testRadarAlone() {
+    const float strip[4] = {0.320f, 0.770f, 0.690f, 0.990f};
+    float a = -1, b = -1;
+    CHECK(mcRadarAlone(strip, 16.0f / 9.0f, &a, &b)); // a screen's picture: the radar alone, a square about 0.5
+    NEAR(a, 0.5f - 0.061875f);
+    NEAR(b, 0.5f + 0.061875f);
+    NEAR((b - a) * 16.0f / 9.0f, strip[3] - strip[1]); // as wide as high, in the picture's points
+    a = b = -1;
+    CHECK(mcRadarAlone(strip, 1.0f, &a, &b)); // the headset's square picture: the radar's square is wider in it
+    NEAR(a, 0.39f);
+    NEAR(b, 0.61f);
+    a = b = -1;
+    CHECK(!mcRadarAlone(strip, 0.89f, &a, &b) && a == strip[0] && b == strip[2]); // much higher than wide: one thing
+    CHECK(mcRadarAlone(strip, 0.9f, &a, &b)); // from here on
+    NEAR(a, 0.5f - 0.11f / 0.9f);
+    NEAR(b, 0.5f + 0.11f / 0.9f);
+    // the bars' parts: in a wide picture up to the square, in a square one into it (the bars stand on the rim)
+    float h = -1, s = -1, cut = -1;
+    mcRadarBars(0.44f, 0.56f, 16.0f / 9.0f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    cut = -1;
+    mcRadarBars(0.44f, 0.56f, 1.4f, &h, &s, &cut);
+    CHECK(h == 0.44f && s == 0.56f && cut == 0.0f);
+    mcRadarBars(0.39f, 0.61f, 1.0f, &h, &s, &cut);
+    NEAR(h, 0.426f);
+    NEAR(s, 0.600f);
+    NEAR(cut, 0.265f); // the strip's top, where the radar's rim and numbers are, is left out
+    mcRadarBars(0.4f, 0.6f, 1.25f, &h, &s, &cut); // narrower than wide: by as much less of the width as it is wider
+    NEAR(h, 0.4f + 0.0288f);
+    NEAR(s, 0.6f - 0.008f);
+    cut = -1;
+    mcRadarBars(0.4f, 0.6f, 1.39f, &h, &s, &cut);
+    CHECK(h > 0.4f && s < 0.6f);
+    NEAR(cut, 0.265f);
+    CHECK(!mcRadarAlone(strip, 0.0f, &a, &b) && !mcRadarAlone(strip, NAN, &a, &b)); // no picture yet
+    CHECK(a == strip[0] && b == strip[2]);
+    const float flat[4] = {0.3f, 0.9f, 0.7f, 0.9f}, up[4] = {0.3f, 0.9f, 0.7f, 0.8f};
+    CHECK(!mcRadarAlone(flat, 2.0f, &a, &b) && !mcRadarAlone(up, 2.0f, &a, &b)); // no strip
+    CHECK(a == 0.3f && b == 0.7f);
+    // a strip the square fills (but for less than a hundredth on a side): nothing to part
+    const float tightL[4] = {0.395f, 0.8f, 0.9f, 1.0f}, tightR[4] = {0.1f, 0.8f, 0.605f, 1.0f};
+    a = b = -1;
+    CHECK(mcRadarAlone(tightL, 2.0f, &a, &b)); // half 0.05: 0.45 lies inside 0.395
+    NEAR(a, 0.45f);
+    NEAR(b, 0.55f);
+    const float edgeL[4] = {0.445f, 0.8f, 0.9f, 1.0f}, edgeR[4] = {0.1f, 0.8f, 0.555f, 1.0f};
+    CHECK(!mcRadarAlone(edgeL, 2.0f, &a, &b) && a == 0.445f && b == 0.9f);  // 0.45 is not 0.01 inside 0.445
+    CHECK(!mcRadarAlone(edgeR, 2.0f, &a, &b) && a == 0.1f && b == 0.555f); // nor 0.55 inside 0.555
+    CHECK(mcRadarAlone(tightR, 2.0f, &a, &b) && nearly(a, 0.45f) && nearly(b, 0.55f));
+    // exactly a hundredth left on a side is not enough (half 0.0625: the square is 0.4375..0.5625, to the bit)
+    float l = 0.4375f - 0.01f, r = 0.5625f + 0.01f;
+    for (int i = 0; i < 8 && l + 0.01f != 0.4375f; ++i) l = nextafterf(l, l + 0.01f < 0.4375f ? 1.0f : 0.0f);
+    for (int i = 0; i < 8 && r - 0.01f != 0.5625f; ++i) r = nextafterf(r, r - 0.01f < 0.5625f ? 1.0f : 0.0f);
+    CHECK(l + 0.01f == 0.4375f && r - 0.01f == 0.5625f);
+    const float justL[4] = {l, 0.5f, 0.9f, 0.75f}, justR[4] = {0.1f, 0.5f, r, 0.75f};
+    CHECK(!mcRadarAlone(justL, 2.0f, &a, &b) && a == l && b == 0.9f);
+    CHECK(!mcRadarAlone(justR, 2.0f, &a, &b) && a == 0.1f && b == r);
 }
 
 static void testListBottom() {
@@ -2696,7 +3363,7 @@ int main() {
 #endif
     testRec();
     testM4(), testM4Inv(), testProj(), testEyeStep(), testStereo(), testAuto(), testAutoLimits(), testAutoChange(),
-        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testAltBottom(), testFogCut();
+        testAutoMission(), testShape(), testHold(), testBand(), testHangs(), testListBottom(), testListBox(), testRadarAlone(), testGlanceOnly(), testBoxShare(), testAltBottom(), testFogCut();
     testHolds(), testTurnNorm(), testTurnFit(), testEyeInMesh(), testHudCross(), testHudGlass(), testGlassPose(),
         testGlassScale(), testGlassAim();
     testGridMark(), testGridPlace(), testGridTri(), testGridCells(), testGridFree(), testGridRim(), testGridFit();

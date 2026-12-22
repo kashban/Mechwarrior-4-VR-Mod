@@ -67,7 +67,7 @@ shared textures and tells the layers under one lock, which the thread holds from
 | `hud` | The HUD pass drawn into a texture of our own; the eyes' textures. |
 | `vr` | OpenXR: the session, the swap chains, the layers of a frame, the settings in `mw4vr.ini`, the hot keys for seat and sizes. |
 | `mw5` | A cockpit mesh of our own (`.mwc`): loading, drawing, its monitors, the HUD's parts on its glass, the hot keys that place them. |
-| `arms` | `[vr] arms=1`: the player's own mech beside the cockpit. Its parts are read once from the picture seen from outside (the parts' constant buffer and vertex buffers), kept in `mw4vr_arms\<mech>.mwa`, and those beside or above the seat are drawn with the cockpit; the arms go forth and back with the sway's steps. |
+| `arms` | `[vr] arms=1`: the player's own mech beside the cockpit. Its parts are read once from the picture seen from outside (the parts' constant buffer and vertex buffers), kept in `mw4vr_arms\<mech>.mwa`, and those beside or above the seat are drawn with the cockpit; the arms go forth and back with the sway's steps, and an arm turns to a glance's side as the game turns it (read from the game's own mech, `mw4hook_abi.h`). The game's own mech is left out of the picture then: by the renderer where its interface can (`docs/mw4hook_api_20261218.md`), else by the mod. |
 | `cross` | The cross-hair taken out of the HUD's picture by its colour, as a layer of its own. |
 | `mask` | The mask of each eye's picture, told by depth: what is the cockpit and how far the world is. With `world_turn` the thread in `vr` turns and shifts the world by it and leaves the cockpit. |
 | `sway`, `note`, `help`, `shot` | The sway's values for its users, and the cockpit's place read where the game hands its cockpit to its renderer; a line of text in the headset; the page of keys (Ctrl+F1); pictures for diagnosis (Ctrl+F12). |
@@ -76,7 +76,27 @@ shared textures and tells the layers under one lock, which the thread holds from
 | `perf` | For a performance run of that test: every frame's length and the time of its parts, and where the render thread is ([PERFORMANCE.md](PERFORMANCE.md)). |
 | `eye_tl_vs.hlsl` / `.h` | The replacement vertex shader for the CPU path. |
 | `vtidx.c` | The positions of methods in Direct3D's vtables, taken from the SDK's own C declarations. |
-| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs. |
+| `inset`, `between`, `pad`, `fast`, `water`, `acm` | For a headset of its own (below): the eyes drawn small with a sharp middle; a picture between two of the game's while the mech turns; the controllers as keys, mouse and joystick; a fast clock, a quiet message queue and a watchdog for a thread that sleeps too long; plain water; the cockpit's corner shade kept on disk. |
+| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick (`[input] controller_stick`). |
+
+## On a headset of its own
+
+The game, MW4Engine DX11 and the mod also run on a Quest 3 alone, in WinlatorXR (Wine, FEX and DXVK on Android),
+whose 32-bit OpenXR runtime hands the eyes to the headset. That is a third way beside the PC's 2D and VR: everything
+it needs is behind switches that are off as the mod comes, and `defaults/quest/mw4vr.ini` and `mw4hook.ini` hold
+what is set there, each switch with a line on why. The processor is emulated and the headset's own app draws on the
+same graphics chip, so most of these switches spend less of either: the eyes drawn at 800 lines with a sharper middle
+(`inset`), the frame handed to the chip in pieces (`gpu_split`), a clock that does not call the system
+(`fast_clock`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
+picture over between two of the game's while the mech turns, the world turned on by half a step; `host_renew` works
+round a runtime that loses one of its images now and then.
+
+`tools/setup/mw4vr_quest.ps1` (the setup's button "Quest...") copies the player's game with the mod to the headset
+over adb and sets those settings there. In the headset's container `tools/quest/mw4vr_quest.cpp` (`mw4vr_quest.exe`)
+puts a shortcut on its desktop that brings the graphics driver, DXVK and the rest along, and then starts the game:
+it has Wine take `version.dll` and `dinput.dll` from the game's folder, names the runtime to the game
+(`XR_RUNTIME_JSON`) and keeps what the game writes to the registry, which the app would lose when it ends the
+container. `tools/quest/run.py` runs the end-to-end test there, unattended, with `mw4run.exe` in the container.
 
 ## How the mod gets between the calls
 

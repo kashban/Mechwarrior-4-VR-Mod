@@ -56,4 +56,11 @@ void perfStart(bool sampling);
 // after every Present: a line for the frame that ended with it; t: the test plan's clock
 void perfFrame(float t);
 
+// a thread's place, by its instruction pointer and its stack, into the log
+void perfWhere(unsigned ip, const std::vector<uint32_t> &stack, DWORD thread);
+// [vr] gpu_log=1: what the graphics card's time goes to, by parts of the frame. A mark books the time since the mark
+// before it to `part` (a text that stays); every ten seconds a line "gpu:" in the log. Nothing without it.
+void gpuMark(ID3D11DeviceContext *c, const char *part);
+void gpuFrame(ID3D11DeviceContext *c); // the frame's last mark was made
+
 #endif // MW4VR_PERF_H

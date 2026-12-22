@@ -12,6 +12,9 @@
 //                             keys=13:LMB:0.3 18:W:5      seconds:key:seconds held - a letter or digit, ESC, SPACE,
 //                                                         ENTER, TAB, F1..F12, LEFT, RIGHT, UP, DOWN, CTRL, ALT, SHIFT,
 //                                                         LMB / RMB (the mouse's buttons)
+//                             axes=5:0:0.5:3              seconds:axis:throw:seconds held - the game's joystick
+//                                                         ([input] controller_stick): 0 X, 1 Y, 2 Z, 3 Rz; -1 to 1
+//                             still=1                     the head upright in one place (a headset nobody wears)
 //                                  43:MOVE:0.5,0.47       the mouse's pointer to this place of the picture (parts of
 //                                                         its width and height), for a click in a menu
 // Seconds count from the frame the camera first sits in the mech. Without MW4VR_E2E none of this does anything.
@@ -19,6 +22,7 @@
 #include "mod.h"
 
 bool g_e2eOn;
+static bool g_e2eStill; // still=1: the head stands, whatever the headset's sensors say (it lies on a table)
 static int g_e2ePerf; // the plan asks for the frames' times (perf.cpp), not for the eyes' colours
 static FILE *g_e2eCsv;
 static ULONGLONG g_e2eStart, g_e2eSeat; // ticks: the first frame, the first frame in the mech (0: not yet)
@@ -34,6 +38,11 @@ struct E2eKey {
     char name[8];
 };
 static std::vector<E2eKey> g_e2eKeys;
+struct E2eAxis {
+    float at, v, hold;
+    int axis;
+};
+static std::vector<E2eAxis> g_e2eAxes;
 
 // indirect ones into the HUD's image while the menu is up (how much the menu shows);
 // 1 - the menu's picture of this frame has no HUD under the sheet
@@ -61,6 +70,10 @@ static int e2eVk(const wchar_t *s, size_t n) {
     return 0;
 }
 static void e2eSend(const E2eKey &k, bool down) {
+    if (k.vk != -3 && padPress(k.vk, down)) { // (a headset on its own: another window is in front there)
+        logf("e2e: %s %s at %.2f s, as the controllers' keys go", k.name, down ? "down" : "up", e2eTime());
+        return;
+    }
     // only into the game: with another program's window in front the key would be typed there
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -108,6 +121,7 @@ static void e2eInit() {
     // perf=1: the frames' times are recorded (perf.cpp) and the eyes' pictures are not read back for their colours -
     // reading them makes the graphics card wait
     g_e2ePerf = GetPrivateProfileIntW(L"e2e", L"perf", 0, plan); // (2: with the sampler)
+    g_e2eStill = GetPrivateProfileIntW(L"e2e", L"still", 0, plan) != 0;
     for (int k = 0; k < 2; ++k) { // yaw=, and pitch= (degrees downwards) written the same way
         GetPrivateProfileStringW(L"e2e", k ? L"pitch" : L"yaw", L"", b, 512, plan);
         for (const wchar_t *p = b; *p;) {
@@ -156,6 +170,20 @@ static void e2eInit() {
         }
         g_e2eKeys.push_back(k);
     }
+    GetPrivateProfileStringW(L"e2e", L"axes", L"", b, 512, plan);
+    for (const wchar_t *p = b; *p;) {
+        float v[4] = {};
+        int n = 0;
+        for (; n < 4; ++n) {
+            wchar_t *end;
+            v[n] = wcstof(p, &end);
+            if (end == p) break;
+            p = end;
+            if (n < 3 && *p++ != L':') break;
+        }
+        if (n < 4) break;
+        g_e2eAxes.push_back({v[0], v[2], v[3], (int)v[1]});
+    }
     g_e2eCsv = _wfsopen((g_dir + L"mw4vr_e2e.csv").c_str(), L"w", _SH_DENYNO);
     if (!g_e2eCsv) {
         logf("e2e: mw4vr_e2e.csv cannot be written - no test");
@@ -191,12 +219,41 @@ static float e2ePlanNow(const std::vector<std::pair<float, float>> &plan) {
 // the head's turn to the right the plan asks for now, in degrees
 float e2eYawNow() { return e2ePlanNow(g_e2eYaw); }
 
+bool e2eAxis(int axis, float *v) {
+    const float t = e2eTime();
+    if (!g_e2eOn || g_e2eAxes.empty()) return false;
+    *v = 0;
+    for (const E2eAxis &a : g_e2eAxes)
+        if (a.axis == axis && t >= a.at && t < a.at + a.hold) *v = a.v;
+    return true;
+}
+
+// with axes in the plan: what the camera does, five times a second (the place, where it looks)
+static void e2eCamera() {
+    static float last = -1;
+    const float t = e2eTime();
+    float m[12];
+    if (g_e2eAxes.empty() || t < 0 || t - last < 0.2f || !vrApiCameraNow(m)) return;
+    last = t;
+    float a[4];
+    for (int i = 0; i < 4; ++i)
+        if (!e2eAxis(i, &a[i])) a[i] = 0;
+    logf("e2e: camera t %.2f axes %.2f %.2f %.2f %.2f place %.2f %.2f %.2f yaw %.2f pitch %.2f", t, a[0], a[1], a[2], a[3],
+         m[3], m[7], m[11], atan2f(m[2], m[10]) / MC_RAD, asinf(fmaxf(-1, fminf(1, m[6]))) / MC_RAD);
+}
+
+bool e2eStill() {
+    e2eInit();
+    return g_e2eOn && g_e2eStill;
+}
+
 // and its nod downwards
 float e2ePitchNow() { return e2ePlanNow(g_e2ePitch); }
 
 // once for every picture the game presents (a paused battle's menu too): the plan's keys go down and up
 void e2eKeysStep() {
     if (!g_e2eOn || !g_e2eSeat) return;
+    e2eCamera();
     float t = (float)(GetTickCount64() - g_e2eSeat) / 1000.0f;
     for (E2eKey &k : g_e2eKeys) {
         if (k.state == 0 && t >= k.at)
@@ -226,8 +283,9 @@ static bool e2eMean(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, float *rgb) 
 void e2eFrame(ID3D11DeviceContext *ctx, ID3D11Texture2D *l, ID3D11Texture2D *r) {
     e2eInit();
     if (!g_e2eOn || !ctx || !l) return;
-    const bool flat = !r;
-    if (flat) r = l;
+    // (on the monitor, [vr] enabled=2, a battle's picture is one picture too - and no menu's)
+    const bool flat = !r && !(g_flat && g_mechSeated);
+    if (!r) r = l;
     // In the mech: the game draws its cockpit and the camera is not outside - for half a second without a break. (A
     // battle begins with a flight around the mech; its very first frame has the cockpit, and started the clock.)
     static int inside;

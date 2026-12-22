@@ -886,14 +886,18 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
             ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_mkArmVS, nullptr, 0);
             ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_mkArmPS, nullptr, 0);
             ORIG(PFN_SetCB, c, VT_Ctx_VSSetConstantBuffers)(c, 1, 1, &g_mkArmCB);
-            const float m3[3] = {a[3], a[7], a[11]};
+            float base[12];
+            memcpy(base, a, sizeof base);
             int shifted = 0;
             for (int i = 0; i < g_armN; ++i) {
                 const ArmPart &p = g_arm[i];
-                if (p.swing != shifted) { // (an arm ahead of or behind its place, as mw5.cpp drew it)
-                    shifted = p.swing;
-                    for (int r = 0; r < 3; ++r) a[r * 4 + 3] = m3[r] + a[r * 4 + 2] * g_m5ArmSw[e] * (float)shifted;
-                    a[20] = shifted > 0 ? MASK_ARM_R : shifted < 0 ? MASK_ARM_L : 1.0f;
+                const int how = p.swing * 3 + p.turn;
+                if (how != shifted) { // (an arm ahead of or behind its place and turned, as mw5.cpp drew it)
+                    shifted = how;
+                    float place[12];
+                    armsPlace(p.swing, p.turn, g_m5ArmSw[e], place);
+                    mcMul34(base, place, a);
+                    a[20] = p.swing > 0 ? MASK_ARM_R : p.swing < 0 ? MASK_ARM_L : 1.0f;
                     if (FAILED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkArmCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &am))) break;
                     memcpy(am.pData, a, sizeof a);
                     ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, g_mkArmCB, 0);

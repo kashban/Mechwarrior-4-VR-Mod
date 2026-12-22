@@ -3,6 +3,7 @@
 #define MW4VR_SHOT_H
 
 extern int g_shotOne; // a single picture is due
+extern bool g_shotBetween; // a test run's picture was taken: the one between it and the next frame is due too (vr.cpp)
 // the texture's pixels, every step-th of them, as BGR rows top-down into out (appended at column x0 of a
 // picture ow wide: out must hold ow * (height / step) * 3 bytes); false: this format is not read
 bool shotRead(ID3D11DeviceContext *ctx, ID3D11Texture2D *src, UINT step, uint8_t *out, UINT ow, UINT x0, UINT w,
