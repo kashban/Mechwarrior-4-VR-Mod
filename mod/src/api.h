@@ -26,6 +26,7 @@ bool apiFourViews(); // the renderer takes four views in a frame
 bool apiInputKnown();
 bool apiInput(const MW4InputState *state);
 extern bool g_apiPaused; // this frame is a paused battle's (its menu is up)
+extern bool g_apiScreenUp; // this frame is a screen's opened from that menu (the options): one flat picture
 extern int g_apiHold;    // [vr] load_hold: a mission's first pictures are held back until all of it is loaded
 extern bool g_apiMenu;   // this frame is a menu's own screen, one flat picture (no battle, cutscene or loading screen)
 
