@@ -834,8 +834,9 @@ static DWORD WINAPI sndWatch(void *) {
 
 // ---- the game's sound taken over ----
 // The game opens its sound before it loads Direct3D, and with it the mod: the device, the primary buffer and the
-// listener are there already. With the first frame the mod's objects are put in their places, each with the
-// reference the game had. That is done while no channel holds a sound yet.
+// listener are there already. As the renderer makes its device the mod's objects are put in their places, each with
+// the reference the game had. That has to be done while no channel holds a sound yet: by the first frame the
+// intro's or the menu's play already. (Tried again with each frame all the same.)
 struct SndGame { // what lies at [GM_DSOUND_OBJ]
     IDirectSound3DListener *ear;
     IDirectSoundBuffer *primary;
@@ -902,7 +903,13 @@ static void sndAdopt(SndGame *g, const GUID &guid) {
     g->ds = d, g->primary = b, g->ear = &b->ear;
 }
 // true: the game's DirectSound goes through the mod
-static bool sndHook() {
+static bool sndBusy() { // sounds are in use: later then
+    static int tries;
+    if (++tries == 1 || tries == 1000)
+        logf("sound: [vr] sound_keep waits - the game has sounds in use already (try %d)", tries);
+    return false;
+}
+bool soundHook() {
     static int state = -1; // -1: to be done, 0: not, 1: done
     if (state >= 0) return state == 1;
     if (!GetPrivateProfileIntW(L"vr", L"sound_keep", 1, (g_dir + L"mw4vr.ini").c_str())) return state = 0, false;
@@ -912,25 +919,27 @@ static bool sndHook() {
     SndGame *g = nullptr;
     GUID guid = {};
     SndFound found = g_sndCreate ? sndFind(&g, &guid) : SND_NO;
-    if (found == SND_BUSY) return false; // (the next frame then)
+    if (found == SND_BUSY) return sndBusy();
     if (found == SND_OPEN) {
         CRITICAL_SECTION *const cs = (CRITICAL_SECTION *)GM_DSOUND_CS; // (the game's other threads play sounds too)
         EnterCriticalSection(cs);
         found = sndFind(&g, &guid);
         if (found == SND_OPEN) sndAdopt(g, guid);
         LeaveCriticalSection(cs);
-        if (found == SND_BUSY) return false;
+        if (found == SND_BUSY) return sndBusy();
     }
     state = found != SND_NO;
-    if (state)
+    if (state) {
         *(SndPFN_Create *)GM_DSOUND_CREATE = sndCreate;
+        logf("sound: [vr] sound_keep - %s", found == SND_OPEN ? "the game's open sound was taken over" : "ready before the game opens its sound");
+    }
     else
         logf("sound: [vr] sound_keep NOT on: the game's DirectSound was not found");
     return state == 1;
 }
 
 void soundFrame() {
-    if (!sndHook() || g_sndDevices.empty()) return;
+    if (!soundHook() || g_sndDevices.empty()) return;
     static int drop = -1;
     static DWORD dropAt;
     static bool told, watch;

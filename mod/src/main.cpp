@@ -817,6 +817,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter *a, D3D_DRIVER_TYP
     if (!loadReal() || !r_CreateDevice) return E_FAIL;
     const bool api = apiProbe(); // (mw4hook's own interface: nothing of ours is hooked or patched)
     if (!api && !g_dev && !g_vrInitRunning) renderSizeApply();
+    soundHook();
     HRESULT hr = r_CreateDevice(a, dt, sw, fl, fls, nfl, sdk, dev, ofl, ctx);
     logf("D3D11CreateDevice(adapter %p, driver %d, flags 0x%x, %u levels) -> 0x%08lx", a, (int)dt, fl, nfl, hr);
     if (SUCCEEDED(hr) && dev && *dev) {
@@ -846,6 +847,7 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(IDXGIAdapter *a, D3
                                                              ID3D11Device **dev, D3D_FEATURE_LEVEL *ofl,
                                                              ID3D11DeviceContext **ctx) {
     if (!loadReal() || !r_CreateDeviceAndSwapChain) return E_FAIL;
+    soundHook();
     HRESULT hr = r_CreateDeviceAndSwapChain(a, dt, sw, fl, fls, nfl, sdk, scd, sc, dev, ofl, ctx);
     logf("D3D11CreateDeviceAndSwapChain -> 0x%08lx", hr);
     if (apiProbe()) {
