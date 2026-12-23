@@ -286,6 +286,8 @@ No picture, or a worse one, since v11.101     world_turn=0 in mw4vr.ini: the fra
 Other mechs or vehicles tear or smear         world_move=0 in mw4vr.ini: what moves by its own is no
                               longer carried on between the game's frames (it doubles as it crosses
                               the view instead).
+The box on a target looks wrong or broken     mark_move=0 in mw4vr.ini: it is shown with the HUD again (and
+                              jumps after its target as the mech turns, at a low frame rate).
 A fault that came with v12                    [vr] api=0 in mw4vr.ini: MW4VR draws its own way, as up to
                               v11.101, not through MW4Engine's interface (no world_move then) -
                               please report what it mends.
@@ -624,6 +626,8 @@ Kein Bild oder ein schlechteres seit v11.101  world_turn=0 in mw4vr.ini: Die Bil
 Andere Mechs oder Fahrzeuge reißen/schmieren  world_move=0 in mw4vr.ini: Was sich selbst bewegt, wird nicht
                               mehr zwischen den Bildern des Spiels weitergeführt (es doppelt sich
                               dafür, wenn es durchs Bild zieht).
+Der Rahmen am Ziel sieht falsch aus           mark_move=0 in mw4vr.ini: Er wird wieder mit dem HUD gezeigt
+                              (und springt bei niedriger Bildrate beim Drehen dem Ziel hinterher).
 Ein Fehler, der mit v12 kam                   [vr] api=0 in mw4vr.ini: MW4VR zeichnet auf seine eigene Art
                               wie bis v11.101, nicht über die Schnittstelle von MW4Engine (dann
                               ohne world_move) - bitte melden, was das behebt.

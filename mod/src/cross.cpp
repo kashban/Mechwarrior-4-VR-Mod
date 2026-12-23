@@ -8,6 +8,7 @@
 // go to the runtime's own functions, so the mod's book-keeping of the game's state stays as it is.
 
 #include "mod.h"
+#include "mark_hlsl.h"
 
 typedef void(STDMETHODCALLTYPE *CrPFN_Viewports)(ID3D11DeviceContext *, UINT, const D3D11_VIEWPORT *);
 typedef void(STDMETHODCALLTYPE *CrPFN_Draw)(ID3D11DeviceContext *, UINT, UINT);
@@ -437,6 +438,258 @@ bool crossSplit(ID3D11DeviceContext *c, ID3D11ShaderResourceView *part, ID3D11Te
 
     bound.back(c);
     return true;
+}
+
+// A view of an eye's picture to blend into as the runtime blends a layer: in linear light. Its values are encoded
+// (sRGB), whatever the texture's own format says. null: a format the marks are not drawn into.
+static ID3D11RenderTargetView *crEyeView(ID3D11Texture2D *tex) {
+    struct Kept {
+        ID3D11Texture2D *tex; // (the view keeps it alive: its address is no other's)
+        ID3D11RenderTargetView *view;
+    };
+    static Kept kept[16];
+    static int next;
+    for (const Kept &k : kept)
+        if (k.tex == tex) return k.view;
+    D3D11_TEXTURE2D_DESC td;
+    tex->GetDesc(&td);
+    D3D11_RENDER_TARGET_VIEW_DESC d = {};
+    d.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    switch (td.Format) {
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        break;
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        break;
+    default:
+        return nullptr;
+    }
+    ID3D11RenderTargetView *v = nullptr;
+    if (td.SampleDesc.Count != 1 || FAILED(g_dev->CreateRenderTargetView(tex, &d, &v)) || !v) return nullptr;
+    Kept &k = kept[next++ % 16];
+    if (k.view) k.view->Release();
+    k = {tex, v};
+    return v;
+}
+
+// ---- the box on a target ([vr] mark_move; vr.cpp, markDraw) ----
+// A square of 0.049 of the HUD picture's height, red (a friend's: blue), dense at its rim and clear inside, its
+// brightness pulsing. Colour does not tell it: over an enemy the cross-hair is red as well, with the range and the
+// target's name, and so are the arc on the side a hit came from, the arrow to a target out of view, lines of text.
+// Its shape does: two upright edges as far apart as they are long, and two level ones between them. Looked for in
+// four steps on the graphics card - how much of an edge each column has, the best pair of columns, the same for the
+// rows between them. (In 189 pictures of battles: 66 boxes, the worst with 0.39 of its edges found, most with above
+// 0.8 - a red cross-hair before it, half pulsed away; no other picture had more than 0.12.)
+// (The text of its shaders: mark_hlsl.h.)
+struct MarkCb {
+    float at0[4], atU[4], atV[4], part[4];
+    int size[4], way[4];
+};
+static struct {
+    int state = 0; // 0: not made yet, 1: ready, -1: failed (the box stays in the HUD)
+    ID3D11ComputeShader *edges, *pair;
+    ID3D11VertexShader *vs, *vsPatch;
+    ID3D11PixelShader *mark, *out, *patch;
+    ID3D11BlendState *goes; // what is there times 1 less the shader's alpha, colour and alpha
+    ID3D11RasterizerState *raster; // (cut at the near plane: what lies behind the eye, and where there is no box)
+    ID3D11Buffer *cb;
+    ID3D11UnorderedAccessView *count, *best;
+    ID3D11ShaderResourceView *found, *hud; // (hud: the picture looked through last)
+    ID3D11Texture2D *hudOf;
+    int size[4];
+} g_mk;
+
+static bool mkMake() {
+    if (!g_compile || !g_dev) return false;
+    ID3DBlob *code[7] = {}, *err[7] = {};
+    HRESULT hr[7];
+    hr[0] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "cs_edges", "cs_5_0", 1 << 15, 0,
+                      &code[0], &err[0]);
+    hr[1] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "cs_pair", "cs_5_0", 1 << 15, 0,
+                      &code[1], &err[1]);
+    hr[2] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "vs_mark", "vs_5_0", 1 << 15, 0,
+                      &code[2], &err[2]);
+    hr[3] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "ps_mark", "ps_5_0", 1 << 15, 0,
+                      &code[3], &err[3]);
+    hr[4] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "ps_out", "ps_5_0", 1 << 15, 0,
+                      &code[4], &err[4]);
+    hr[5] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "vs_patch", "vs_5_0", 1 << 15, 0,
+                      &code[5], &err[5]);
+    hr[6] = g_compile(g_mkHlsl, sizeof(g_mkHlsl) - 1, "mark", nullptr, nullptr, "ps_patch", "ps_5_0", 1 << 15, 0,
+                      &code[6], &err[6]);
+    bool ok = true;
+    for (int i = 0; i < 7; ++i) {
+        if (FAILED(hr[i]) || !code[i]) {
+            logf("hud: the target box's shader %d failed to compile (0x%08lx): %s", i, hr[i],
+                 err[i] ? (const char *)err[i]->GetBufferPointer() : "");
+            ok = false;
+        }
+        if (err[i]) err[i]->Release();
+    }
+    ok = ok && SUCCEEDED(g_dev->CreateComputeShader(code[0]->GetBufferPointer(), code[0]->GetBufferSize(), nullptr, &g_mk.edges)) &&
+         SUCCEEDED(g_dev->CreateComputeShader(code[1]->GetBufferPointer(), code[1]->GetBufferSize(), nullptr, &g_mk.pair)) &&
+         SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreateVertexShader)(
+             g_dev, code[2]->GetBufferPointer(), code[2]->GetBufferSize(), nullptr, (void **)&g_mk.vs)) &&
+         SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+             g_dev, code[3]->GetBufferPointer(), code[3]->GetBufferSize(), nullptr, (void **)&g_mk.mark)) &&
+         SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+             g_dev, code[4]->GetBufferPointer(), code[4]->GetBufferSize(), nullptr, (void **)&g_mk.out)) &&
+         SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreateVertexShader)(
+             g_dev, code[5]->GetBufferPointer(), code[5]->GetBufferSize(), nullptr, (void **)&g_mk.vsPatch)) &&
+         SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+             g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_mk.patch));
+    for (ID3DBlob *b : code)
+        if (b) b->Release();
+    if (!ok) return false;
+    D3D11_BLEND_DESC bd = {};
+    bd.RenderTarget[0].BlendEnable = TRUE;
+    bd.RenderTarget[0].SrcBlend = bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+    bd.RenderTarget[0].DestBlend = bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bd.RenderTarget[0].BlendOp = bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    D3D11_RASTERIZER_DESC rd = {};
+    rd.FillMode = D3D11_FILL_SOLID, rd.CullMode = D3D11_CULL_NONE, rd.DepthClipEnable = TRUE;
+    if (FAILED(g_dev->CreateRasterizerState(&rd, &g_mk.raster))) return false;
+    D3D11_BUFFER_DESC d = {};
+    d.ByteWidth = sizeof(MarkCb), d.Usage = D3D11_USAGE_DYNAMIC;
+    d.BindFlags = D3D11_BIND_CONSTANT_BUFFER, d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(g_dev->CreateBlendState(&bd, &g_mk.goes)) || FAILED(g_dev->CreateBuffer(&d, nullptr, &g_mk.cb))) return false;
+    for (int i = 0; i < 2; ++i) {
+        D3D11_BUFFER_DESC s = {};
+        s.ByteWidth = 4 * (i ? 2 : 8192), s.StructureByteStride = 4, s.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        s.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+        ID3D11Buffer *b = nullptr;
+        if (FAILED(g_dev->CreateBuffer(&s, nullptr, &b)) || !b) return false;
+        ok = ok && SUCCEEDED(g_dev->CreateUnorderedAccessView(b, nullptr, i ? &g_mk.best : &g_mk.count));
+        if (i) ok = ok && SUCCEEDED(g_dev->CreateShaderResourceView(b, nullptr, &g_mk.found));
+        b->Release(); // (its views keep it)
+    }
+    return ok;
+}
+
+static bool mkTell(ID3D11DeviceContext *c, const MarkCb &v) {
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(c->Map(g_mk.cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
+    memcpy(m.pData, &v, sizeof v);
+    c->Unmap(g_mk.cb, 0);
+    return true;
+}
+
+bool crossMarkFind(ID3D11DeviceContext *c, ID3D11Texture2D *hud) {
+    if (g_crState == 0) g_crState = crCreate() ? 1 : -1; // (its states are used below)
+    if (g_mk.state == 0) g_mk.state = g_crState == 1 && mkMake() ? 1 : -1;
+    if (g_mk.state != 1) return false;
+    D3D11_TEXTURE2D_DESC d;
+    hud->GetDesc(&d);
+    if (!(d.BindFlags & D3D11_BIND_SHADER_RESOURCE) || d.SampleDesc.Count != 1 || d.Width > 8192 || d.Height > 8192) return false;
+    if (g_mk.hudOf != hud) { // (the view keeps the picture alive: its address is no other's)
+        if (g_mk.hud) g_mk.hud->Release();
+        g_mk.hud = nullptr, g_mk.hudOf = nullptr;
+        if (FAILED(g_dev->CreateShaderResourceView(hud, nullptr, &g_mk.hud)) || !g_mk.hud) return false;
+        g_mk.hudOf = hud;
+    }
+    MarkCb v = {};
+    // (the game draws for a picture 1300 high: an edge of it is that much wider here)
+    v.size[0] = (int)d.Width, v.size[1] = (int)d.Height;
+    v.size[2] = max(1, (int)((float)d.Height / 1300 + 0.5f)), v.size[3] = (int)(0.049f * (float)d.Height);
+    memcpy(g_mk.size, v.size, sizeof v.size);
+    // the compute stage as it was, put back after
+    ID3D11ComputeShader *csWas = nullptr;
+    ID3D11ShaderResourceView *srvWas = nullptr;
+    ID3D11UnorderedAccessView *uavWas[2] = {};
+    ID3D11Buffer *cbWas = nullptr;
+    c->CSGetShader(&csWas, nullptr, nullptr);
+    c->CSGetShaderResources(0, 1, &srvWas);
+    c->CSGetUnorderedAccessViews(0, 2, uavWas);
+    c->CSGetConstantBuffers(0, 1, &cbWas);
+    ID3D11UnorderedAccessView *uav[2] = {g_mk.count, g_mk.best};
+    const UINT zero[4] = {}, keep[2] = {~0u, ~0u};
+    c->ClearUnorderedAccessViewUint(g_mk.best, zero);
+    c->CSSetUnorderedAccessViews(0, 2, uav, keep);
+    c->CSSetShaderResources(0, 1, &g_mk.hud);
+    c->CSSetConstantBuffers(0, 1, &g_mk.cb);
+    bool ok = true;
+    for (int w = 0; ok && w < 2; ++w) {
+        v.way[0] = w;
+        ok = mkTell(c, v);
+        const UINT groups = ((w ? d.Height : d.Width) + 63) / 64;
+        for (ID3D11ComputeShader *s : {g_mk.edges, g_mk.pair}) {
+            if (!ok) break;
+            c->CSSetShader(s, nullptr, 0);
+            c->Dispatch(groups, 1, 1);
+        }
+    }
+    c->CSSetUnorderedAccessViews(0, 2, uavWas, keep);
+    c->CSSetShaderResources(0, 1, &srvWas);
+    c->CSSetConstantBuffers(0, 1, &cbWas);
+    c->CSSetShader(csWas, nullptr, 0);
+    IUnknown *rel[] = {csWas, srvWas, uavWas[0], uavWas[1], cbWas};
+    for (IUnknown *u : rel)
+        if (u) u->Release();
+    return ok;
+}
+
+enum MarkTo { MARK_EYE, MARK_OUT, MARK_PATCH };
+// the box found last, into rt (w x h)
+static bool mkDraw(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, UINT w, UINT h, const float (*at)[4],
+                   const float *part, MarkTo to) {
+    MarkCb v = {};
+    for (int i = 0; at && i < 4; ++i) v.at0[i] = at[0][i], v.atU[i] = at[1][i] - at[0][i], v.atV[i] = at[2][i] - at[0][i];
+    if (part) memcpy(v.part, part, sizeof v.part);
+    memcpy(v.size, g_mk.size, sizeof v.size);
+    if (!mkTell(c, v)) return false;
+    CrBound bound(c);
+    ID3D11Buffer *vsWas = nullptr, *psWas = nullptr;
+    ID3D11ShaderResourceView *srvWas = nullptr;
+    c->VSGetConstantBuffers(0, 1, &vsWas);
+    c->PSGetConstantBuffers(0, 1, &psWas);
+    c->VSGetShaderResources(1, 1, &srvWas);
+    const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
+    const float one[4] = {1, 1, 1, 1};
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rt, nullptr);
+    ORIG(CrPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+    c->PSSetShaderResources(0, 1, &g_mk.hud);
+    c->VSSetShaderResources(1, 1, &g_mk.found);
+    ORIG(PFN_SetCB, c, VT_Ctx_VSSetConstantBuffers)(c, 0, 1, &g_mk.cb);
+    c->PSSetConstantBuffers(0, 1, &g_mk.cb);
+    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, to == MARK_PATCH ? g_mk.vsPatch : g_mk.vs, nullptr, 0);
+    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(
+        c, to == MARK_PATCH ? g_mk.patch : to == MARK_OUT ? g_mk.out : g_mk.mark, nullptr, 0);
+    c->RSSetState(g_mk.raster);
+    c->OMSetBlendState(to == MARK_PATCH ? g_crBlend : to == MARK_OUT ? g_mk.goes : g_crOver, one, 0xffffffff);
+    crDrawN(c, to == MARK_PATCH ? 3 : 6, 0);
+    ORIG(PFN_SetCB, c, VT_Ctx_VSSetConstantBuffers)(c, 0, 1, &vsWas);
+    c->PSSetConstantBuffers(0, 1, &psWas);
+    c->VSSetShaderResources(1, 1, &srvWas);
+    IUnknown *rel[] = {vsWas, psWas, srvWas};
+    for (IUnknown *u : rel)
+        if (u) u->Release();
+    bound.back(c);
+    return true;
+}
+bool crossMarkDraw(ID3D11DeviceContext *c, ID3D11Texture2D *eye, const float (*at)[4]) {
+    ID3D11RenderTargetView *rt = g_mk.state == 1 && eye ? crEyeView(eye) : nullptr;
+    if (!rt) return false;
+    D3D11_TEXTURE2D_DESC d;
+    eye->GetDesc(&d);
+    return mkDraw(c, rt, d.Width, d.Height, at, nullptr, MARK_EYE);
+}
+bool crossMarkOut(ID3D11DeviceContext *c, ID3D11Texture2D *image, const float *part) {
+    bool lin;
+    ID3D11RenderTargetView *rt = g_mk.state == 1 && image ? crView(image, &lin) : nullptr;
+    if (!rt) return false;
+    D3D11_TEXTURE2D_DESC d;
+    image->GetDesc(&d);
+    static const float whole[3][4] = {{-1, 1, 0.5f, 1}, {1, 1, 0.5f, 1}, {-1, -1, 0.5f, 1}};
+    return mkDraw(c, rt, d.Width, d.Height, whole, part, MARK_OUT);
+}
+bool crossMarkPatch(ID3D11DeviceContext *c, ID3D11RenderTargetView *to) {
+    // (the box, a rim about it - ps_patch - and the first row)
+    if (g_mk.state != 1 || !to || g_mk.size[3] + 6 + 2 * g_mk.size[2] + 3 > CROSS_MARK_PX) return false;
+    return mkDraw(c, to, CROSS_MARK_PX, CROSS_MARK_PX, nullptr, nullptr, MARK_PATCH);
 }
 
 // A paused battle's menu without the HUD under it: now, the HUD's picture with the menu, and kept, the last one

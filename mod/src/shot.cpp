@@ -12,6 +12,7 @@ static D3D11_TEXTURE2D_DESC g_shotStageD;
 int g_shotOne;           // a single picture is due
 bool g_shotBetween;
 static int g_shotSeries; // frames of the series left
+bool shotDue() { return g_shotOne || g_shotSeries > 0; }
 static unsigned g_shotCount;
 
 static float shotHalf(uint16_t h) {

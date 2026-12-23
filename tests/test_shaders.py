@@ -56,13 +56,14 @@ class Sources(unittest.TestCase):
                                                  ('g_maskHlsl', 'ps', 'ps_5_0'), ('g_maskHlsl', 'ps_arm', 'ps_5_0'), ('g_maskHlsl', 'ps_move', 'ps_5_0'), ('g_maskHlsl', 'ps_mv', 'ps_5_0'),
                                                  ('g_maskHlsl', 'ps_obj', 'ps_5_0'),
                                                  ('g_maskHlsl', 'vs', 'vs_5_0'), ('g_maskHlsl', 'vs_arm', 'vs_5_0'), ('g_maskHlsl', 'vs_obj', 'vs_5_0'),
+                                                 ('g_mkHlsl', 'cs_edges', 'cs_5_0'), ('g_mkHlsl', 'cs_pair', 'cs_5_0'), ('g_mkHlsl', 'ps_mark', 'ps_5_0'), ('g_mkHlsl', 'ps_out', 'ps_5_0'), ('g_mkHlsl', 'ps_patch', 'ps_5_0'), ('g_mkHlsl', 'vs_mark', 'vs_5_0'), ('g_mkHlsl', 'vs_patch', 'vs_5_0'),
                                                  ('g_recHlsl', 'ps', 'ps_5_0'), ('g_recHlsl', 'vs', 'vs_5_0'),
                                                  ('g_turnHlsl', 'ps', 'ps_5_0'), ('g_turnHlsl', 'vs', 'vs_5_0'), ('g_waHlsl', 'ps', 'ps_5_0')])
 
 
 @unittest.skipUnless(FXC and os.path.exists(FXC), 'no fxc.exe (Windows SDK)')
 class Compile(unittest.TestCase):
-    TEXTS = {'g_aaHlsl': 'aa.cpp', 'g_btHlsl': 'between.cpp', 'g_inHlsl': 'inset.cpp', 'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_labHlsl': 'lab.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp', 'g_waHlsl': 'water.cpp'}
+    TEXTS = {'g_aaHlsl': 'aa.cpp', 'g_btHlsl': 'between.cpp', 'g_inHlsl': 'inset.cpp', 'g_eyeTlHlsl': 'eye_tl_vs.h', 'g_m5Hlsl': 'mw5.cpp', 'g_crHlsl': 'cross.cpp', 'g_mkHlsl': 'mark_hlsl.h', 'g_labHlsl': 'lab.cpp', 'g_recHlsl': 'rec.cpp', 'g_maskHlsl': 'mask.cpp', 'g_turnHlsl': 'vr.cpp', 'g_waHlsl': 'water.cpp'}
 
     def test_all(self):
         for var, entry, target in compile_calls():

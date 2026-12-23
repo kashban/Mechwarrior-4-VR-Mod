@@ -127,6 +127,10 @@ world_turn=1
 ;
 ; Read at the start.
 world_move=1
+; The box that marks a target goes on with the world between the game's frames, as world_turn carries on what lies
+; under it (with world_turn=1, from the mech's seat; not while the zoom window is open).
+; 0: it stands until the game's next frame, and jumps after its target as the mech turns. Read at the start.
+mark_move=1
 ; 1 = in a battle the cursor is kept inside the game's window (no loss of keyboard input at full stick)
 mouse_capture=1
 ; 1 = the game goes on when its audio device goes (Virtual Desktop takes it away when the headset has slept for some
