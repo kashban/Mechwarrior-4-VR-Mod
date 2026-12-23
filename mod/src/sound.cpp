@@ -55,8 +55,8 @@ struct SndBuffer3D final : IDirectSound3DBuffer {
     DS3DBUFFER p = {};
     HRESULT put(HRESULT r);
     STDMETHODIMP QueryInterface(REFIID, void **) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
     STDMETHODIMP GetAllParameters(LPDS3DBUFFER) override;
     STDMETHODIMP GetConeAngles(LPDWORD, LPDWORD) override;
     STDMETHODIMP GetConeOrientation(D3DVECTOR *) override;
@@ -83,8 +83,8 @@ struct SndListener final : IDirectSound3DListener {
     DS3DLISTENER p = {};
     HRESULT put(HRESULT r);
     STDMETHODIMP QueryInterface(REFIID, void **) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
     STDMETHODIMP GetAllParameters(LPDS3DLISTENER) override;
     STDMETHODIMP GetDistanceFactor(D3DVALUE *) override;
     STDMETHODIMP GetDopplerFactor(D3DVALUE *) override;
@@ -134,8 +134,8 @@ struct SndBuffer final : IDirectSoundBuffer {
     IUnknown *query(REFIID id);
 
     STDMETHODIMP QueryInterface(REFIID, void **) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
     STDMETHODIMP GetCaps(LPDSBCAPS) override;
     STDMETHODIMP GetCurrentPosition(LPDWORD, LPDWORD) override;
     STDMETHODIMP GetFormat(LPWAVEFORMATEX, DWORD, LPDWORD) override;
@@ -170,8 +170,8 @@ struct SndDevice final : IDirectSound {
     void lose(const char *why, HRESULT r, DWORD wait = SND_RETRY_MS);
     void revive();
     STDMETHODIMP QueryInterface(REFIID, void **) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
+    ULONG STDMETHODCALLTYPE AddRef() override;
+    ULONG STDMETHODCALLTYPE Release() override;
     STDMETHODIMP CreateSoundBuffer(LPCDSBUFFERDESC, LPDIRECTSOUNDBUFFER *, LPUNKNOWN) override;
     STDMETHODIMP GetCaps(LPDSCAPS) override;
     STDMETHODIMP DuplicateSoundBuffer(LPDIRECTSOUNDBUFFER, LPDIRECTSOUNDBUFFER *) override;
@@ -313,11 +313,11 @@ STDMETHODIMP SndBuffer::QueryInterface(REFIID id, void **out) {
     // (anything else, the effects of old sound cards among it, is DirectSound's own answer)
     return real ? real->QueryInterface(id, out) : E_NOINTERFACE;
 }
-STDMETHODIMP_(ULONG) SndBuffer::AddRef() {
+ULONG STDMETHODCALLTYPE SndBuffer::AddRef() {
     SND_LOCK;
     return ++refs;
 }
-STDMETHODIMP_(ULONG) SndBuffer::Release() {
+ULONG STDMETHODCALLTYPE SndBuffer::Release() {
     SND_LOCK;
     const ULONG n = --refs;
     if (!n) delete this;
@@ -516,8 +516,8 @@ STDMETHODIMP SndBuffer::Restore() {
 // ---- a buffer's place ----
 HRESULT SndBuffer3D::put(HRESULT r) { return b->ok(r) ? r : DS_OK; }
 STDMETHODIMP SndBuffer3D::QueryInterface(REFIID id, void **out) { return b->QueryInterface(id, out); }
-STDMETHODIMP_(ULONG) SndBuffer3D::AddRef() { return b->AddRef(); }
-STDMETHODIMP_(ULONG) SndBuffer3D::Release() { return b->Release(); }
+ULONG STDMETHODCALLTYPE SndBuffer3D::AddRef() { return b->AddRef(); }
+ULONG STDMETHODCALLTYPE SndBuffer3D::Release() { return b->Release(); }
 STDMETHODIMP SndBuffer3D::GetAllParameters(LPDS3DBUFFER o) {
     SND_LOCK;
     if (!o || o->dwSize < sizeof *o) return DSERR_INVALIDPARAM;
@@ -596,8 +596,8 @@ STDMETHODIMP SndBuffer3D::SetVelocity(D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD 
 // ---- the listener ----
 HRESULT SndListener::put(HRESULT r) { return b->ok(r) ? r : DS_OK; }
 STDMETHODIMP SndListener::QueryInterface(REFIID id, void **out) { return b->QueryInterface(id, out); }
-STDMETHODIMP_(ULONG) SndListener::AddRef() { return b->AddRef(); }
-STDMETHODIMP_(ULONG) SndListener::Release() { return b->Release(); }
+ULONG STDMETHODCALLTYPE SndListener::AddRef() { return b->AddRef(); }
+ULONG STDMETHODCALLTYPE SndListener::Release() { return b->Release(); }
 STDMETHODIMP SndListener::GetAllParameters(LPDS3DLISTENER o) {
     SND_LOCK;
     if (!o || o->dwSize < sizeof *o) return DSERR_INVALIDPARAM;
@@ -702,11 +702,11 @@ STDMETHODIMP SndDevice::QueryInterface(REFIID id, void **out) {
     AddRef();
     return S_OK;
 }
-STDMETHODIMP_(ULONG) SndDevice::AddRef() {
+ULONG STDMETHODCALLTYPE SndDevice::AddRef() {
     SND_LOCK;
     return ++refs;
 }
-STDMETHODIMP_(ULONG) SndDevice::Release() {
+ULONG STDMETHODCALLTYPE SndDevice::Release() {
     SND_LOCK;
     const ULONG n = --refs;
     if (!n) {
