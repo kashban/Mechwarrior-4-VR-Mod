@@ -20,6 +20,7 @@
 #include <mmreg.h>
 #include <dsound.h>
 #include <memory>
+#include <unordered_map>
 
 typedef HRESULT(WINAPI *SndPFN_Create)(LPCGUID, LPDIRECTSOUND *, LPUNKNOWN);
 typedef HRESULT(WINAPI *SndPFN_DeviceID)(LPCGUID, LPGUID);
@@ -120,6 +121,9 @@ struct SndBuffer final : IDirectSoundBuffer {
     SndBuffer3D three;
     SndListener ear;
     bool hasThree = false, hasEar = false;
+    // one the game had before the mod came: its own pointers, which stay the game's (never released here)
+    IDirectSoundBuffer *old = nullptr;
+    IDirectSound3DBuffer *oldThree = nullptr;
 
     explicit SndBuffer(SndDevice *d);
     ~SndBuffer();
@@ -159,6 +163,8 @@ struct SndBuffer final : IDirectSoundBuffer {
 struct SndDevice final : IDirectSound {
     ULONG refs = 1;
     IDirectSound *real = nullptr;
+    IDirectSound *first = nullptr; // the one the game opened before the mod came: kept, its buffers go on as names
+    bool lost = false;             // it was lost at least once
     GUID guid = {};      // the device it was opened on
     bool follow = false; // that was Windows' default device: the sound goes along when another becomes it
     HWND hwnd = nullptr;
@@ -182,8 +188,17 @@ struct SndDevice final : IDirectSound {
     STDMETHODIMP Initialize(LPCGUID) override { return DSERR_ALREADYINITIALIZED; }
 };
 static std::vector<SndDevice *> g_sndDevices;
+static SndBuffer *sndOldBuffer(IDirectSoundBuffer *b);
 
-#define SND_LOCK std::lock_guard<std::recursive_mutex> sndLock(g_sndMx)
+// the lock, and how deep in the mod's own code its owner is: calls from there are DirectSound's own (see SndVia)
+static int g_sndDepth;
+struct SndGuard {
+    SndGuard() { g_sndMx.lock(), ++g_sndDepth; }
+    ~SndGuard() { --g_sndDepth, g_sndMx.unlock(); }
+    SndGuard(const SndGuard &) = delete;
+    SndGuard &operator=(const SndGuard &) = delete;
+};
+#define SND_LOCK SndGuard sndLock
 template <class T> static void sndFree(T *&p) {
     if (p) p->Release();
     p = nullptr;
@@ -201,6 +216,8 @@ SndBuffer::~SndBuffer() {
     dev->Release();
 }
 void SndBuffer::drop() {
+    if (three.real == oldThree) three.real = nullptr;
+    if (real == old) real = nullptr;
     sndFree(three.real);
     sndFree(ear.real);
     sndFree(real);
@@ -662,7 +679,9 @@ STDMETHODIMP SndListener::CommitDeferredSettings() {
 void SndDevice::lose(const char *why, HRESULT r, DWORD wait) {
     if (!real) return;
     for (SndBuffer *b : all) b->clock(), b->drop();
+    if (real == first) real = nullptr;
     sndFree(real);
+    lost = true;
     tryAt = GetTickCount() + wait;
     logf("sound: %s (%08lx) - the game goes on without sound until there is one; %u sounds kept", why, (unsigned long)r,
          (unsigned)all.size());
@@ -757,10 +776,10 @@ STDMETHODIMP SndDevice::DuplicateSoundBuffer(LPDIRECTSOUNDBUFFER from, LPDIRECTS
     if (!from || !out) return DSERR_INVALIDPARAM;
     *out = nullptr;
     const auto it = std::find(all.begin(), all.end(), static_cast<SndBuffer *>(from));
-    if (it == all.end() || (*it)->primary()) return DSERR_INVALIDPARAM;
-    SndBuffer *const s = *it;
+    SndBuffer *const s = it != all.end() ? *it : sndOldBuffer(from);
+    if (!s || s->primary()) return DSERR_INVALIDPARAM;
     IDirectSoundBuffer *r = nullptr;
-    if (real) {
+    if (real && s->real) {
         const HRESULT hr = real->DuplicateSoundBuffer(s->real, &r);
         if (sndGone(hr))
             lose("the audio device is gone", hr);
@@ -771,6 +790,7 @@ STDMETHODIMP SndDevice::DuplicateSoundBuffer(LPDIRECTSOUNDBUFFER from, LPDIRECTS
     b->desc = s->desc, b->format = s->format, b->data = s->data, b->caps = s->caps;
     b->volume = s->volume, b->pan = s->pan, b->frequency = s->frequency;
     if (r) b->take(r);
+    if (!r && real) b->again(real); // (what it is made from could not be made: from the kept data then)
     *out = b;
     return DS_OK;
 }
@@ -833,18 +853,19 @@ static DWORD WINAPI sndWatch(void *) {
 }
 
 // ---- the game's sound taken over ----
-// The game opens its sound before it loads Direct3D, and with it the mod: the device, the primary buffer and the
-// listener are there already. As the renderer makes its device the mod's objects are put in their places, each with
-// the reference the game had. That has to be done while no channel holds a sound yet: by the first frame the
-// intro's or the menu's play already. (Tried again with each frame all the same.)
+// The game opens its sound before it loads Direct3D, and with it the mod, and in a start by hand the intro's or the
+// menu's sounds are there by then. The device, the primary buffer and the listener are known places: the mod's
+// objects are put there, each with the reference the game had. The sounds' own buffers lie all over the game. Their
+// pointers stay as they are; their class' methods are changed instead (SndVia): a call for such a buffer goes to
+// the mod's object for it, which is made with the first call - its data and state are read from the buffer.
 struct SndGame { // what lies at [GM_DSOUND_OBJ]
     IDirectSound3DListener *ear;
     IDirectSoundBuffer *primary;
     IDirectSound3DBuffer *test;
     IDirectSound *ds;
 };
-enum SndFound { SND_NO, SND_CLOSED, SND_OPEN, SND_BUSY };
-static SndFound sndFind(SndGame **game, GUID *guid) {
+enum SndFound { SND_NO, SND_CLOSED, SND_OPEN };
+static SndFound sndFindIn(SndGame **game, GUID *guid, IDirectSoundBuffer **used, uint32_t *uses) {
     __try {
         if (*(SndPFN_Create *)GM_DSOUND_CREATE != g_sndCreate) return SND_NO;
         if (!*(const uint32_t *)GM_DSOUND_ON) return SND_CLOSED;
@@ -853,7 +874,7 @@ static SndFound sndFind(SndGame **game, GUID *guid) {
         const uint32_t *const ch = (const uint32_t *)GM_DSOUND_CHANNELS, n = ch[0], at = *(const uint32_t *)GM_DSOUND_INDEX;
         if (n > 256 || at > 7) return SND_NO;
         for (uint32_t i = 0; i < n; ++i)
-            if (ch[1 + i] && *(const uint32_t *)(uintptr_t)ch[1 + i]) return SND_BUSY;
+            if (ch[1 + i] && *(IDirectSoundBuffer **)(uintptr_t)ch[1 + i]) used[(*uses)++] = *(IDirectSoundBuffer **)(uintptr_t)ch[1 + i];
         *guid = *(const GUID *)(GM_DSOUND_LIST + at * GM_DSOUND_LIST_SIZE);
         *game = g;
         return SND_OPEN;
@@ -861,6 +882,198 @@ static SndFound sndFind(SndGame **game, GUID *guid) {
         return SND_NO;
     }
 }
+static SndFound sndFind(SndGame **game, GUID *guid, std::vector<IDirectSoundBuffer *> *used) {
+    IDirectSoundBuffer *b[256] = {};
+    uint32_t n = 0;
+    const SndFound f = sndFindIn(game, guid, b, &n);
+    used->assign(b, b + n);
+    return f;
+}
+
+static std::unordered_map<void *, SndBuffer *> g_sndOld; // by the game's pointer: a buffer's, or its place's
+static SndDevice *g_sndOldDevice;
+enum { SND_BUFFER_METHODS = 21, SND_3D_METHODS = 21 };
+template <class C> struct SndClass { // what stood in the class' table of methods
+    static void *orig[SND_BUFFER_METHODS];
+};
+template <class C> void *SndClass<C>::orig[SND_BUFFER_METHODS];
+
+static SndBuffer *sndOldBuffer(IDirectSoundBuffer *o) {
+    SND_LOCK;
+    if (!o || !g_sndOldDevice) return nullptr;
+    const auto it = g_sndOld.find(o);
+    if (it != g_sndOld.end()) return it->second;
+    DSBCAPS c = {};
+    c.dwSize = sizeof c;
+    if (FAILED(o->GetCaps(&c)) || (c.dwFlags & DSBCAPS_PRIMARYBUFFER)) return nullptr;
+    SndBuffer *b = new SndBuffer(g_sndOldDevice);
+    b->old = b->real = o;
+    b->caps = c;
+    b->desc.dwSize = sizeof(DSBUFFERDESC1);
+    b->desc.dwFlags = c.dwFlags & ~(DWORD)(DSBCAPS_LOCHARDWARE | DSBCAPS_LOCSOFTWARE);
+    b->desc.dwBufferBytes = c.dwBufferBytes;
+    BYTE f[256] = {};
+    DWORD n = 0;
+    if (SUCCEEDED(o->GetFormat((LPWAVEFORMATEX)f, sizeof f, &n)) && n >= sizeof(PCMWAVEFORMAT)) b->setFormat((const WAVEFORMATEX *)f);
+    b->data = std::make_shared<SndData>();
+    b->data->bytes.assign(c.dwBufferBytes, (BYTE)(b->wf() && b->wf()->wBitsPerSample == 8 ? 0x80 : 0));
+    void *p = nullptr;
+    if (SUCCEEDED(o->Lock(0, 0, &p, &n, nullptr, nullptr, DSBLOCK_ENTIREBUFFER))) {
+        memcpy(b->data->bytes.data(), p, (std::min)(n, c.dwBufferBytes));
+        o->Unlock(p, 0, nullptr, 0);
+        b->start = (BYTE *)p;
+    }
+    if (c.dwFlags & DSBCAPS_CTRLVOLUME) o->GetVolume(&b->volume);
+    if (c.dwFlags & DSBCAPS_CTRLPAN) o->GetPan(&b->pan);
+    if (c.dwFlags & DSBCAPS_CTRLFREQUENCY) o->GetFrequency(&b->frequency);
+    DWORD st = 0;
+    if (SUCCEEDED(o->GetStatus(&st)) && !(st & DSBSTATUS_BUFFERLOST)) {
+        b->playing = (st & DSBSTATUS_PLAYING) != 0;
+        b->flags = st & DSBSTATUS_LOOPING ? DSBPLAY_LOOPING : 0;
+        o->GetCurrentPosition(&b->at, nullptr);
+    }
+    b->since = perfNow();
+    IDirectSound3DBuffer *t = nullptr;
+    if ((c.dwFlags & DSBCAPS_CTRL3D) && SUCCEEDED(o->QueryInterface(SND_IID_3D, (void **)&t)) && t) {
+        b->hasThree = true;
+        b->three.p.dwSize = sizeof b->three.p;
+        t->GetAllParameters(&b->three.p);
+        b->oldThree = b->three.real = t;
+        g_sndOld[t] = b;
+        t->Release(); // (it lives as long as the game's buffer)
+    }
+    g_sndOld[o] = b;
+    if (g_sndOldDevice->lost) { // first seen after the loss: the game's own is dead already
+        b->drop();
+        if (g_sndOldDevice->real) b->again(g_sndOldDevice->real);
+    }
+    return b;
+}
+template <class C> static C *sndOld(IUnknown *o);
+template <> SndBuffer *sndOld<SndBuffer>(IUnknown *o) { return sndOldBuffer((IDirectSoundBuffer *)o); }
+template <> SndBuffer3D *sndOld<SndBuffer3D>(IUnknown *o) {
+    SND_LOCK;
+    auto it = g_sndOld.find(o);
+    if (it == g_sndOld.end()) { // its buffer was not seen yet
+        IDirectSoundBuffer *b = nullptr;
+        if (FAILED(o->QueryInterface(SND_IID_BUFFER, (void **)&b)) || !b) return nullptr;
+        sndOldBuffer(b);
+        b->Release();
+        it = g_sndOld.find(o);
+    }
+    return it == g_sndOld.end() ? nullptr : &it->second->three;
+}
+
+// A method of DirectSound's own class, for every object of it. The mod's own calls go through (g_sndDepth); one of
+// the game's is for a buffer from before the mod: to the mod's object for it.
+template <int I, auto M> struct SndVia;
+template <int I, class C, class... A, HRESULT (STDMETHODCALLTYPE C::*M)(A...)> struct SndVia<I, M> {
+    static HRESULT STDMETHODCALLTYPE call(IUnknown *self, A... a) {
+        std::lock_guard<std::recursive_mutex> lk(g_sndMx);
+        C *const o = g_sndDepth ? nullptr : sndOld<C>(self);
+        if (o) return (o->*M)(a...);
+        return ((HRESULT(STDMETHODCALLTYPE *)(IUnknown *, A...))SndClass<C>::orig[I])(self, a...);
+    }
+};
+// The references are the game's object's own; with the last one the mod's object goes too.
+template <class C> static ULONG STDMETHODCALLTYPE sndOldRelease(IUnknown *self) {
+    std::lock_guard<std::recursive_mutex> lk(g_sndMx);
+    const bool game = !g_sndDepth;
+    SndBuffer *b = nullptr;
+    if (game) {
+        const auto it = g_sndOld.find(self);
+        if (it != g_sndOld.end()) b = it->second;
+    }
+    ++g_sndDepth;
+    const ULONG n = ((ULONG(STDMETHODCALLTYPE *)(IUnknown *))SndClass<C>::orig[2])(self);
+    if (!n && b) {
+        g_sndOld.erase(self);
+        if (self == (IUnknown *)b->old) {
+            if (b->oldThree) g_sndOld.erase(b->oldThree);
+            delete b;
+        } else { // its place alone was given back
+            if (b->three.real == b->oldThree) b->three.real = nullptr;
+            b->oldThree = nullptr;
+        }
+    }
+    --g_sndDepth;
+    return n;
+}
+
+// puts the mod's methods into the table an object's class has
+template <class C> static bool sndPatch(IUnknown *o, void *const *mine) {
+    void **const table = *(void ***)o;
+    if (SndClass<C>::orig[2]) return true;
+    DWORD was = 0;
+    if (!VirtualProtect(table, SND_BUFFER_METHODS * sizeof(void *), PAGE_READWRITE, &was)) return false;
+    for (int i = 0; i < SND_BUFFER_METHODS; ++i) SndClass<C>::orig[i] = table[i];
+    for (int i = 0; i < SND_BUFFER_METHODS; ++i)
+        if (mine[i]) table[i] = mine[i];
+    VirtualProtect(table, SND_BUFFER_METHODS * sizeof(void *), was, &was);
+    return true;
+}
+#define SND_VIA(i, cls, name) (void *)&SndVia<i, &cls::name>::call
+// (QueryInterface, AddRef and Initialize stay DirectSound's)
+static void *const g_sndBufferMine[SND_BUFFER_METHODS] = {
+    nullptr,
+    nullptr,
+    (void *)&sndOldRelease<SndBuffer>,
+    SND_VIA(3, SndBuffer, GetCaps),
+    SND_VIA(4, SndBuffer, GetCurrentPosition),
+    SND_VIA(5, SndBuffer, GetFormat),
+    SND_VIA(6, SndBuffer, GetVolume),
+    SND_VIA(7, SndBuffer, GetPan),
+    SND_VIA(8, SndBuffer, GetFrequency),
+    SND_VIA(9, SndBuffer, GetStatus),
+    nullptr,
+    SND_VIA(11, SndBuffer, Lock),
+    SND_VIA(12, SndBuffer, Play),
+    SND_VIA(13, SndBuffer, SetCurrentPosition),
+    SND_VIA(14, SndBuffer, SetFormat),
+    SND_VIA(15, SndBuffer, SetVolume),
+    SND_VIA(16, SndBuffer, SetPan),
+    SND_VIA(17, SndBuffer, SetFrequency),
+    SND_VIA(18, SndBuffer, Stop),
+    SND_VIA(19, SndBuffer, Unlock),
+    SND_VIA(20, SndBuffer, Restore),
+};
+static void *const g_snd3DMine[SND_3D_METHODS] = {
+    nullptr,
+    nullptr,
+    (void *)&sndOldRelease<SndBuffer3D>,
+    SND_VIA(3, SndBuffer3D, GetAllParameters),
+    SND_VIA(4, SndBuffer3D, GetConeAngles),
+    SND_VIA(5, SndBuffer3D, GetConeOrientation),
+    SND_VIA(6, SndBuffer3D, GetConeOutsideVolume),
+    SND_VIA(7, SndBuffer3D, GetMaxDistance),
+    SND_VIA(8, SndBuffer3D, GetMinDistance),
+    SND_VIA(9, SndBuffer3D, GetMode),
+    SND_VIA(10, SndBuffer3D, GetPosition),
+    SND_VIA(11, SndBuffer3D, GetVelocity),
+    SND_VIA(12, SndBuffer3D, SetAllParameters),
+    SND_VIA(13, SndBuffer3D, SetConeAngles),
+    SND_VIA(14, SndBuffer3D, SetConeOrientation),
+    SND_VIA(15, SndBuffer3D, SetConeOutsideVolume),
+    SND_VIA(16, SndBuffer3D, SetMaxDistance),
+    SND_VIA(17, SndBuffer3D, SetMinDistance),
+    SND_VIA(18, SndBuffer3D, SetMode),
+    SND_VIA(19, SndBuffer3D, SetPosition),
+    SND_VIA(20, SndBuffer3D, SetVelocity),
+};
+// A buffer of the mod's own shows where the tables are: also when the game has none yet, or none with a place.
+static bool sndTables(IDirectSound *ds) {
+    PCMWAVEFORMAT f = {{WAVE_FORMAT_PCM, 1, 22050, 44100, 2}, 16};
+    DSBUFFERDESC1 d = {sizeof d, DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME, 4410, 0, (LPWAVEFORMATEX)&f};
+    IDirectSoundBuffer *b = nullptr;
+    IDirectSound3DBuffer *t = nullptr;
+    bool ok = SUCCEEDED(ds->CreateSoundBuffer((LPCDSBUFFERDESC)&d, &b, nullptr)) && b;
+    ok = ok && SUCCEEDED(b->QueryInterface(SND_IID_3D, (void **)&t)) && t;
+    ok = ok && sndPatch<SndBuffer>(b, g_sndBufferMine) && sndPatch<SndBuffer3D>(t, g_snd3DMine);
+    if (t) t->Release();
+    if (b) b->Release();
+    return ok;
+}
+
 static SndDevice *sndDevice(IDirectSound *real, const GUID *g) {
     SndDevice *d = new SndDevice;
     d->real = real;
@@ -883,8 +1096,9 @@ static HRESULT WINAPI sndCreate(LPCGUID g, LPDIRECTSOUND *out, LPUNKNOWN outer) 
     *out = sndDevice(r, g);
     return DS_OK;
 }
-static void sndAdopt(SndGame *g, const GUID &guid) {
+static bool sndAdopt(SndGame *g, const GUID &guid, const std::vector<IDirectSoundBuffer *> &used) {
     SND_LOCK;
+    if (!sndTables(g->ds)) return false;
     SndDevice *d = sndDevice(g->ds, &guid);
     d->hwnd = *(HWND *)GM_HWND, d->level = DSSCL_PRIORITY; // (as the game sets it)
     SndBuffer *b = new SndBuffer(d);
@@ -900,15 +1114,13 @@ static void sndAdopt(SndGame *g, const GUID &guid) {
     b->ear.real = g->ear;
     b->ear.p.dwSize = sizeof b->ear.p;
     b->ear.real->GetAllParameters(&b->ear.p);
+    d->first = g->ds;
+    g_sndOldDevice = d;
+    for (IDirectSoundBuffer *o : used) sndOldBuffer(o);
     g->ds = d, g->primary = b, g->ear = &b->ear;
+    return true;
 }
 // true: the game's DirectSound goes through the mod
-static bool sndBusy() { // sounds are in use: later then
-    static int tries;
-    if (++tries == 1 || tries == 1000)
-        logf("sound: [vr] sound_keep waits - the game has sounds in use already (try %d)", tries);
-    return false;
-}
 bool soundHook() {
     static int state = -1; // -1: to be done, 0: not, 1: done
     if (state >= 0) return state == 1;
@@ -918,23 +1130,23 @@ bool soundHook() {
     g_sndDeviceID = m ? (SndPFN_DeviceID)GetProcAddress(m, "GetDeviceID") : nullptr;
     SndGame *g = nullptr;
     GUID guid = {};
-    SndFound found = g_sndCreate ? sndFind(&g, &guid) : SND_NO;
-    if (found == SND_BUSY) return sndBusy();
+    std::vector<IDirectSoundBuffer *> used;
+    CRITICAL_SECTION *const cs = (CRITICAL_SECTION *)GM_DSOUND_CS; // (the game's other threads play sounds too)
+    SndFound found = g_sndCreate ? sndFind(&g, &guid, &used) : SND_NO;
     if (found == SND_OPEN) {
-        CRITICAL_SECTION *const cs = (CRITICAL_SECTION *)GM_DSOUND_CS; // (the game's other threads play sounds too)
         EnterCriticalSection(cs);
-        found = sndFind(&g, &guid);
-        if (found == SND_OPEN) sndAdopt(g, guid);
+        found = sndFind(&g, &guid, &used);
+        if (found == SND_OPEN && !sndAdopt(g, guid, used)) found = SND_NO;
         LeaveCriticalSection(cs);
-        if (found == SND_BUSY) return sndBusy();
     }
     state = found != SND_NO;
     if (state) {
         *(SndPFN_Create *)GM_DSOUND_CREATE = sndCreate;
-        logf("sound: [vr] sound_keep - %s", found == SND_OPEN ? "the game's open sound was taken over" : "ready before the game opens its sound");
+        logf("sound: [vr] sound_keep - %s, %u sounds in use", found == SND_OPEN ? "the game's open sound was taken over" : "ready before the game opens its sound",
+             (unsigned)used.size());
+    } else {
+        logf("sound: [vr] sound_keep NOT on: the game's DirectSound was not found or could not be taken over");
     }
-    else
-        logf("sound: [vr] sound_keep NOT on: the game's DirectSound was not found");
     return state == 1;
 }
 
