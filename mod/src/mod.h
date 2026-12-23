@@ -25,6 +25,7 @@
 #include "inset.h"
 #include "between.h"
 #include "acm.h"
+#include "sound.h"
 #include "water.h"
 #include "fast.h"
 #include "arms.h"

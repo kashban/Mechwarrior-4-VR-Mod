@@ -2,6 +2,7 @@
 // tests/core_test.cpp can test them outside the game (tests/mutate.py plants errors into this file).
 #pragma once
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 // ---- 3x4 matrices (rows: axis x, y, z; the fourth column the translation) ----
@@ -1576,4 +1577,18 @@ static inline void mcCamWay(const float *Bn, const float *Be, const float *A, fl
     for (int i = 0; i < 3; ++i) loc[i] = Bn[i] * dw[0] + Bn[4 + i] * dw[1] + Bn[8 + i] * dw[2];
     for (int k = 0; k < 3; ++k) out[k] = A[k] * loc[0] + A[3 + k] * loc[1] + A[6 + k] * loc[2];
     out[2] = -out[2];
+}
+// Where a sound is, in bytes, ms after it was at `from`, at perSec bytes a second (sound.cpp: a sound that plays on
+// without a device). At the start of a sample (align bytes). A sound that does not loop ends: then 0.
+static inline uint32_t mcSoundAt(uint32_t from, double ms, uint32_t perSec, uint32_t size, uint32_t align, bool loop,
+                                 bool *ended) {
+    *ended = false;
+    if (!size || !align) return 0;
+    const double at = from + ms * perSec / 1000;
+    if (!loop && at >= size) {
+        *ended = true;
+        return 0;
+    }
+    const uint32_t p = (uint32_t)fmod(at, size);
+    return p - p % align;
 }

@@ -292,6 +292,8 @@ A fault that came with v12                    [vr] api=0 in mw4vr.ini: MW4VR dra
 The water's reflections flicker               water_reflection=0.3 and water_reflection_scale=0.5 in
                               mw4hook.ini (the mirrored scene is drawn without anti-aliasing).
 Things vanish at the picture's edge           fov=130 in mw4hook.ini.
+The game ends when the headset sleeps         Fixed: the game goes on when its audio device goes (sound_keep=1 in
+                              mw4vr.ini, on as the mod comes) and plays on when there is one again.
 The game dies at start-up     Is the mod's dinput.dll in the game's folder?
 Windows asks for administrator rights         Start with mw4vr_start.cmd, not the exe.
 The cockpit is too large or small, you sit wrong      Ctrl+Ins / Del and Ctrl+arrows, then Ctrl+F10.
@@ -628,6 +630,9 @@ Ein Fehler, der mit v12 kam                   [vr] api=0 in mw4vr.ini: MW4VR zei
 Spiegelungen auf dem Wasser flimmern          water_reflection=0.3 und water_reflection_scale=0.5 in
                               mw4hook.ini (die gespiegelte Szene wird ohne Kantenglättung gezeichnet).
 Dinge verschwinden am Bildrand                fov=130 in mw4hook.ini.
+Spiel endet, wenn das Headset schläft         Behoben: Das Spiel läuft weiter, wenn sein Audiogerät verschwindet
+                              (sound_keep=1 in mw4vr.ini, so kommt der Mod), und klingt wieder,
+                              sobald eines da ist.
 Spiel stürzt beim Start ab    Liegt die dinput.dll des Mods im Spielordner?
 Windows fragt nach Administratorrechten       Mit mw4vr_start.cmd starten, nicht mit der exe.
 Cockpit zu groß oder klein, Sitz falsch       Strg+Einfg / Entf und Strg+Pfeile, dann Strg+F10.
