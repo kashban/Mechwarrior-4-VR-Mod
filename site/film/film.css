@@ -297,3 +297,32 @@ footer .small { font-size: 12px; opacity: .7; }
     radial-gradient(circle at 12px calc(100% - 12px), #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px),
     radial-gradient(circle at calc(100% - 12px) calc(100% - 12px), #b5b4a6 0 3px, #1f1f1c 3.5px 5px, transparent 5.5px);
 }
+
+/* 6 · the cockpit scan (cockpit/scan.js): a still from the seat until the visitor climbs in */
+.scan[hidden], .scan [hidden] { display: none !important; }
+.scan h3 { color: #fff; font-size: 22px; margin: 0 0 .5em; }
+.scan .scan-bar + h3 { margin-top: 2.4em; }
+.scan-view { position: relative; aspect-ratio: 16 / 9; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.scan-view:fullscreen { border: 0; border-radius: 0; aspect-ratio: auto; }
+.scan-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.scan-view.drag canvas { cursor: grabbing; }
+.scan-poster { position: absolute; inset: 0; display: grid; place-items: center; background: var(--panel) center / cover no-repeat; }
+.scan-enter { font-size: 18px; padding: 14px 24px; box-shadow: 0 6px 30px #000a; }
+.scan-enter small { display: block; font-size: 13px; font-weight: 400; opacity: .75; margin-top: 2px; }
+.scan-load { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; text-shadow: 0 1px 6px #000; }
+.scan-load p { margin: 0; }
+.ring {
+  width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 50%;
+  background: conic-gradient(var(--hud) calc(var(--p, 0) * 1%), #ffffff26 0);
+  -webkit-mask: radial-gradient(circle 22px, transparent 98%, #000); mask: radial-gradient(circle 22px, transparent 98%, #000);
+}
+.ring.spin { background: conic-gradient(var(--hud) 30%, #ffffff26 0); animation: scan-spin 1s linear infinite; }
+@keyframes scan-spin { to { transform: rotate(1turn); } }
+.scan-tools { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.scan-tools .button { background: #0a0d10cc; }
+.scan-bar { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; margin-top: 12px; }
+.scan-picks { display: flex; gap: 8px; }
+.scan-picks .button[aria-pressed='true'] { border-color: var(--hud); color: #fff; }
+.scan-credit { margin: 0; color: var(--dim); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .ring.spin { animation: none; } }
+.scan button { font: inherit; cursor: pointer; }

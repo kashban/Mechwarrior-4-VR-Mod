@@ -26,6 +26,13 @@
         })();
     </script>
     <script src="film/film.js" defer></script>
+    <!-- the cockpit scan (section 6): three.js and Spark lie in cockpit/lib/ and load only when a visitor climbs in -->
+    <script type="importmap">
+        {"imports": {"three": "./cockpit/lib/three.module.min.js",
+                     "three/addons/": "./cockpit/lib/addons/",
+                     "@sparkjsdev/spark": "./cockpit/lib/spark.module.min.js"}}
+    </script>
+    <script type="module" src="cockpit/scan.js"></script>
 </head>
 
 <body>
@@ -227,9 +234,39 @@
             </div>
         </section>
 
-        <!-- 6 · two fights on YouTube: the posters move a little with the pointer -->
+        <!-- 6 · a cockpit to look around in, then two fights on YouTube: the posters move a little with the pointer -->
         <section id="ansehen" class="watch">
             <h2 class="sec"><span lang="de">Ansehen</span><span lang="en">See it</span></h2>
+
+            <!-- the cockpit scan: hidden until cockpit/scans.json is there (cockpit/scan.js) -->
+            <div id="scan" class="scan" hidden>
+                <h3><span lang="de">Setz dich hinein</span><span lang="en">Take a seat</span></h3>
+                <p class="note"><span lang="de">Ein 3D-Scan des Cockpits, gemacht aus einer Aufnahme mit der Mod.
+                        Ziehen zum Umsehen. Im Browser eines Headsets, etwa dem der Quest, sitzt du in echtem 3D
+                        darin.</span><span lang="en">A 3D scan of the cockpit, made from a recording with the mod. Drag
+                        to look around. In a headset's browser, the Quest's for one, you sit in it in true
+                        3D.</span></p>
+                <div class="scan-view" tabindex="0">
+                    <canvas aria-label="Cockpit"></canvas>
+                    <div class="scan-poster"><button class="button primary scan-enter" type="button"></button></div>
+                    <div class="scan-load" hidden>
+                        <div class="ring"></div>
+                        <p class="scan-status" aria-live="polite"></p>
+                    </div>
+                    <div class="scan-tools" hidden>
+                        <button class="button scan-reset" type="button"><span lang="de">Nach vorn</span><span
+                                lang="en">Look ahead</span></button>
+                        <button class="button scan-full" type="button"><span lang="de">Vollbild</span><span
+                                lang="en">Full screen</span></button>
+                    </div>
+                </div>
+                <div class="scan-bar">
+                    <div class="scan-picks"></div>
+                    <p class="scan-credit"></p>
+                </div>
+                <h3><span lang="de">Zwei Gefechte in VR180</span><span lang="en">Two fights in VR180</span></h3>
+            </div>
+
             <p class="note"><span lang="de">Zwei vollständige Gefechte, wie beide Augen sie sahen, VR180 in 8K. In der
                     YouTube-App eines Headsets umgeben sie den Zuschauer räumlich; am Monitor lässt sich das Bild mit
                     der Maus drehen.</span><span lang="en">Two full fights as both eyes saw them, VR180 in 8K. In a
