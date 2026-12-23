@@ -69,6 +69,7 @@ Recording|rec_audio|Sound in the video|S|check|The video has the game's sound.
 Recording|rec_light|Recording light|A|check|A red light beside the cross-hair while a video runs.
 General|tracking|Head tracking|S|check|The view follows your head (Ctrl+Home recentres). Off = a fixed screen.
 General|mouse_capture|Keep the cursor in the window|S|check|Keeps the mouse cursor inside the game's window in a battle.
+General|sound_keep|Sound outlives its device|A|check|The game goes on when its audio device goes (the headset asleep) and plays on the device Windows uses then. Needs a restart.
 General|help_size|Help page size|S|text|Size of the help page (Ctrl+F1), 30 to 96 per cent.
 General|help_pause|Help page pauses the game|A|check|The game waits while the help page is up.
 General|help_clock|Pause hidden from the game|A|check|The game does not notice the time the help page was up.

@@ -3357,6 +3357,25 @@ static int __cdecl rtcStop(int, const char *, int, const char *, const char *, .
 }
 #endif
 
+// a sound that plays on by the clock
+static void testSoundAt() {
+    bool e = true;
+    CHECK(mcSoundAt(100, 0, 88200, 1000, 4, false, &e) == 100 && !e);
+    CHECK(mcSoundAt(100, 1, 88000, 1000, 4, false, &e) == 188 && !e);
+    CHECK(mcSoundAt(2, 0, 88000, 1000, 4, false, &e) == 0 && !e); // the sample's start
+    CHECK(mcSoundAt(103, 0, 88000, 1000, 4, false, &e) == 100 && !e);
+    CHECK(mcSoundAt(0, 1000, 1000, 1000, 4, false, &e) == 0 && e); // through: just at the end
+    CHECK(mcSoundAt(0, 999, 1000, 1000, 1, false, &e) == 999 && !e);
+    CHECK(mcSoundAt(0, 5000, 1000, 1000, 1, false, &e) == 0 && e);
+    CHECK(mcSoundAt(0, 1000, 1000, 1000, 1, true, &e) == 0 && !e); // a loop begins anew
+    CHECK(mcSoundAt(10, 100000, 1000, 1000000, 1, true, &e) == 100010 && !e);
+    CHECK(mcSoundAt(600, 700, 1000, 1000, 1, true, &e) == 300 && !e);
+    CHECK(mcSoundAt(5, 1, 1000, 0, 4, true, &e) == 0 && !e);
+    CHECK(mcSoundAt(5, 1, 1000, 10, 0, true, &e) == 0 && !e);
+    e = true;
+    CHECK(mcSoundAt(5, 1, 1000, 0, 4, false, &e) == 0 && !e);
+}
+
 int main() {
 #ifdef __MSVC_RUNTIME_CHECKS
     _RTC_SetErrorFunc(rtcStop);
@@ -3379,6 +3398,7 @@ int main() {
     testTurn();
     testOrigOf();
     testPaceEdges(), testQuatFromMAll(), testTurnEdges(), testListEdges();
+    testSoundAt();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

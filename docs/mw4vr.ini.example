@@ -129,6 +129,10 @@ world_turn=1
 world_move=1
 ; 1 = in a battle the cursor is kept inside the game's window (no loss of keyboard input at full stick)
 mouse_capture=1
+; 1 = the game goes on when its audio device goes (Virtual Desktop takes it away when the headset has slept for some
+; minutes; the game ended with an error then) and plays on Windows' default device, also when that changes.
+; Read at the start.
+sound_keep=1
 
 ; --- sizes and the seat (the values for a cockpit nobody has set yet; see "cockpit profiles" below) ---
 ; head movement in the game times this: larger = the whole world looks smaller (Ctrl+Shift+Ins / Del)
@@ -307,3 +311,5 @@ mech_reproject=1
 ;   (Ctrl+Shift+F11), the labels of a frame some seconds into a battle, and every 10 s a line "pace:" (how many
 ;   periods of the headset each frame stood)
 level=0
+; - N above 0 = a test of sound_keep: every N seconds as if the audio device was gone, for five seconds
+sound_drop=0

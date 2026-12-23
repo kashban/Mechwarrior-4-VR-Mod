@@ -671,6 +671,7 @@ void mouseCapture() {
     runBehind(w);
     vrWindowFront(w);
     acmStart();
+    soundFrame();
     fastFrame();
     static HWND lastFg = (HWND)(INT_PTR)-1;
     if (fg != lastFg) {

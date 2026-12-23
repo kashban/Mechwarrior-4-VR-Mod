@@ -93,6 +93,14 @@ static const uint64_t HK_PS_BACKDROP = 0x3c49bfee1754587bull; // a small camera'
 // --- MW4Mercs.exe ---
 static const uintptr_t GM_CAMERA_DRAW = 0x4b6ec0; // CameraElement::Draw (mw4hook puts a jmp there)
 static const uintptr_t GM_HWND = 0x1241050;       // HWND of the game's window
+static const uintptr_t GM_DSOUND_CREATE = 0x12d2ed8; // the game's pointer to DirectSoundCreate
+static const uintptr_t GM_DSOUND_ON = 0x123e8bc;     // 1: the game's sound is open
+static const uintptr_t GM_DSOUND_CS = 0x1240a08;     // its CRITICAL_SECTION
+static const uintptr_t GM_DSOUND_OBJ = 0x123e8b4;    // -> listener, primary buffer, a test's 3D buffer, IDirectSound
+static const uintptr_t GM_DSOUND_CHANNELS = 0x123e7b0; // how many, then a pointer to each; it begins with its buffer
+static const uintptr_t GM_DSOUND_INDEX = 0x123fc54;  // the device that is open: its place in ...
+static const uintptr_t GM_DSOUND_LIST = 0x123e8d0;   // ... the list of devices, each begins with its GUID
+static const uint32_t GM_DSOUND_LIST_SIZE = 0x270;   // (from one to the next)
 // a scene element (the camera is one)
 enum : uint32_t {
     EL_PARENT = 0x10, // the element above it
