@@ -29,8 +29,8 @@ renderer mod and needs it.
 ## Requirements
 
 - MechWarrior 4: Mercenaries, MekTek MekPak 3.1c
-- MW4Engine DX11 (https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul), **build 20261125_d0cbae4**, that is v1.0.8 (the mod checks the build and switches parts of itself off with
-  any other)
+- MW4Engine DX11 (https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul), **build 20261125_d0cbae4**, that is v1.0.8, or the
+  build of 18 December 2026 (with a build older than v1.0.8 parts of the mod switch themselves off)
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over SteamVR
   (the Steam Link app). Meta Quest Link's own runtime does not work.
 - A fast graphics card: every frame is drawn twice at a high resolution.
