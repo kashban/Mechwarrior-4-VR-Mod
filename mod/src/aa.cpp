@@ -88,10 +88,12 @@ float4 ps_lin(float4 pos : SV_Position) : SV_Target { return aa(pos, true); }
 Texture2D hist : register(t1); // what the frames before came to
 Texture2D mot : register(t2);  // xy: a pixel's place in this frame less its place in the last, parts of the picture
 Texture2D<float> dep : register(t3);
+Texture2D gone : register(t4); // what each pixel of the frame before was (kept, below)
 cbuffer P : register(b0) {
     float4 g_p; // x: this frame's least share; y: 1 = nearer is a larger depth; z: 1 = the depth is told;
                 // w: how much the mixed picture is sharpened
-    float4 g_q; // x: the game's own cockpit is nearer than this depth (0: none in the picture)
+    float4 g_q; // x: the game's own cockpit is nearer than this depth (0: none in the picture); y: 1 = what the
+                // frame before's pixels were is told
     // ps_seat alone:
     float4 g_m[3]; // the eye's view a frame ago from its view now, for what is fixed to the cockpit
     float4 g_v;    // the view: clip x = g_v.x x + g_v.z z, clip y = g_v.y y + g_v.w z
@@ -127,17 +129,35 @@ float3 old(float2 uv, float2 size) {
     r += hist.SampleLevel(s, float2(p3.x, p3.y), 0).rgb * w3.x * w3.y;
     return r;
 }
-float4 ps_time(float4 pos : SV_Position) : SV_Target {
+// What a pixel is, for the next frame, in ten bits each: its way (an eighth of the picture at most) and how near it is
+// (the depth's logarithm: a step is a seventieth of the distance).
+float4 kept(float2 way, float z) {
+    return float4(saturate(way * 4 + 0.5), saturate(1 + log2(max(g_p.y > 0.5 ? z : 1 - z, 1e-6)) / 20), 1);
+}
+// 1: what lay in this pixel's old place (the pixels its colour is mixed from there) was nearer and went another way:
+// it was before this place and has gone on. Both are asked: leaves that come and go within a pixel are nearer, too,
+// but stay; and as the head begins to turn every way is another than a frame ago, but nothing is nearer.
+float passed(float2 was, float4 me, float2 size, int2 last) {
+    const int2 b = int2(floor(was * size - 0.5));
+    float most = 0;
+    for (int i = 0; i < 4; ++i) {
+        const float4 k = gone.Load(int3(clamp(b + int2(i & 1, i >> 1), 0, last), 0));
+        if ((k.z - me.z) * 20 > 0.3) most = max(most, saturate((length((k.xy - me.xy) * size) / 4 - 2) / 4));
+    }
+    return most;
+}
+float4 ps_time(float4 pos : SV_Position, out float4 me : SV_Target1) : SV_Target0 {
     float w, h, mw, mh;
     t.GetDimensions(w, h);
     mot.GetDimensions(mw, mh);
     const float2 size = float2(w, h);
     const int2 ip = int2(pos.xy), last = int2(size) - 1;
     const float4 now = t.Load(int3(ip, 0));
+    float z = g_p.z > 0.5 ? dep.Load(int3(ip, 0)) : 0;
+    me = kept(mot.Load(int3(int2(pos.xy / size * float2(mw, mh)), 0)).xy, z);
     // the game's own cockpit goes with the head, not with the world its way is told of: the frame alone
     if (g_p.z > 0.5 && g_q.x > 0) {
-        const float zc = dep.Load(int3(ip, 0));
-        if (g_p.y > 0.5 ? zc > g_q.x : zc < g_q.x) return now;
+        if (g_p.y > 0.5 ? z > g_q.x : z < g_q.x) return now;
     }
     const float3 c = squash(now.rgb);
     // what the neighbours show now
@@ -152,7 +172,6 @@ float4 ps_time(float4 pos : SV_Position) : SV_Target {
     int2 whose = ip;
     if (g_p.z > 0.5) {
         static const int2 cross[4] = {int2(0, -1), int2(-1, 0), int2(1, 0), int2(0, 1)};
-        float z = dep.Load(int3(ip, 0));
         for (int j = 0; j < 4; ++j) {
             const int2 q = clamp(ip + cross[j], 0, last);
             const float zq = dep.Load(int3(q, 0));
@@ -160,11 +179,16 @@ float4 ps_time(float4 pos : SV_Position) : SV_Target {
         }
     }
     const float2 way = mot.Load(int3(int2((float2(whose) + 0.5) / size * float2(mw, mh)), 0)).xy;
+    me = kept(way, z);
     const float2 was = pos.xy / size - way;
     if (any(was < 0) || any(was > 1)) return now; // it came in from beyond the picture's edge
     const float3 o = clamp(squash(old(was, size)), lo, hi);
     // what goes fast across the picture takes more of the new frame: its old picture is a little off anyway
-    const float share = lerp(g_p.x, max(g_p.x, 0.3), saturate(length(way * size) / 40));
+    float share = lerp(g_p.x, max(g_p.x, 0.3), saturate(length(way * size) / 40));
+    // The colour of what has passed is not this pixel's. The neighbours do not keep it out where they are
+    // many-coloured: before leaves a mech walking to the side, seen from outside, trailed a row of pale copies of its
+    // aerials (recording of 2026-12-24).
+    if (g_q.y > 0.5) share = lerp(share, 1, passed(was, me, size, last));
     return float4(widen(lerp(o, c, share)), now.a);
 }
 // Our cockpit's pixels (its depths are its own, mw5.cpp), each looked up where the cockpit had it in the eye's view a
@@ -396,7 +420,7 @@ void aaDraw(ID3D11DeviceContext *c, UINT n) {
 
 // What a pass of ours changes on the context, and its way back: the renderer goes on drawing after us.
 struct AaState {
-    enum { SRVS = 4, SAMPS = 2 };
+    enum { SRVS = 5, SAMPS = 2 };
     ID3D11RenderTargetView *rt[8] = {};
     ID3D11DepthStencilView *dsv = nullptr;
     ID3D11BlendState *blend = nullptr;
@@ -549,6 +573,9 @@ struct TaEye {
     ID3D11Texture2D *tex[2] = {}; // the picture the frames came to: the last one's, and the one being made
     ID3D11ShaderResourceView *srv[2] = {};
     ID3D11RenderTargetView *rtv[2] = {};
+    ID3D11Texture2D *way[2] = {}; // what their pixels were (the shader's kept)
+    ID3D11ShaderResourceView *waySrv[2] = {};
+    ID3D11RenderTargetView *wayRtv[2] = {};
     int at = 0;            // which of the two holds the last frame's
     unsigned frame = ~0u;  // the frame it was made in
     UINT w = 0, h = 0;
@@ -659,8 +686,8 @@ static bool taGfxCreate() {
 }
 
 // the shader's numbers: a buffer made anew when they change (they do when a setting does)
-static bool taNumbers(float share, bool reversed, bool depth, float sharp, float cockpit) {
-    const float v[8] = {share, reversed ? 1.0f : 0.0f, depth ? 1.0f : 0.0f, sharp, cockpit, 0, 0, 0};
+static bool taNumbers(float share, bool reversed, bool depth, float sharp, float cockpit, bool ways) {
+    const float v[8] = {share, reversed ? 1.0f : 0.0f, depth ? 1.0f : 0.0f, sharp, cockpit, ways ? 1.0f : 0.0f, 0, 0};
     if (g_taCb && !memcmp(v, g_taCbIs, sizeof v)) return true;
     if (g_taCb) g_taCb->Release();
     g_taCb = nullptr;
@@ -722,6 +749,30 @@ static bool taPictures(TaEye &t, const D3D11_TEXTURE2D_DESC &d) {
     return true;
 }
 
+// What the pixels of an eye's two pictures were. false: there are none (the filter works without).
+static bool taWays(TaEye &t) {
+    D3D11_TEXTURE2D_DESC n = {};
+    if (t.way[0]) t.way[0]->GetDesc(&n);
+    if (n.Width == t.w && n.Height == t.h) return t.wayRtv[1] != nullptr;
+    for (int i = 0; i < 2; ++i) {
+        if (t.wayRtv[i]) t.wayRtv[i]->Release();
+        if (t.waySrv[i]) t.waySrv[i]->Release();
+        if (t.way[i]) t.way[i]->Release();
+        t.wayRtv[i] = nullptr, t.waySrv[i] = nullptr, t.way[i] = nullptr;
+    }
+    n = {t.w, t.h, 1, 1, DXGI_FORMAT_R10G10B10A2_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, 0};
+    for (int i = 0; i < 2; ++i)
+        if (FAILED(g_dev->CreateTexture2D(&n, nullptr, &t.way[i])) || !t.way[i] ||
+            FAILED(g_dev->CreateShaderResourceView(t.way[i], nullptr, &t.waySrv[i])) ||
+            FAILED(g_dev->CreateRenderTargetView(t.way[i], nullptr, &t.wayRtv[i]))) {
+            static bool told;
+            if (!told) told = true, logf("aa: no pictures for what the pixels were (%u x %u) - what moves may leave a trail", t.w, t.h);
+            return false;
+        }
+    return true;
+}
+
 // cockpitDepth: the game's own cockpit is what is nearer than this depth (0: none of it in the picture)
 void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     if (g_taGfx < 0 || eye < 0 || eye > 3 || !info || !g_dev) return;
@@ -745,9 +796,10 @@ void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     ID3D11ShaderResourceView *colour = taViewOf(info->colour, t.colour, t.colourSrv);
     ID3D11ShaderResourceView *motion = taViewOf(info->motion, t.motion, t.motionSrv);
     const bool whole = info->arraySlice == 0 && info->width == d.Width && info->height == d.Height;
-    const bool ok = colour && motion && whole && taPictures(t, d) &&
+    const bool pictures = colour && motion && whole && taPictures(t, d), ways = pictures && info->depthSrv && taWays(t);
+    const bool ok = pictures &&
                     taNumbers(share, info->reversedDepth != 0, info->depthSrv != nullptr, firm,
-                              cockpitDepth);
+                              cockpitDepth, ways);
     if (g_taTold < 2 && (!ok || g_taTold == eye)) {
         g_taTold = ok ? g_taTold + 1 : 2;
         logf("aa: eye %d's picture before the renderer's own work on it: %ux%u of %ux%u, format %d, slice %u%s", eye,
@@ -767,6 +819,8 @@ void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     // no frame before to mix with (the first of a battle, or one was left out): this one is the beginning
     if (t.frame + 1 != g_frame) {
         c->CopySubresourceRegion(t.tex[t.at], 0, 0, 0, 0, info->colour, 0, nullptr);
+        const float none[4] = {0.5f, 0.5f, 0, 0}; // (not known: as far as can be)
+        if (ways) c->ClearRenderTargetView(t.wayRtv[t.at], none);
         t.frame = g_frame;
         return;
     }
@@ -774,19 +828,20 @@ void aaTemporal(const MW4FrameInfo *info, int eye, float cockpitDepth) {
     AaState st;
     st.begin(c, g_aaVS, g_taPS);
     const D3D11_VIEWPORT vp = {0, 0, (float)d.Width, (float)d.Height, 0, 1};
-    ID3D11ShaderResourceView *in[4] = {colour, t.srv[t.at], motion, info->depthSrv};
+    ID3D11ShaderResourceView *in[5] = {colour, t.srv[t.at], motion, info->depthSrv, ways ? t.waySrv[t.at] : nullptr};
+    ID3D11RenderTargetView *out[2] = {t.rtv[to], ways ? t.wayRtv[to] : nullptr};
     c->PSSetSamplers(0, 1, &g_aaSampler);
     c->PSSetConstantBuffers(0, 1, &g_taCb);
-    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &t.rtv[to], nullptr);
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 2, out, nullptr);
     ORIG(AaPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
-    c->PSSetShaderResources(0, 4, in);
+    c->PSSetShaderResources(0, 5, in);
     aaDraw(c, 3);
     // back into the renderer's picture: sharpened, or as it is
     const bool sharp = firm > 0 && info->colourRtv;
     if (sharp) {
-        ID3D11ShaderResourceView *none[4] = {};
+        ID3D11ShaderResourceView *none[5] = {};
         ID3D11RenderTargetView *rtv = info->colourRtv;
-        c->PSSetShaderResources(0, 4, none); // (a picture bound to be read cannot be drawn into)
+        c->PSSetShaderResources(0, 5, none); // (a picture bound to be read cannot be drawn into)
         ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv, nullptr);
         c->PSSetShaderResources(0, 1, &t.srv[to]);
         ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_taSharpPS, nullptr, 0);
