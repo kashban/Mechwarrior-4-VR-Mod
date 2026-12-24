@@ -674,12 +674,17 @@ static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, 
 // within MC_GLANCE_NEAR of a quarter turn's multiple, the glance goes to that multiple, MC_GLANCE_EASE a second
 // (too slowly to be seen). (Told apart by their size - a glance from a degree and a half on - the picture jerked
 // as a glance began and ended: the pan's first step is as large as that.)
+// A hit throws the eye aside as fast as a glance pans, and the eye comes back slowly: the throw was taken, the way
+// back was not, and what was left over stayed for the rest of the mission - hit after hit the cross-hair wandered
+// off the middle (recording of 2026-12-24). So where the eye itself stands near a quarter turn's multiple and does
+// not pan, the glance goes to that one from any distance, most of the way in MC_GLANCE_BACK seconds.
 // s: kept between the calls (zeroed: nothing known yet). el: the eye's turn now. dt: seconds since the call before.
 struct McGlance {
     float g, prev;
     bool has;
 };
-static const float MC_GLANCE_PAN = 0.7f, MC_GLANCE_EASE = 0.035f, MC_GLANCE_NEAR = 0.0524f;
+static const float MC_GLANCE_PAN = 0.7f, MC_GLANCE_EASE = 0.035f, MC_GLANCE_NEAR = 0.0524f,
+                   MC_GLANCE_BACK = 0.5f;
 static inline float mcGlanceStep(McGlance &s, float el, float dt) {
     const float quarter = 1.5707963f;
     if (!s.has) { // the first: at a quarter turn's multiple, or panning
@@ -691,6 +696,9 @@ static inline float mcGlanceStep(McGlance &s, float el, float dt) {
     const float d = el - s.prev;
     s.prev = el;
     if (fabsf(d) > MC_GLANCE_PAN * dt) return s.g += d;
+    const float stands = roundf(el / quarter) * quarter, left = stands - s.g;
+    if (fabsf(el - stands) < MC_GLANCE_NEAR && fabsf(left) >= MC_GLANCE_NEAR)
+        return s.g += left * fminf(dt / MC_GLANCE_BACK, 1.0f);
     const float off = roundf(s.g / quarter) * quarter - s.g, step = MC_GLANCE_EASE * dt;
     if (fabsf(off) < MC_GLANCE_NEAR) s.g += fminf(fmaxf(off, -step), step);
     return s.g;
