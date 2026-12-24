@@ -7,15 +7,21 @@ $ErrorActionPreference = 'Stop'
 $script:Pkg = $PSScriptRoot
 $script:LogFile = Join-Path $env:TEMP 'mw4vr_setup.log'
 $script:Say = { param($t) Write-Host $t }
-$KnownHookStamp = 0x6b06a117   # MW4Engine DX11 build 20261125_d0cbae4 (the PE header's time stamp)
+$KnownHookStamp = 0x6b06a117   # MW4Engine DX11 v1.0.8, build 20261125_d0cbae4 (the PE header's time stamp)
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
+# On the monitor, without a headset ([vr] enabled=2): a screen's field of view - at 100 degrees and 16:9 all of a
+# cockpit's monitors are in the picture. The window, its size and vsync are the player's own.
+$HookKeysMonitor = [ordered]@{ antihack = '0'; fov = '100'; taa = '0' }
+$HookKeysOwn = @('vsync', 'mode', 'resolution')
 
 function Say([string]$t) {
     Add-Content -Path $script:LogFile -Value ("{0}  {1}" -f (Get-Date -Format 'HH:mm:ss'), $t) -Encoding UTF8
     & $script:Say $t
 }
 
-# 'ok' / 'other' / 'none': is MW4Engine DX11 there, and is it the build MW4VR was made for?
+# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it the build MW4VR was made for (v1.0.8)?
+# 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
+# 'other': a build without it, older than v1.0.8.
 function Get-HookState([string]$Game) {
     $p = Join-Path $Game 'mw4hook.dll'
     if (-not (Test-Path $p)) { return 'none' }
@@ -27,6 +33,10 @@ function Get-HookState([string]$Game) {
     $pe = [BitConverter]::ToInt32($b, 0x3c)
     if ($pe -lt 0 -or $pe -gt 4000) { return 'other' }
     if ([BitConverter]::ToUInt32($b, $pe + 8) -eq $KnownHookStamp) { return 'ok' }
+    # the interface's entry, by its name among the file's exports
+    try {
+        if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p)).Contains('MW4Hook_GetApi')) { return 'api' }
+    } catch { [void]$_ }
     return 'other'
 }
 
@@ -210,14 +220,62 @@ function Install-Mod([string]$Game, [bool]$Dinput) {
     Say "$what (cockpit settings: $($n.new) new, $($n.updated) updated, $($n.kept) of your own kept)."
 }
 
+# What mw4hook.ini is to hold. For the headset: $HookKeys. For the monitor: $HookKeysMonitor, and the window, its
+# size and vsync as they were before a setup for the headset changed them ($Before: the lines of
+# mw4hook.ini.before_mw4vr; none: they stay as they are).
+# $Mode as [vr] enabled has it: 1 the headset, 2 the monitor, 3 by itself - the headset where one is connected,
+# else the monitor: the monitor's settings, but vsync=0 - with it the headset got no more pictures than the monitor
+# shows - and a window (the headset was tried with a window of 16:9, not with the whole screen).
+function Get-HookKey([int]$Mode, [string[]]$Before = @()) {
+    if ($Mode -lt 2) { return $HookKeys }
+    $keys = [ordered]@{}
+    foreach ($k in $HookKeysMonitor.Keys) { $keys[$k] = $HookKeysMonitor[$k] }
+    foreach ($k in $HookKeysOwn) {
+        foreach ($l in $Before) { if ($l -match "^\s*$k\s*=\s*(\S.*?)\s*$") { $keys[$k] = $Matches[1]; break } }
+    }
+    if ($Mode -eq 3) { $keys['vsync'] = '0'; $keys['mode'] = 'windowed' }
+    return $keys
+}
+
+# [vr] enabled in mw4vr.ini: 1 = in the headset, 2 = on the monitor, 3 = by itself. Nothing else of the file is
+# changed. -> 'set', 'same' or 'none' (no such file or line)
+function Set-PlayMode([string]$Game, [int]$Mode) {
+    $p = Join-Path $Game 'mw4vr.ini'
+    if (-not (Test-Path $p)) { return 'none' }
+    $enc = [Text.Encoding]::Default
+    $lines = [IO.File]::ReadAllLines($p, $enc)
+    $want = "enabled=$Mode"
+    $sec = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[(.+?)\]') { $sec = $Matches[1].ToLower(); continue }
+        if ($sec -ne 'vr' -or $lines[$i] -notmatch '^\s*enabled\s*=') { continue }
+        if ($lines[$i].Trim() -eq $want) { return 'same' }
+        # (for the headset only what was set for the monitor goes back: enabled=0, the mod off, is the player's)
+        if ($Mode -lt 2 -and $lines[$i] -notmatch '^\s*enabled\s*=\s*[23]\s*$') { return 'same' }
+        $lines[$i] = $want
+        [IO.File]::WriteAllLines($p, $lines, $enc)
+        return 'set'
+    }
+    return 'none'
+}
+
+# the last line of an installation: how the game is started
+function Show-Finish {
+    if ($cAuto.Checked -and $cMonitor.Checked) { Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd: in the headset if it is connected, else on the monitor.' }
+    elseif ($cMonitor.Checked) { Say 'Finished. Start the game as ever (MW4Mercs.exe): no headset is needed.' }
+    else { Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.' }
+}
+
 # sets the keys MW4VR needs in mw4hook.ini (the file as it was: mw4hook.ini.before_mw4vr)
-function Set-HookIni([string]$Game) {
+function Set-HookIni([string]$Game, [int]$Mode = 1) {
     $p = Join-Path $Game 'mw4hook.ini'
     if (-not (Test-Path $p)) { Say 'mw4hook.ini not found - start the game once with MW4Engine DX11, then run the setup again.'; return $false }
     $lines = @(Get-Content $p)
+    $before = if (Test-Path "$p.before_mw4vr") { @(Get-Content "$p.before_mw4vr") } else { @() }
+    $keys = Get-HookKey $Mode $before
     $changed = @(); $missing = @()
-    foreach ($k in $HookKeys.Keys) {
-        $want = "$k=$($HookKeys[$k])"
+    foreach ($k in $keys.Keys) {
+        $want = "$k=$($keys[$k])"
         $hit = $false
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match "^\s*$k\s*=") {
@@ -252,7 +310,7 @@ function Install-Tree([string]$Game) {
 }
 
 # The mechs' own arms (mw4vr_arms\<mech>.mwa): files the mod otherwise makes itself, the first time a mech is seen
-# from outside. They come apart from the package (MW4VR-arms-<version>.zip): unpacked into the package's folder as
+# from outside. They come apart from the package (MW4VR-arms.zip): unpacked into the package's folder as
 # "arms", or the zip itself beside the package or in it.
 function Find-Arm {
     $dir = Join-Path $script:Pkg 'arms'
@@ -266,7 +324,7 @@ function Find-Arm {
 
 function Install-Arm([string]$Game) {
     $src = Find-Arm
-    if (-not $src) { Say "No arms beside this package (MW4VR-arms-<version>.zip) - the mod reads each mech's the first time you look at it from outside."; return }
+    if (-not $src) { Say "No arms beside this package (MW4VR-arms.zip) - the mod reads each mech's the first time you look at it from outside."; return }
     $tmp = ''
     if ($src -like '*.zip') {
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mw4vr_arms_' + [Guid]::NewGuid().ToString('N'))
@@ -282,6 +340,39 @@ function Install-Arm([string]$Game) {
     }
     if ($tmp) { Remove-Item $tmp -Recurse -Force }
     Say "The mechs' arms: $new installed, $kept there already (left as they are)."
+}
+
+# The menus' depth maps (mw4vr_menu\<screen>_*.pgm and the screens' looks): with them the menus are drawn in depth,
+# without them flat. They come apart from the package (MW4VR-menus.zip): unpacked into the package's folder
+# as "menus", or the zip itself beside the package or in it.
+function Find-Menu {
+    $dir = Join-Path $script:Pkg 'menus'
+    if (@(Get-ChildItem $dir -Filter *_sig.ppm -ErrorAction SilentlyContinue).Count) { return $dir }
+    foreach ($at in @($script:Pkg, (Split-Path -Parent $script:Pkg))) {
+        $zip = Get-ChildItem $at -Filter 'MW4VR-menus*.zip' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+        if ($zip) { return $zip.FullName }
+    }
+    return ''
+}
+
+function Install-Menu([string]$Game) {
+    $src = Find-Menu
+    if (-not $src) { Say 'No depth maps for the menus beside this package (MW4VR-menus.zip) - the menus are shown flat.'; return }
+    $tmp = ''
+    if ($src -like '*.zip') {
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mw4vr_menus_' + [Guid]::NewGuid().ToString('N'))
+        Expand-Archive $src $tmp
+        $src = $tmp
+    }
+    $to = Join-Path $Game 'mw4vr_menu'
+    New-Item -ItemType Directory -Force $to | Out-Null
+    $new = 0; $kept = 0
+    foreach ($f in Get-ChildItem $src -File -Recurse | Where-Object { $_.Extension -in '.pgm', '.ppm', '.bmp' }) {
+        # (a file that is there already may be the player's own, made for their game)
+        if (Test-Path (Join-Path $to $f.Name)) { $kept++ } else { Copy-Item $f.FullName $to; $new++ }
+    }
+    if ($tmp) { Remove-Item $tmp -Recurse -Force }
+    Say "The menus' depth maps: $new files installed, $kept there already (left as they are)."
 }
 
 function New-StartShortcut([string]$Game) {
@@ -390,19 +481,79 @@ if ($NoGui) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+# Windows' dark title bar, and the window reckons the screen's scale itself: its text would be drawn at 100 per
+# cent and stretched - blurred - on a screen set to 125 or 150. (Without these - no compiler at hand, an older
+# Windows - the window works all the same.)
+$look = $false
+try {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Mw4vrSetupLook {
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
+}
+'@
+    [Mw4vrSetupLook]::Sharp() # (before anything of Windows' own drawing is asked for: later it does not take)
+    $look = $true
+} catch { $look = $false }
+$g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$dpi = $g.DpiX / 96.0 # (1 where Windows goes on stretching the window)
+$g.Dispose()
 [Windows.Forms.Application]::EnableVisualStyles()
+# The window's look: the colours and the type of the mod's site (site/style.css) and its logo, as the settings
+# window has them - dark steel, the HUD's green, Bahnschrift where Windows has it.
+function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
+$hue = @{
+    Bg = Get-Hue '#0c1013'; Panel = Get-Hue '#141a1e'; Line = Get-Hue '#2a3238'; Steel = Get-Hue '#8d98a1'
+    Text = Get-Hue '#d9dfe3'; Dim = Get-Hue '#98a3ab'; Hud = Get-Hue '#3dff55'; Amber = Get-Hue '#ffb43d'
+    Bad = Get-Hue '#ff7062'; Ink = Get-Hue '#060b08'; White = Get-Hue '#e6eaed'
+}
+$face = 'Segoe UI'
+$try = New-Object Drawing.Font('Bahnschrift', 9.5)
+if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift' }
+$try.Dispose()
+$facePt = if ($face -eq 'Bahnschrift') { 9.5 } else { 9 }
 $f = New-Object Windows.Forms.Form
 $f.Text = 'MW4VR Setup'
-$f.ClientSize = New-Object Drawing.Size(720, 770)
+$f.AutoScaleMode = 'None' # (the places below are for 96 dots an inch; the whole is scaled once, at the end)
+$f.ClientSize = New-Object Drawing.Size(720, 836)
 $f.StartPosition = 'CenterScreen'
 $f.FormBorderStyle = 'FixedDialog'
 $f.MaximizeBox = $false
-$f.Font = New-Object Drawing.Font('Segoe UI', 9)
-$script:y = 12
+$f.Font = New-Object Drawing.Font($face, $facePt)
+$f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
+# the name as the logo writes it, "SETUP" in the banner's spaced capitals, the green rule below
+$big = New-Object Drawing.Font($face, 20, [Drawing.FontStyle]::Bold)
+$mark = New-Object Windows.Forms.Panel
+$mark.SetBounds(14, 8, 692, 36)
+$mark.Add_Paint({
+    param($s, $ev)
+    $g = $ev.Graphics
+    $g.TextRenderingHint = 'AntiAliasGridFit'
+    $fmt = [Drawing.StringFormat]::GenericTypographic
+    $b1 = New-Object Drawing.SolidBrush($hue.White); $b2 = New-Object Drawing.SolidBrush($hue.Hud); $b3 = New-Object Drawing.SolidBrush($hue.Steel)
+    $w = $g.MeasureString('MW4', $big, 1000, $fmt).Width
+    $w2 = $g.MeasureString('VR', $big, 1000, $fmt).Width
+    $g.DrawString('MW4', $big, $b1, 0, 0, $fmt)
+    $g.DrawString('VR', $big, $b2, $w, 0, $fmt)
+    $x = $w + $w2 + 14 * $dpi
+    foreach ($ch in 'SETUP'.ToCharArray()) {
+        $g.DrawString("$ch", $f.Font, $b3, $x, $s.Height - $f.Font.Height - 6 * $dpi, $fmt)
+        $x += $g.MeasureString("$ch", $f.Font, 100, $fmt).Width + 4 * $dpi
+    }
+    $b1.Dispose(); $b2.Dispose(); $b3.Dispose()
+})
+$rule = New-Object Windows.Forms.Panel
+$rule.BackColor = $hue.Hud; $rule.SetBounds(14, 48, 692, 2)
+$f.Controls.AddRange(@($mark, $rule))
+$script:y = 60
 function Add-Label([string]$t, [int]$x = 14, [int]$w = 690, [bool]$bold = $false) {
     $l = New-Object Windows.Forms.Label
     $l.Text = $t; $l.Location = New-Object Drawing.Point($x, $script:y); $l.Size = New-Object Drawing.Size($w, 18)
-    if ($bold) { $l.Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold) }
+    if ($bold) { $l.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold); $l.ForeColor = $hue.Hud }
     $f.Controls.Add($l); $script:y += 20; return $l
 }
 function Add-PathRow([string]$text) {
@@ -436,16 +587,31 @@ $script:y += 6
 [void](Add-Label '2. What to install' 14 690 $true)
 $cMod = Add-Check 'MW4VR (the mod, its settings, the start script, the readme)' $true
 $cDinput = Add-Check 'Start-up fix dinput.dll (the game dying or hanging at start-up on some PCs)' $true
-$cHook = Add-Check "Set MW4Engine's settings for VR in mw4hook.ini (antihack=0, fov=130, vsync=0, taa=0, windowed 1300x1300)" $true
+$HookText = @{
+    1 = "Set MW4Engine's settings for VR in mw4hook.ini (antihack=0, fov=130, vsync=0, taa=0, windowed 1300x1300)"
+    2 = "Set MW4Engine's settings for the monitor in mw4hook.ini (antihack=0, fov=100, taa=0; your own window and size)"
+    3 = "Set MW4Engine's settings for both in mw4hook.ini (antihack=0, fov=100, taa=0, vsync=0, windowed; your own size)"
+}
+# 1 the headset, 2 the monitor, 3 by itself (as [vr] enabled has it)
+function Get-PlayMode { if (-not $cMonitor.Checked) { 1 } elseif ($cAuto.Checked) { 3 } else { 2 } }
+$cMonitor = Add-Check 'Play on the monitor, without a headset (a trial: MechWarrior 5 cockpits in the game''s normal picture)' $false
+$cAuto = Add-Check '... and in the headset whenever one is connected: MW4VR chooses at each start' $false 32
+$cAuto.Enabled = $false
+$cHook = Add-Check $HookText[1] $true
+$cMonitor.Add_CheckedChanged({ $cAuto.Enabled = $cMonitor.Checked; $cHook.Text = $HookText[(Get-PlayMode)] })
+$cAuto.Add_CheckedChanged({ $cHook.Text = $HookText[(Get-PlayMode)] })
 $cTrees = Add-Check 'More trees and shrubs for the terrain (needs MW4Engine''s terrain clutter)' (Test-Path (Join-Path $script:Pkg 'trees\clutter_trees.txt'))
 $cTrees.Enabled = $cTrees.Checked
-$cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms-<version>.zip, if it is here)' ([bool](Find-Arm))
+$cArms = Add-Check 'The mechs'' own arms beside the cockpit (from MW4VR-arms.zip, if it is here)' ([bool](Find-Arm))
 $cArms.Enabled = $cArms.Checked
+$cMenus = Add-Check 'The menus in depth (from MW4VR-menus.zip, if it is here)' ([bool](Find-Menu))
+$cMenus.Enabled = $cMenus.Checked
 $cLink = Add-Check 'Shortcut "MechWarrior 4 VR" on the desktop' $true
 $script:y += 6
 [void](Add-Label '3. MechWarrior 5 cockpits (optional - only if you own MechWarrior 5: Mercenaries)' 14 690 $true)
 $cMw5 = Add-Check 'Export my MechWarrior 5 cockpits and convert them for MW4VR (about 20 minutes, 6 GB while it runs)' $false
 $cMods = Add-Check 'Also the cockpits of the MechWarrior 5 mods installed there (some more minutes)' $false 32
+$cAgain = Add-Check 'Convert again the cockpits that are there already (after installing MechWarriorVR or other mods there)' $false 32
 [void](Add-Label '...\MW5Mercs\Content\Paks of MechWarrior 5: Mercenaries:')
 $tPaks, $bPaks = Add-PathRow $(if ($saved['paks'] -and (Test-Path $saved['paks'])) { $saved['paks'] } else { Find-Mw5Pak })
 $lMw5 = Add-Label ''
@@ -477,12 +643,43 @@ $bClose = New-Object Windows.Forms.Button
 $bClose.Text = 'Close'; $bClose.Location = New-Object Drawing.Point(586, $script:y); $bClose.Size = New-Object Drawing.Size(120, 30)
 $bSet = New-Object Windows.Forms.Button
 $bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $script:y); $bSet.Size = New-Object Drawing.Size(120, 30)
-$f.Controls.AddRange(@($bGo, $bSet, $bClose)); $script:y += 38
+$bQuest = New-Object Windows.Forms.Button
+$bQuest.Text = 'Quest...'; $bQuest.Location = New-Object Drawing.Point(270, $script:y); $bQuest.Size = New-Object Drawing.Size(120, 30)
+$f.Controls.AddRange(@($bGo, $bSet, $bQuest, $bClose)); $script:y += 38
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
-$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (770 - $script:y - 12))
+$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (836 - $script:y - 12))
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 $f.Controls.Add($log)
+# every part in the window's colours: flat buttons ("Install" in green), dark fields, the log dimmer
+foreach ($c in $f.Controls) {
+    if ($c -is [Windows.Forms.Button]) {
+        $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
+        $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
+        $c.FlatAppearance.BorderColor = $hue.Line; $c.FlatAppearance.MouseOverBackColor = $hue.Line
+    } elseif ($c -is [Windows.Forms.TextBox]) {
+        $c.BorderStyle = 'FixedSingle'; $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
+    } elseif ($c -is [Windows.Forms.CheckBox]) {
+        $c.FlatStyle = 'Flat'
+        # (a box that cannot be chosen: Windows writes its text nearly as dark as the window - written anew, in grey)
+        $c.Add_Paint({
+            param($s, $ev)
+            if ($s.Enabled) { return }
+            $ev.Graphics.Clear($hue.Bg)
+            $n = [int](12 * $dpi)
+            $pen = New-Object Drawing.Pen($hue.Line)
+            $ev.Graphics.DrawRectangle($pen, 0, [int](($s.Height - $n) / 2), $n, $n)
+            $pen.Dispose()
+            $r = New-Object Drawing.Rectangle([int](16 * $dpi), 0, ($s.Width - [int](16 * $dpi)), $s.Height)
+            [Windows.Forms.TextRenderer]::DrawText($ev.Graphics, $s.Text, $s.Font, $r, $hue.Steel, $hue.Bg, [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, NoPadding')
+        })
+    }
+}
+$log.ForeColor = $hue.Dim
+$bGo.BackColor = $hue.Hud; $bGo.ForeColor = $hue.Ink; $bGo.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold)
+$bGo.FlatAppearance.BorderColor = $hue.Hud; $bGo.FlatAppearance.MouseOverBackColor = Get-Hue '#8dff9a'
+if ($dpi -ne 1) { $f.Scale((New-Object Drawing.SizeF($dpi, $dpi))) }
+if ($look) { [Mw4vrSetupLook]::DarkTitle($f.Handle) }
 $script:Say = { param($t) $log.AppendText($t + "`r`n") }
 
 $script:Py = $null
@@ -490,17 +687,21 @@ $script:PyMods = $false
 $script:ModsDir = ''
 function Show-Game {
     $g = $tGame.Text.Trim()
-    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = 'Firebrick'; $bSet.Enabled = $false; return }
+    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = $hue.Bad; $bSet.Enabled = $false; return }
     # an update? the button and the line say so
     $was = Get-ModVersion (Join-Path $g 'd3d11.dll')
     $now = Get-ModVersion (Join-Path $script:Pkg 'game\d3d11.dll')
     $bGo.Text = if ($was) { 'Update' } else { 'Install' }
     $bSet.Enabled = (Test-Path (Join-Path $g 'mw4vr.ini')) # (settings: once the mod's file is there)
+    # (an installation that plays on the monitor stays one at an update)
+    if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*[23]\s*$' -Quiet)) { $cMonitor.Checked = $true }
+    if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*3\s*$' -Quiet)) { $cAuto.Checked = $true }
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
-        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 in the build MW4VR was made for.$ver"; $lGame.ForeColor = 'DarkGreen' }
-        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is another build than MW4VR was made for: parts of MW4VR will stay off.' + $ver; $lGame.ForeColor = 'DarkOrange' }
-        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = 'Firebrick' }
+        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 v1.0.8, the build MW4VR was made for.$ver"; $lGame.ForeColor = $hue.Hud }
+        'api' { $lGame.Text = 'Found the game. MW4Engine DX11 is another build than v1.0.8, which MW4VR was made for: it should work, but is not tested.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
+        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
     }
 }
 function Show-Python {
@@ -508,9 +709,9 @@ function Show-Python {
     $script:Py = Find-Python ([ref]$m)
     $script:PyMods = $m
     # red: something for the player to do; green: nothing (missing packages are the setup's work)
-    if (-not $script:Py) { $lPy.Text = 'Python 3 is MISSING - needed for the cockpits only. Install it (with "Add to PATH"), then "Look again":'; $lPy.ForeColor = 'Firebrick' }
-    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = 'DarkGreen' }
-    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = 'DarkGreen' }
+    if (-not $script:Py) { $lPy.Text = 'Python 3 is MISSING - needed for the cockpits only. Install it (with "Add to PATH"), then "Look again":'; $lPy.ForeColor = $hue.Bad }
+    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = $hue.Hud }
+    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = $hue.Hud }
     $bPyGet.Visible = $bPySite.Visible = $bPyAgain.Visible = (-not $script:Py)
     $bPyGet.Enabled = [bool](Get-Command winget -ErrorAction SilentlyContinue)
 }
@@ -524,8 +725,8 @@ function Show-Mw5 {
     $have = [bool]($p -and (Test-Path $p) -and @(Get-ChildItem $p -Filter *.pak -ErrorAction SilentlyContinue).Count)
     $cMw5.Enabled = $have
     if (-not $have) { $cMw5.Checked = $false }
-    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = 'DarkGreen' }
-    else { $lMw5.Text = 'MechWarrior 5: Mercenaries was not found on this PC. Buy or install it, then choose its Paks folder or start the setup again:'; $lMw5.ForeColor = 'DarkOrange' }
+    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = $hue.Hud }
+    else { $lMw5.Text = 'MechWarrior 5: Mercenaries was not found on this PC. Buy or install it, then choose its Paks folder or start the setup again:'; $lMw5.ForeColor = $hue.Amber }
     $bEpic.Visible = $bSteam.Visible = (-not $have) # the stores only for who has not got it
     # mods: the folder Mods beside Content, with something in it
     $script:ModsDir = ''
@@ -535,6 +736,8 @@ function Show-Mw5 {
     }
     $cMods.Enabled = [bool]$script:ModsDir -and $cMw5.Checked
     if (-not $cMods.Enabled) { $cMods.Checked = $false }
+    $cAgain.Enabled = $cMw5.Checked
+    if (-not $cAgain.Enabled) { $cAgain.Checked = $false }
 }
 $bPySite.Add_Click({ Start-Process 'https://www.python.org/downloads/windows/' })
 $bPyAgain.Add_Click({ Update-Path; Show-Python; if ($script:Py) { Say "Python found: $($script:Py.Exe)" } else { Say 'Python 3 is still not found.' } })
@@ -575,7 +778,19 @@ $bSet.Add_Click({
     $ini = Join-Path $tGame.Text.Trim() 'mw4vr.ini'
     if (-not (Test-Path $ps) -or -not (Test-Path $ini)) { return }
     Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $ps + '"'), '-Ini', ('"' + $ini + '"'))
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $ps + '"'), '-Ini',
+        ('"' + $ini + '"'))
+    # (Hidden twice: started hidden so that no console window flashes up, and PowerShell told to hide its console
+    # itself. Without the second the settings window never showed - Windows hands a process started hidden that
+    # wish for the first window it shows, and that was the settings window; PowerShell's own hiding of the console
+    # takes it instead.)
+})
+# the window that copies the game to a Quest, to play there without a PC
+$bQuest.Add_Click({
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $script:Pkg 'mw4vr_quest.ps1') + '"'))
+    $g = $tGame.Text.Trim().TrimEnd('\')
+    if (Test-Game $g) { $a += @('-Game', ('"' + $g + '"')) }
+    Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList $a
 })
 # what stands in the three fields is kept when the installation starts and when the window closes
 function Save-Field {
@@ -611,7 +826,7 @@ $timer.Add_Tick({
         $timer.Stop()
         if ($code -eq 0) { Say 'The cockpits are ready. In a battle: Ctrl+F11 switches them, Ctrl+Alt+F11 chooses another one.' }
         else { Say "The cockpits were NOT finished (step $code failed) - see the lines above. The rest of the installation is done." }
-        Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.'
+        Show-Finish
         $bGo.Enabled = $true
     }
 })
@@ -635,9 +850,15 @@ $bGo.Add_Click({
         Say "Installing into $g"
         if ($cMod.Checked) { Install-Mod $g $cDinput.Checked }
         elseif ($cDinput.Checked) { Copy-Kept (Join-Path $script:Pkg 'game\dinput.dll') (Join-Path $g 'dinput.dll'); Say 'dinput.dll installed.' }
-        if ($cHook.Checked) { [void](Set-HookIni $g) }
+        $mode = Get-PlayMode
+        switch (Set-PlayMode $g $mode) {
+            'set' { Say ("mw4vr.ini: [vr] enabled=$mode - the game is played " + @{ 1 = 'in the headset.'; 2 = 'on the monitor.'; 3 = 'in the headset where one is connected, else on the monitor.' }[$mode]) }
+            'none' { if ($mode -ge 2) { Say 'mw4vr.ini is not there yet - install MW4VR too, or the game stays as it is.' } }
+        }
+        if ($cHook.Checked) { [void](Set-HookIni $g $mode) }
         if ($cTrees.Checked) { Install-Tree $g }
         if ($cArms.Checked) { Install-Arm $g }
+        if ($cMenus.Checked) { Install-Menu $g }
         if ($cLink.Checked) { New-StartShortcut $g }
     } catch {
         Say "FAILED: $($_.Exception.Message)"
@@ -645,7 +866,7 @@ $bGo.Add_Click({
         return
     }
     if (-not $cMw5.Checked) {
-        Say 'Finished. Start the game with the shortcut or mw4vr_start.cmd, the headset connected.'
+        Show-Finish
         Say 'Settings: the button beside "Update", or mw4vr_settings.cmd in the game''s folder.'
         $bGo.Enabled = $true
         Show-Game
@@ -665,6 +886,7 @@ $bGo.Add_Click({
     if (-not $script:PyMods) { $a += '-Pip' }
     if ($cKeep.Checked) { $a += '-DeleteExport' }
     if ($cMods.Checked -and $script:ModsDir) { $a += @('-Mods', (Format-Argument $script:ModsDir)) }
+    if ($cAgain.Checked) { $a += '-Again' }
     # (Windows' own PowerShell by its full path, not whatever is called powershell in the folder the setup runs in)
     $script:Job = Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList $a -WindowStyle Hidden -PassThru
     $timer.Start()

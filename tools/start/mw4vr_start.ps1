@@ -1,6 +1,7 @@
 # MW4VR starter: starts MW4Mercs.exe without the administrator prompt and tells whether it came up:
 # the mod's log (mw4vr.log, written anew by every start that gets as far as Direct3D) gains a
-# statistics line "<n> fps | ..." with more than 5 fps, which it only writes while the game presents
+# statistics line "<n> fps | ..." (with MW4Engine's interface: "api: <n> pictures a second") with more than 5,
+# which it only writes while the game presents
 # frames. What happened is written to mw4vr_start.log.
 # MW4Mercs.exe used to die right at start-up (heap corruption while DirectInput enumerates the input
 # devices) or hang there with a grey or black window; the mod's dinput.dll removes that cause, so the
@@ -87,7 +88,7 @@ for ($try = 1; $try -le $MaxTries; $try++) {
         # the probe's log of this start (the old one does not count)
         $fresh = (Test-Path $probeLog) -and (Get-Item $probeLog).LastWriteTime -ge $started.AddSeconds(-1)
         if ($fresh) {
-            $m = [regex]::Matches((ReadShared $probeLog), '(?m)^\S+\s+([0-9.]+) fps \|')
+            $m = [regex]::Matches((ReadShared $probeLog), '(?m)^\S+\s+(?:api: )?([0-9.]+) (?:fps \||pictures a second)')
             if ($m.Count -gt 0 -and [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) -gt 5) {
                 $ok = $true
                 break

@@ -532,9 +532,11 @@ WARM = [(m, 1) for m in GRASS if m.startswith(('trop01', 'eaton03'))]
 
 
 # Half the densities the kinds below name: a wood of cards fills the picture many times over, and in a headset
-# (two large pictures a frame) that cost three quarters of the frame rate. Trees (not the low bushes) are not drawn
-# nearer than NEAR metres either: nothing stops a mech walking into one, and its crown would stand in the cockpit.
-THIN, NEAR = 0.5, 14
+# (two large pictures a frame) that cost three quarters of the frame rate. NEAR: trees (not the low bushes) are not
+# drawn nearer than this many metres. 0 - they stand where they stand, and a mech walks through them: nothing
+# stops it. (It was 14 once, so that no crown stood in the cockpit; a tree that vanishes before the mech was the
+# worse sight.)
+THIN, NEAR = 0.5, 0
 
 
 def kind_text(
@@ -565,7 +567,7 @@ def kind_text(
         'slope = 22 35',
         'above_water = 0.5',
         'distance = %d %d' % (NEAR if tree else 0, distance),
-        'grow = %s 0.1' % ('0.01' if tree else '0'),
+        'grow = %s 0.1' % ('0.01' if tree and NEAR else '0'),
         'fade = dither',
         'bands = auto',
         'patch = {:g} {:g}'.format(*patch),

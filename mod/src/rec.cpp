@@ -121,6 +121,7 @@ struct RecDraw {
 };
 static RecImage g_recImg[REC_IMAGES];
 static bool g_recNow; // this frame's picture goes into the video
+static XrSwapchain g_recScreen = XR_NULL_HANDLE; // this frame's flat screen, where it is not in the eyes' swap chains
 static int g_recSlot;
 static long long g_recTick, g_recLastTick;
 static ID3D11VertexShader *g_recVS;
@@ -299,8 +300,18 @@ static void recDraw(ID3D11DeviceContext *c, UINT n, UINT first) {
 
 bool recRunning() { return g_recState.load() == REC_RUNNING; }
 
+// a layer shows the game's whole picture (the eyes' images as a screen, or a screen of its own): not one of the HUD's
+static bool recWhole(XrSwapchain sc) {
+    return sc == g_vr.sc[0] || sc == g_vr.sc[1] || (sc == g_recScreen && sc != XR_NULL_HANDLE);
+}
+
+void recScreen(XrSwapchain sc) {
+    if (g_recNow) g_recScreen = sc;
+}
+
 bool recBegin() {
     g_recNow = false;
+    g_recScreen = XR_NULL_HANDLE;
     if (g_recState.load() != REC_RUNNING) return false;
     const long long tick = mcRecTick(recNow(), g_recSet.fps);
     if (tick <= g_recLastTick) return false; // the video's clock has no new picture yet
@@ -315,7 +326,7 @@ bool recBegin() {
 }
 
 void recImage(XrSwapchain sc, ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, bool keep) {
-    if (!g_recNow || !ctx || !tex || sc == XR_NULL_HANDLE) return;
+    if ((!g_recNow && !g_recMerge) || !ctx || !tex || sc == XR_NULL_HANDLE) return;
     RecImage *m = nullptr;
     for (RecImage &i : g_recImg)
         if (i.sc == sc) m = &i;
@@ -343,6 +354,17 @@ void recImage(XrSwapchain sc, ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, bo
         if (FAILED(g_dev->CreateTexture2D(&n, nullptr, &m->tex))) m->tex = nullptr;
     }
     if (m->tex) ctx->CopySubresourceRegion(m->tex, 0, 0, 0, 0, tex, 0, nullptr);
+}
+
+// (every mission makes the HUD's swap chains anew: the old ones' places were never given back, and from the second
+// mission on no place was left - the HUD and the cross-hair were missing)
+void recForget(XrSwapchain sc) {
+    if (sc == XR_NULL_HANDLE) return;
+    for (RecImage &i : g_recImg)
+        if (i.sc == sc) {
+            if (i.tex) i.tex->Release();
+            i = RecImage{};
+        }
 }
 
 static ID3D11Texture2D *recImageOf(XrSwapchain sc) {
@@ -406,7 +428,8 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
         g_recFovKnown = true;
     } else {
         proj = nullptr;
-        const bool ref = g_vrTracking && g_vr.haveRef;
+        // (with mw4hook's interface every screen stands before the seat's reference, the fixed screen too)
+        const bool ref = (g_vrTracking || g_apiMode) && g_vr.haveRef;
         const XrQuaternionf q = ref ? g_vr.ref.orientation : XrQuaternionf{0, 0, 0, 1};
         const XrVector3f p = ref ? g_vr.ref.position : XrVector3f{0, 0, 0};
         for (int e = 0; e < 2; ++e) {
@@ -424,7 +447,7 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
         for (uint32_t i = 0; i < n; ++i) {
             if (layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
             const XrCompositionLayerQuad &q = *(const XrCompositionLayerQuad *)layers[i];
-            if (q.subImage.swapchain != g_vr.sc[0] && q.subImage.swapchain != g_vr.sc[1]) continue;
+            if (!recWhole(q.subImage.swapchain)) continue;
             if (q.eyeVisibility == XR_EYE_VISIBILITY_LEFT && e != 0) continue;
             if (q.eyeVisibility == XR_EYE_VISIBILITY_RIGHT && e != 1) continue;
             const XrPosef &ev = view[e];
@@ -478,7 +501,7 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
                 if (q.eyeVisibility == XR_EYE_VISIBILITY_LEFT && e != 0) continue;
                 if (q.eyeVisibility == XR_EYE_VISIBILITY_RIGHT && e != 1) continue;
                 // (rec_hud=0: the eyes' pictures alone - and a menu's screen, which is made of them)
-                const bool ofEyes = q.subImage.swapchain == g_vr.sc[0] || q.subImage.swapchain == g_vr.sc[1];
+                const bool ofEyes = recWhole(q.subImage.swapchain);
                 if (!g_recSet.hud && !ofEyes) continue;
                 ID3D11Texture2D *tex = recImageOf(q.subImage.swapchain);
                 if (!tex || !recUv(tex, q.subImage.imageRect, uv, &linear)) continue;
@@ -615,6 +638,182 @@ void recFrame(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const 
         g_recQueue.push_back({g_recSlot, g_recTick});
     }
     SetEvent(g_recWake);
+}
+
+bool g_recMerge;
+// a format an eye's picture can be drawn into as encoded values (the layers are laid over it in linear light)
+static DXGI_FORMAT recTargetFormat(DXGI_FORMAT f) {
+    switch (f) {
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        return DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    default:
+        return f;
+    }
+}
+bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const *layers, uint32_t n,
+                const XrCompositionLayerProjection *proj, ID3D11Texture2D *const *eye) {
+    if (!c || !proj || proj->viewCount != 2 || !eye[0] || !eye[1]) return false;
+    if (g_recGfx == 0) {
+        g_recGfx = recGfxCreate() ? 1 : -1;
+        logf("vr: [vr] layers_in_eyes - the screens of a frame are drawn into the eyes' pictures%s",
+             g_recGfx == 1 ? "" : " NOT: the shaders could not be made");
+    }
+    if (g_recGfx != 1) return false;
+    static RecVertex vtx[4 * REC_DRAWS];
+    static RecDraw draw[REC_DRAWS];
+    int nd = 0;
+    for (int e = 0; e < 2; ++e) {
+        const XrCompositionLayerProjectionView &pv = proj->views[e];
+        const float tn[4] = {tanf(pv.fov.angleLeft), tanf(pv.fov.angleRight), tanf(pv.fov.angleUp), tanf(pv.fov.angleDown)};
+        const float at[3] = {pv.pose.position.x, pv.pose.position.y, pv.pose.position.z};
+        const float turn[4] = {pv.pose.orientation.x, pv.pose.orientation.y, pv.pose.orientation.z, pv.pose.orientation.w};
+        for (uint32_t i = 0; i < n && nd < REC_DRAWS; ++i) {
+            if (layers[i]->type != XR_TYPE_COMPOSITION_LAYER_QUAD) continue;
+            const XrCompositionLayerQuad &q = *(const XrCompositionLayerQuad *)layers[i];
+            if (q.eyeVisibility == XR_EYE_VISIBILITY_LEFT && e != 0) continue;
+            if (q.eyeVisibility == XR_EYE_VISIBILITY_RIGHT && e != 1) continue;
+            float corner[4][3], uv[4];
+            bool linear = false;
+            ID3D11Texture2D *tex = recImageOf(q.subImage.swapchain);
+            if (!tex || !recUv(tex, q.subImage.imageRect, uv, &linear)) {
+                static int told;
+                if (told++ < 3) logf("vr: layers_in_eyes: a screen's picture is not known (layer %u) - left out", i);
+                continue;
+            }
+            bool ahead = false;
+            for (int k = 0; k < 4; ++k) {
+                const XrVector3f o = qrot(q.pose.orientation, {(k & 1 ? 0.5f : -0.5f) * q.size.width,
+                                                               (k & 2 ? -0.5f : 0.5f) * q.size.height, 0});
+                const float p[3] = {q.pose.position.x + o.x, q.pose.position.y + o.y, q.pose.position.z + o.z};
+                mcEyeClip(p, at, turn, tn, corner[k]);
+                ahead = ahead || corner[k][2] > 0;
+            }
+            if (!ahead) continue;
+            const bool blend = (q.layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT) != 0;
+            recQuad(vtx + 4 * nd, corner, uv, linear ? 1.0f : 0.0f, blend ? 0.0f : 1.0f);
+            draw[nd++] = {tex, e, blend};
+        }
+    }
+    if (!nd) return true;
+    ID3D11RenderTargetView *rtv[2] = {};
+    D3D11_TEXTURE2D_DESC ed[2];
+    for (int e = 0; e < 2; ++e) {
+        eye[e]->GetDesc(&ed[e]);
+        D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+        rd.Format = recTargetFormat(ed[e].Format), rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        if (FAILED(g_dev->CreateRenderTargetView(eye[e], &rd, &rtv[e])) || !rtv[e]) {
+            static int told;
+            if (told++ < 2) logf("vr: layers_in_eyes: an eye's picture (format %d) cannot be drawn into", (int)ed[e].Format);
+            if (rtv[0]) rtv[0]->Release();
+            return false;
+        }
+    }
+
+    // what is bound now
+    ID3D11RenderTargetView *oRT[8] = {};
+    ID3D11DepthStencilView *oDSV = nullptr;
+    ID3D11BlendState *oBlend = nullptr;
+    ID3D11DepthStencilState *oDS = nullptr;
+    ID3D11RasterizerState *oRS = nullptr;
+    ID3D11InputLayout *oIL = nullptr;
+    ID3D11Buffer *oVB = nullptr;
+    ID3D11VertexShader *oVS = nullptr;
+    ID3D11PixelShader *oPS = nullptr;
+    ID3D11GeometryShader *oGS = nullptr;
+    ID3D11HullShader *oHS = nullptr;
+    ID3D11DomainShader *oDom = nullptr;
+    ID3D11ShaderResourceView *oSRV = nullptr;
+    ID3D11SamplerState *oSamp = nullptr;
+    D3D11_PRIMITIVE_TOPOLOGY oTopo;
+    D3D11_VIEWPORT oVP[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    UINT oVPN = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, oMask = 0, oRef = 0, oStride = 0, oOff = 0;
+    float oFactor[4];
+    c->OMGetRenderTargets(8, oRT, &oDSV);
+    c->OMGetBlendState(&oBlend, oFactor, &oMask);
+    c->OMGetDepthStencilState(&oDS, &oRef);
+    c->RSGetState(&oRS);
+    c->RSGetViewports(&oVPN, oVP);
+    c->IAGetInputLayout(&oIL);
+    c->IAGetPrimitiveTopology(&oTopo);
+    c->IAGetVertexBuffers(0, 1, &oVB, &oStride, &oOff);
+    c->VSGetShader(&oVS, nullptr, nullptr);
+    c->PSGetShader(&oPS, nullptr, nullptr);
+    c->GSGetShader(&oGS, nullptr, nullptr);
+    c->HSGetShader(&oHS, nullptr, nullptr);
+    c->DSGetShader(&oDom, nullptr, nullptr);
+    c->PSGetShaderResources(0, 1, &oSRV);
+    c->PSGetSamplers(0, 1, &oSamp);
+
+    D3D11_MAPPED_SUBRESOURCE map = {};
+    bool drawn = false;
+    if (SUCCEEDED(ORIG(MechPFN_Map, c, VT_Ctx_Map)(c, g_recVB, 0, D3D11_MAP_WRITE_DISCARD, 0, &map)) && map.pData) {
+        memcpy(map.pData, vtx, sizeof(RecVertex) * 4 * nd);
+        ORIG(MechPFN_Unmap, c, VT_Ctx_Unmap)(c, g_recVB, 0);
+        const float one[4] = {1, 1, 1, 1};
+        const UINT stride = sizeof(RecVertex), off = 0;
+        ID3D11ShaderResourceView *none = nullptr;
+        c->IASetInputLayout(g_recIL);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        c->IASetVertexBuffers(0, 1, &g_recVB, &stride, &off);
+        ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, g_recVS, nullptr, 0);
+        ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, g_recPS, nullptr, 0);
+        c->GSSetShader(nullptr, nullptr, 0);
+        c->HSSetShader(nullptr, nullptr, 0);
+        c->DSSetShader(nullptr, nullptr, 0);
+        c->OMSetDepthStencilState(g_recDepth, 0);
+        c->RSSetState(g_recRaster);
+        c->PSSetSamplers(0, 1, &g_recSampler);
+        c->PSSetShaderResources(0, 1, &none);
+        for (int i = 0; i < nd; ++i) {
+            const int e = draw[i].eye;
+            UINT w = ed[e].Width, h = ed[e].Height;
+            insetUsed(&w, &h);
+            const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
+            ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv[e], nullptr);
+            ORIG(RecPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);
+            D3D11_TEXTURE2D_DESC d;
+            draw[i].tex->GetDesc(&d);
+            bool linear;
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+            sd.Format = recReadFormat(d.Format, &linear), sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            sd.Texture2D.MipLevels = 1;
+            ID3D11ShaderResourceView *srv = nullptr;
+            if (FAILED(g_dev->CreateShaderResourceView(draw[i].tex, &sd, &srv)) || !srv) continue;
+            c->PSSetShaderResources(0, 1, &srv);
+            c->OMSetBlendState(g_recBlend[draw[i].blend ? 1 : 0], one, 0xffffffff);
+            recDraw(c, 4, 4 * i);
+            c->PSSetShaderResources(0, 1, &none);
+            srv->Release();
+        }
+        drawn = true;
+    }
+
+    // back
+    ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 8, oRT, oDSV);
+    if (oVPN) ORIG(RecPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, oVPN, oVP);
+    c->PSSetShaderResources(0, 1, &oSRV);
+    c->PSSetSamplers(0, 1, &oSamp);
+    ORIG(PFN_SetShader, c, VT_Ctx_VSSetShader)(c, oVS, nullptr, 0);
+    ORIG(PFN_SetShader, c, VT_Ctx_PSSetShader)(c, oPS, nullptr, 0);
+    c->GSSetShader(oGS, nullptr, 0);
+    c->HSSetShader(oHS, nullptr, 0);
+    c->DSSetShader(oDom, nullptr, 0);
+    c->OMSetBlendState(oBlend, oFactor, oMask);
+    c->OMSetDepthStencilState(oDS, oRef);
+    c->RSSetState(oRS);
+    c->IASetInputLayout(oIL);
+    c->IASetPrimitiveTopology(oTopo);
+    c->IASetVertexBuffers(0, 1, &oVB, &oStride, &oOff);
+    for (ID3D11RenderTargetView *v : oRT)
+        if (v) v->Release();
+    IUnknown *rel[] = {oDSV, oBlend, oDS, oRS, oIL, oVB, oVS, oPS, oGS, oHS, oDom, oSRV, oSamp, rtv[0], rtv[1]};
+    for (IUnknown *u : rel)
+        if (u) u->Release();
+    static bool told;
+    if (drawn && !told) told = true, logf("vr: layers_in_eyes: %d screens drawn into the eyes' pictures (first frame)", nd / 2);
+    return drawn;
 }
 
 void recLight(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, UINT w, UINT h) {
@@ -1148,7 +1347,7 @@ static void recStart() {
     }
     if (!why) {
         // each eye as it is rendered - smaller only where the encoder's picture would be too wide; even sizes
-        UINT w = g_vr.w, h = g_vr.h;
+        UINT w = g_vr.eyeW, h = g_vr.eyeH;
         if (w > REC_MAX_SIDE || h > REC_MAX_SIDE) {
             const float k = (float)REC_MAX_SIDE / (float)max(w, h);
             w = (UINT)(w * k), h = (UINT)(h * k);

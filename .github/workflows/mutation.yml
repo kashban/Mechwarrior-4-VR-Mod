@@ -4,7 +4,9 @@ name: Mutation tests
 # their tests; a score below its floor (tests/mutation_floor.json, 100 %) fails. Every night after a day with
 # commits, and by hand. Not on pull requests: a run takes some 25 minutes of a Windows runner, and every push to
 # such a pull request began one. Who changes core.h, the converter or their tests runs it before the pull request
-# (python tests/mutate.py, two minutes on a developer's PC); the night's run is the gate.
+# (python tests/mutate.py, two minutes on a developer's PC); the night's run is the gate: the Release workflow
+# makes no release while the last run on the main branch failed. A night without a commit plants nothing and ends
+# as the run before it ended - a failed run stays failed until the tests are mended.
 on:
   schedule:
     - cron: '30 2 * * *' # 02:30 UTC
@@ -12,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # (the run before this one, for a night without a commit)
 
 concurrency:
   group: mutation-${{ github.ref }}
@@ -31,11 +34,21 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           if [ "$EVENT" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%H)" ]; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "no commit in the last day - nothing to do"
+            # (this run is not completed yet: the newest completed one is the one before)
+            before=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mutation.yml --branch "$BRANCH" \
+              --status completed --limit 10 --json conclusion,url \
+              --jq '[.[] | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out")][0] | "\(.conclusion) \(.url)"')
+            echo "no commit in the last day - nothing to do; the run before: ${before:-none}"
+            case "$before" in
+              success*|'') ;;
+              *) echo "::error::the run before this one failed, and nothing was committed since: $before"; exit 1 ;;
+            esac
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.news.outputs.run == 'yes'

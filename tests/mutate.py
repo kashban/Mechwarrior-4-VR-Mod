@@ -62,6 +62,10 @@ SCOPES = [
      'run': lambda path: ([sys.executable, 'tests/test_convert.py', '-f'], {'MW4VR_CONVERT': path} if path else {}),
      'skip': [r'^\s*log\(', r'^\s*#', r"^if __name__", r'^\s*""".*"""\s*$', r'^\s*main\(sys\.argv'],
      'skip_blocks': [(r'^\s*"""[^"]*$', r'"""')]},
+    {'name': 'vr_screens', 'file': 'tools/vr_screens.py', 'ops': PYTHON, 'comment': '#',
+     'run': lambda path: ([sys.executable, 'tests/test_vr_screens.py'], {'MW4VR_VR_SCREENS': path} if path else {}),
+     'skip': [r'^\s*log\(', r'^\s*#', r"^if __name__", r'^\s*""".*"""\s*$', r'^\s*main\(sys\.argv'],
+     'skip_blocks': [(r'^\s*"""[^"]*$', r'"""')]},
     # core.h: the constants' own values (enum) and the structs' layouts are not behaviour a test of the header
     # alone could see; a declared array's size neither (one more element changes nothing)
     {'name': 'core', 'file': 'mod/src/core.h', 'ops': CPP, 'comment': '//', 'vcvars': True, 'timeout': 30,
@@ -69,10 +73,38 @@ SCOPES = [
      'run': lambda path: (['cmd', '/c', 'tests\\core_test.bat'] + ([os.path.dirname(path)] if path else []), {}),
      'skip': [r'^\s*//', r'^\s*#', r'^enum\b'],
      'skip_blocks': [(r'^struct\b', r'^\};')],
-     # (mcSeatTris, "fewer than the limit: the limit": at the limit itself both branches give the same number,
-     # so "<" for "<=" there is no error a test could find)
      'protect': [(r'^\s*(const |static )*(float|int|bool|unsigned)\b', r'\b\w+(\[\d+\])+(?= = \{|,|;)'),
-                 (r'tris < MC_COCKPIT_TRIS \? \(int\)MC_COCKPIT_TRIS : tris', r' < ')]},
+                 (r'^\s*(const )?double\b', r'\b\w+\[\d+\](?= = \{|;)'),  # (a double array's size, as above)
+                 # A bound that is its own value: at the bound itself both sides give the bound.
+                 #   x > MAX ? MAX : ... x        x < MIN ? MIN : x        if (x < MIN) x = MIN;
+                 (r'f > MC_TURN_MAX \? MC_TURN_MAX : f < MC_TURN_BACK \? MC_TURN_BACK : \(float\)f', r' [<>] '),
+                 (r'tris < MC_COCKPIT_TRIS \? \(int\)MC_COCKPIT_TRIS : tris', r' < '),
+                 (r'^\s*if \(own < 0\) own = 0;', r' < |(?<= < )0'),  # (whole numbers: under 1 is 0 or under)
+                 (r'^\s*if \(own > period / 2\) own = period / 2;', r' > '),
+                 # mcPaceStand: no time between two frames is no period, with or without this
+                 (r'if \(period <= 0 \|\| dt <= 0\) return 0;', r'(?<=dt) <= '),
+                 # mcListBox: one column more or less at the right is too narrow for a list, in either case
+                 (r'x \+ wide < w; \+\+x', r'(?<=wide) < | \+ (?=wide)'),
+                 # mcListBox: a bottom line found in the row below the picture makes a box mcListIn refuses
+                 (r'by <= last \+ cut && by < h;', r'(?<=by) < (?=h)'),
+                 # mcQuatFromM: the length is 0.5 at least or no number at all - never the bound itself
+                 (r'^\s*if \(l > 1e-6f\)$', r' > '),
+                 # the inset (headset on its own): a width is even, so over 4096 is over 4097; with no room the middle
+                 # begins at 0 either way; a place at 0 rounds to 0; step 0 is the first step either way; a pause of
+                 # 40 doubled is the cap; a step's share in per cent is never a percent and a half
+                 (r'^\s*if \(out > 4096\) out = 4096,', r' > |(?<= > )4096'),
+                 (r'\|\| px >= whole\) return 0;', r' >= '),
+                 (r'return at <= 0 \? 0 : at >= \(float\)room', r'(?<=at) <= '),
+                 (r'return k\[step < 0 \? 0 :', r'(?<=step) < |(?<=step < )0'),
+                 (r'a\.pause = a\.pause < 40 \? 2 \* a\.pause : 80', r'(?<=pause) < '),
+                 (r'mcInsetScale\(n\) \* 100 < \(float\)percent - 0\.5f', r'(?<=100) < '),
+                 # mcAxisSpan: v is not 0 there (returned before); mcLeverStep: a product and a quotient below 0 alike
+                 # where l.at is not 0, and l.at = 0 sets what is there where it is
+                 (r'^\s*return v < 0 \? -a : a;', r' < '),
+                 (r'^\s*if \(was \* l\.at < 0\) l\.at = 0;', r' \* '),
+                 # McClock: never backwards - at the same time the same answer
+                 (r'^\s*if \(at > c\.last\) c\.last = at;', r' > '),
+                 (r'return q > c\.last \? c\.last = q : c\.last;', r'(?<=q) > ')]},
 ]
 
 
@@ -131,9 +163,14 @@ def run_cmd(cmd, env, timeout):
         return -1
 
 
-def run_tests(scope, path, base_env):
+# The unchanged file's run is the first one: the compiler starts cold there (26 s on GitHub's runner for a build that
+# takes 3 s afterwards), and a mutant's limit - made for a loop that never ends - would call sound tests failed.
+FIRST_RUN_S = 300
+
+
+def run_tests(scope, path, base_env, limit=None):
     cmd, extra = scope['run'](path)
-    return run_cmd(cmd, dict(base_env, **extra), scope.get('timeout', 120))
+    return run_cmd(cmd, dict(base_env, **extra), limit or scope.get('timeout', 120))
 
 
 def jobs():
@@ -232,8 +269,11 @@ def run_scope(scope, each=False, check=0):
     with open(src, encoding='utf-8') as f:
         lines = f.read().split('\n')
     env = vcvars_env() if scope.get('vcvars') else dict(os.environ)
-    if run_tests(scope, None, env) != 0:
-        print('%s: the tests fail on the unchanged file - nothing mutated' % scope['name'])
+    t0 = time.time()
+    code = run_tests(scope, None, env, FIRST_RUN_S)
+    if code != 0:
+        print('%s: the tests fail on the unchanged file - nothing mutated (%s after %.0f s)'
+              % (scope['name'], 'no end' if code == -1 else 'exit code %d' % code, time.time() - t0))
         return None
     killed, survivors = 0, []
     t0 = time.time()

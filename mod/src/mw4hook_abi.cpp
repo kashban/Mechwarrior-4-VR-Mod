@@ -6,17 +6,26 @@
 
 // the mech the player sits in: its folder's name in small letters ("catapult"); false: not a mech,
 // or not in a battle
-bool gmPlayerMech(char *out, int n) {
-    out[0] = 0;
+uintptr_t gmPlayerVehicle() {
     __try {
         const uint32_t *ref = *(const uint32_t **)GM_PLAYER_REF;
-        if (!ref) return false;
-        uintptr_t node = *(const uint32_t *)GM_PLAYER_KEY ^ *ref;
-        if (!node) return false;
-        uintptr_t holder = *(const uint32_t *)(node + PL_HOLDER) ^ GM_PLAYER_XOR;
-        if (holder < 0x10000) return false;
-        uintptr_t veh = *(const uint32_t *)(holder + PL_VEHICLE);
-        if (veh < 0x10000) return false;
+        if (!ref) return 0;
+        const uintptr_t node = *(const uint32_t *)GM_PLAYER_KEY ^ *ref;
+        if (!node) return 0;
+        const uintptr_t holder = *(const uint32_t *)(node + PL_HOLDER) ^ GM_PLAYER_XOR;
+        if (holder < 0x10000) return 0;
+        const uintptr_t veh = *(const uint32_t *)(holder + PL_VEHICLE);
+        return veh < 0x10000 ? 0 : veh;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool gmPlayerMech(char *out, int n) {
+    out[0] = 0;
+    const uintptr_t veh = gmPlayerVehicle();
+    if (!veh) return false;
+    __try {
         const char *path = *(const char **)(veh + VEH_MODEL);
         if ((uintptr_t)path < 0x10000 || _strnicmp(path, "mechs\\", 6) != 0) return false;
         int k = 0;

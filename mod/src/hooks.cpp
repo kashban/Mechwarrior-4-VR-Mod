@@ -152,10 +152,31 @@ void onPresent(IDXGISwapChain *sc) {
 HRESULT STDMETHODCALLTYPE H_CreateBuffer(ID3D11Device *d, const D3D11_BUFFER_DESC *desc,
                                          const D3D11_SUBRESOURCE_DATA *init, ID3D11Buffer **out) {
     HRESULT hr = ORIG(PFN_CreateBuffer, d, VT_Dev_CreateBuffer)(d, desc, init, out);
-    if (d == g_foreignDev || d == g_recDev) return hr;
+    if (d == g_foreignDev || d == g_recDev || d == g_turnDev) return hr;
+    // (mw4hook's interface: geometry that comes with its content is a loaded model's - not the mod's own, and not
+    // a buffer filled anew each frame)
+    if (g_apiMode && SUCCEEDED(hr) && desc && init && !g_rpOwn && d == g_dev &&
+        (desc->BindFlags & (D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))) {
+        InterlockedIncrement(&g_loadBufs);
+        InterlockedExchange(&g_loadTick, (LONG)GetTickCount());
+    }
     if (SUCCEEDED(hr) && out && *out && desc && (desc->BindFlags & D3D11_BIND_CONSTANT_BUFFER)) {
         std::lock_guard<std::mutex> lk(g_shMx);
         g_cbSize[*out] = desc->ByteWidth;
+    }
+    return hr;
+}
+
+// mw4hook's interface only: a picture to draw with (no target of a pass, nothing to read back) is a loaded one
+volatile LONG g_loadBufs, g_loadTexs, g_loadTick;
+HRESULT STDMETHODCALLTYPE H_CreateTexture2D(ID3D11Device *d, const D3D11_TEXTURE2D_DESC *desc,
+                                            const D3D11_SUBRESOURCE_DATA *init, ID3D11Texture2D **out) {
+    HRESULT hr = ORIG(PFN_CreateTexture2D, d, VT_Dev_CreateTexture2D)(d, desc, init, out);
+    if (SUCCEEDED(hr) && desc && !g_rpOwn && d == g_dev && desc->Usage != D3D11_USAGE_STAGING &&
+        (desc->BindFlags & D3D11_BIND_SHADER_RESOURCE) &&
+        !(desc->BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS))) {
+        InterlockedIncrement(&g_loadTexs);
+        InterlockedExchange(&g_loadTick, (LONG)GetTickCount());
     }
     return hr;
 }
@@ -164,7 +185,8 @@ HRESULT STDMETHODCALLTYPE H_CreateBuffer(ID3D11Device *d, const D3D11_BUFFER_DES
     HRESULT STDMETHODCALLTYPE H_Create##Kind(ID3D11Device *d, const void *code, SIZE_T len, ID3D11ClassLinkage *cl,    \
                                              void **out) {                                                             \
         HRESULT hr = ORIG(PFN_CreateShader, d, VT_Dev_Create##Kind)(d, code, len, cl, out);                            \
-        if (SUCCEEDED(hr) && out && *out && d != g_foreignDev && d != g_recDev) onShader(letter, code, len, *out);     \
+        if (SUCCEEDED(hr) && out && *out && d != g_foreignDev && d != g_recDev && d != g_turnDev)                      \
+            onShader(letter, code, len, *out);                                                                         \
         return hr;                                                                                                     \
     }
 SHADER_HOOK(VertexShader, 'V')
@@ -292,6 +314,12 @@ static void STDMETHODCALLTYPE H_DispatchIndirect(ID3D11DeviceContext *c, ID3D11B
 HRESULT STDMETHODCALLTYPE H_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub, D3D11_MAP t, UINT fl,
                                 D3D11_MAPPED_SUBRESOURCE *m) {
     HRESULT hr;
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone - what a menu writes into a constant buffer)
+        hr = ORIG(PFN_Map, c, VT_Ctx_Map)(c, r, sub, t, fl, m);
+        if (SUCCEEDED(hr) && m && t == D3D11_MAP_WRITE_DISCARD && labMenu() && (void *)c == (void *)g_imm && cbSize(r))
+            ctxOf(c)->mapped[r] = m->pData;
+        return hr;
+    }
     {
         PerfScope perf(PF_MAP);
         hr = ORIG(PFN_Map, c, VT_Ctx_Map)(c, r, sub, t, fl, m);
@@ -312,6 +340,18 @@ HRESULT STDMETHODCALLTYPE H_Map(ID3D11DeviceContext *c, ID3D11Resource *r, UINT 
     return hr;
 }
 void STDMETHODCALLTYPE H_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT sub) {
+    if (g_apiMode) {
+        if ((void *)c == (void *)g_imm) {
+            CtxState *s = ctxOf(c);
+            auto it = s->mapped.find(r);
+            if (it != s->mapped.end()) {
+                labCbData(r, it->second, cbSize(r));
+                s->mapped.erase(it);
+            }
+        }
+        ORIG(PFN_Unmap, c, VT_Ctx_Unmap)(c, r, sub);
+        return;
+    }
     if ((void *)c == (void *)g_imm) {
         rpUnmapping(r, sub);
         if (rpRingUnmap(r)) return;
@@ -326,6 +366,7 @@ void STDMETHODCALLTYPE H_Unmap(ID3D11DeviceContext *c, ID3D11Resource *r, UINT s
         if (kind && t == D3D11_MAP_WRITE_DISCARD) eyeLayoutFrom(kind, (const uint8_t *)it->second, sz);
         if (sz == 48 && t == D3D11_MAP_WRITE_DISCARD) frameCbSeen(r, it->second);
         if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) rpCbData(r, it->second, sz);
+        if (t == D3D11_MAP_WRITE_DISCARD && (void *)c == (void *)g_imm) labCbData(r, it->second, sz);
         if (g_cap) snapshot(r, it->second, 0, 0);
         s->mapped.erase(it);
         s->mapType.erase(r);
@@ -367,14 +408,22 @@ const char *g_slName[SL_N] = {"Draw",
                               "ClearUnorderedAccessViewFloat",
                               "CopyResource",
                               "CopySubresourceRegion",
-                              "GenerateMips"};
+                              "GenerateMips",
+                              "Map",
+                              "Unmap",
+                              "VSSetShader"};
 
 // what an UpdateSubresource writes (the data itself is passed on as it is)
 void updateCommon(ID3D11Resource *r, const D3D11_BOX *box, const void *&src) {
     if (!src) return;
     UINT csz = cbSize(r);
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone)
+        if (csz && !box && labMenu()) labCbData(r, src, csz);
+        return;
+    }
     if (csz == 48 && !box) frameCbSeen(r, src);
     if (csz && !box) rpCbData(r, src, csz);
+    if (csz && !box) labCbData(r, src, csz);
     int kind = eyeKind(csz);
     if (kind && !box)
         eyeLayoutFrom(kind, (const uint8_t *)src, csz);

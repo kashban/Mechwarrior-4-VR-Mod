@@ -2,6 +2,7 @@
 // tests/core_test.cpp can test them outside the game (tests/mutate.py plants errors into this file).
 #pragma once
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 
 // ---- 3x4 matrices (rows: axis x, y, z; the fourth column the translation) ----
@@ -41,6 +42,23 @@ static inline void mcShapeInView(const float *base, const float *A, const float 
     mcMul34(inv, shape, loc);
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 4; ++j) rel[i * 4 + j] = A[i] * loc[j] + A[3 + i] * loc[4 + j] + A[6 + i] * loc[8 + j];
+}
+// From a point fixed to the cockpit as the eye has it now to where the eye had it a frame ago: now and was are the
+// cockpit's mesh -> view space (3x4, the mesh's scale in their axes; view space is the same size in both). out: 3x4,
+// view a frame ago <- view now. false: no scale to go by.
+static inline bool mcSeatStep(const float *was, const float *now, float *out) {
+    float a[12], b[12], inv[12];
+    const float *from[2] = {was, now};
+    float *to[2] = {a, b};
+    for (int k = 0; k < 2; ++k) {
+        const float *m = from[k];
+        const float s = sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+        if (!(s > 1e-6f)) return false;
+        for (int i = 0; i < 12; ++i) to[k][i] = i % 4 == 3 ? m[i] : m[i] / s;
+    }
+    mcInv34(b, inv);
+    mcMul34(a, inv, out);
+    return true;
 }
 // The small movement from one such pose to the next: a point p of the camera's space that goes with the
 // cockpit moves to p + d + w x p (about the camera). false: no small movement - a cut to another view.
@@ -173,6 +191,31 @@ static inline void mcM4ToFloats(const McM4 &m, float *f) {
 }
 static inline void mcM4Left(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(k, mcM4OfFloats(f)), f); }
 static inline void mcM4Right(const McM4 &k, float *f) { mcM4ToFloats(mcM4Mul(mcM4OfFloats(f), k), f); }
+// The inverse of a world -> clip matrix W = P V (mcProjFrom): V^-1 P^-1. false: W is no such matrix.
+static inline bool mcM4InvView(const float *w, McM4 *out) {
+    const McProj p = mcProjFrom(w);
+    if (!p.ok) return false;
+    const McM4 Pi = mcProjInv(p);
+    const McM4 V = mcM4Mul(Pi, mcM4OfFloats(w)); // (its last row is 0 0 0 1 but for the rounding: not read below)
+    McM4 Vi;
+    if (!mcM4InvAffine(V, &Vi)) return false;
+    *out = mcM4Mul(Vi, Pi);
+    return true;
+}
+// Has an object moved in the world from the last frame to this one? The game hands a rigid object's shader its
+// matrix into clip space for both frames (toClip, prevToClip: 16 floats, row-major, on column vectors). For an
+// object that stands, the last frame's is k times this frame's, k = Wprev Wnow^-1 of the camera's world -> clip
+// matrices. Told: how far the object's origin lay in the last frame's picture from where it would have lain had
+// it stood - in clip units over its distance (0.001 is a pixel or so).
+static inline double mcObjMoved(const McM4 &k, const float *toClip, const float *prevToClip) {
+    const double c[4] = {toClip[3], toClip[7], toClip[11], toClip[15]};
+    const double qx = prevToClip[3], qy = prevToClip[7], qw = prevToClip[15];
+    double p[4];
+    for (int i = 0; i < 4; ++i)
+        p[i] = k.m[i * 4] * c[0] + k.m[i * 4 + 1] * c[1] + k.m[i * 4 + 2] * c[2] + k.m[i * 4 + 3] * c[3];
+    const double s = fmax(fabs(qw), 1.0);
+    return fmax(fmax(fabs(p[0] - qx), fabs(p[1] - qy)), fabs(p[3] - qw)) / s;
+}
 // the same in floats alone (many matrices a frame: the instances): out = k f; out must not be k or f
 static inline void mcM4MulF(const float *k, const float *f, float *out) {
     for (int i = 0; i < 4; ++i)
@@ -431,6 +474,32 @@ static inline void mcMoveOut(McRects &q, const float *c, float kind) {
     mcAdd(q, c[0], c[1], c[2], c[3], kind);
 }
 
+// A point p before an eye (its axes: x right, y up, z back) in the eye's picture, whose edges are the tangents tan
+// (left, right, up, down): x, y, z, w for the rasterizer, which leaves out what lies behind the eye. Linear in p: a
+// plane's points lie between its corners', wherever these are. false: no view.
+static inline bool mcMarkPoint(const float *p, const float *tan, float *clip) {
+    const float w = -p[2], dx = tan[1] - tan[0], dy = tan[2] - tan[3];
+    if (!(dx > 0) || !(dy > 0)) return false;
+    clip[0] = (2 * p[0] - (tan[1] + tan[0]) * w) / dx;
+    clip[1] = (2 * p[1] - (tan[2] + tan[3]) * w) / dy;
+    clip[2] = 0.5f * w, clip[3] = w;
+    return true;
+}
+
+// The other way round: which pixel of the HUD picture (w x h) an eye's ray d meets. The picture stands D before the
+// reference, W wide and H high about straight ahead; R: the eye's axes in the reference's (3x3, row-major), o: the
+// eye's place there. rows (3 of 4): the pixel is rows0 * d over rows2 * d, rows1 * d over rows2 * d; where rows2 * d
+// is not below 0 the ray does not go there.
+static inline void mcMarkRows(const float *R, const float *o, float D, float W, float H, float w, float h, float *rows) {
+    const float far_ = -D - o[2];
+    rows[3] = rows[7] = rows[11] = 0;
+    for (int i = 0; i < 3; ++i) {
+        rows[i] = w * ((0.5f + o[0] / W) * R[6 + i] + far_ / W * R[i]);
+        rows[4 + i] = h * ((0.5f - o[1] / H) * R[6 + i] - far_ / H * R[3 + i]);
+        rows[8 + i] = R[6 + i];
+    }
+}
+
 // a monitor's part r (u0 v0 u1 v1) of the HUD image: if it reaches into the top strip (above v = T), its span
 // of u goes into iv, kept in rising order of u0
 static inline void mcTopSpan(float (*iv)[2], int &n, const float *r, float T) {
@@ -479,6 +548,187 @@ static inline float mcAltBottom(const float *a, float u, float v, float down) {
     return mcHolds(a, u, v) ? fmaxf(a[3], down) : a[3];
 }
 
+// A list opened over a menu, found in the menu's picture (blue, green, red, one more; w x h, `pitch` bytes a row).
+// The game draws every such list alike: black inside, with white or grey texts and one line marked blue, a thin
+// light line along its left side - from its field's top down - that meets one along its bottom in a corner.
+// Nothing else on the screens does: a field is one line high, the frames of texts have round corners or coloured
+// ones.
+static inline bool mcGrey(const unsigned char *p) { // as good as no colour
+    return abs(p[0] - p[1]) <= 24 && abs(p[1] - p[2]) <= 24 && abs(p[0] - p[2]) <= 24;
+}
+static inline bool mcListLight(const unsigned char *p, int least) { // a piece of those lines
+    return p[0] >= least && p[1] >= least && p[2] >= least && mcGrey(p);
+}
+static inline bool mcListInside(const unsigned char *p) { // black, or the marked line's blue
+    return (p[0] <= 24 && p[1] <= 24 && p[2] <= 24) || (p[0] >= p[1] + 40 && p[0] >= p[2] + 60);
+}
+// Is all of this box (left, top, right, bottom, pixels) a list's: black or blue by half at least, and the rest
+// without colour - but for a twentieth (the pointer's rim)?
+static inline bool mcListIn(const unsigned char *px, int w, int h, int pitch, const int *box) {
+    if (box[0] < 0 || box[1] < 0 || box[2] > w || box[3] > h) return false;
+    int n = 0, in = 0, odd = 0;
+    for (int y = box[1]; y < box[3]; y += 2)
+        for (int x = box[0]; x < box[2]; x += 2) {
+            const unsigned char *p = px + (size_t)y * pitch + x * 4;
+            ++n;
+            if (mcListInside(p))
+                ++in;
+            else if (!mcGrey(p))
+                ++odd;
+        }
+    return n > 0 && in * 2 >= n && odd * 20 <= n;
+}
+// The largest such list; box: without its field, the line above the list's first line is its top. false: none.
+// (The line along the left is nearly white, the one along the bottom a middle grey. What lies beside a list may
+// cut into a line for some pixels, and the left one may lie a pixel to the side in some rows; the pointer over
+// one is as light as it is.)
+static inline bool mcListBox(const unsigned char *px, int w, int h, int pitch, int *box) {
+    const int low = h * 9 / 200, high = h * 35 / 100, wide = w * 4 / 100, widest = w * 55 / 100, cut = 4;
+    int most = 0;
+    for (int x = 1; x + wide < w; ++x) { // (a list further right is too narrow)
+        int top, last;
+        int rows = 0, own = 0; // the line's rows so far (0: no line), and those that have it in this very column
+        for (int y = 0; y <= h; ++y) {
+            if (y < h) {
+                const unsigned char *p = px + (size_t)y * pitch + x * 4;
+                const bool here = mcListLight(p, 75);
+                if (mcListInside(p + 12) && (here || mcListLight(p - 4, 75) || mcListLight(p + 4, 75))) {
+                    if (!rows) top = y;
+                    last = y, rows = y + 1 - top;
+                    if (here) ++own;
+                }
+                if (!rows || y - last <= cut) continue;
+            }
+            const bool line = rows >= low && rows <= high && own * 2 >= rows;
+            rows = own = 0;
+            if (!line) continue;
+            int right = x, end = last; // the line along the bottom: where the left one ends
+            for (int by = last - cut; by <= last + cut && by < h; ++by) {
+                const unsigned char *q = px + (size_t)by * pitch;
+                int to = x;
+                for (int i = x; i < w && i - to <= cut; ++i)
+                    if (mcListLight(q + i * 4, 50)) to = i;
+                if (to >= right) right = to, end = by;
+            }
+            if (right - x < wide || right - x > widest) continue; // (wider: the box of the screen's help text)
+            int b[4] = {x, top, right + 1, end + 1};
+            for (int t = top + h * 3 / 200; t < top + h * 7 / 200; ++t) { // (the line under its field)
+                int n = 0;
+                for (int i = x; i < right; ++i)
+                    if (mcListLight(px + (size_t)t * pitch + i * 4, 50)) ++n;
+                if (n * 5 >= (right - x) * 4) b[1] = t;
+            }
+            const int area = (b[2] - b[0]) * (b[3] - b[1]);
+            if (b[3] - b[1] >= h * 4 / 100 && area > most && // (two fields, one above the other, are lower)
+                mcListIn(px, w, h, pitch, b))
+                most = area, memcpy(box, b, sizeof b);
+        }
+    }
+    return most != 0;
+}
+// A monitor's part r that shows the weapon list as it comes (def: the part as it is given to a monitor - nobody
+// changed it by hand): it ends where the list drawn ends (found; a mech has more weapons or fewer), no further
+// down than `most` and not above the part's own middle (by that a part is known). The monitor shows the whole of
+// it, as large as it fits. A part set by hand stays as set; so does every part while no list was found (found 0).
+static inline bool mcRectIs(const float *r, const float *def) {
+    for (int i = 0; i < 4; ++i)
+        if (!(fabsf(r[i] - def[i]) < 0.002f)) return false;
+    return true;
+}
+static inline float mcListBottom(const float *r, const float *def, float found, float most) {
+    if (!mcRectIs(r, def) || !(found > 0)) return r[3];
+    return fminf(fmaxf(found, 0.5f * (def[1] + def[3]) + 0.01f), most);
+}
+// The radar's strip of the HUD image (u0 v0 u1 v1; the picture is `aspect` times as wide as high): heat and coolant
+// left of the radar, the speed right of it. The radar itself is round, as high as the strip, in the picture's
+// middle. A monitor that shows the whole strip shows the radar small (in a screen's wide picture at a third of its
+// width): the strip is three parts - the radar alone (u0..u1 of it, the square about u = 0.5), and what is left of
+// the strip on either side. false: one thing (u0, u1: the strip's) - no picture yet, or one much higher than wide.
+static const float MC_RADAR_WIDE = 1.4f, MC_RADAR_MIN = 0.9f;
+static inline bool mcRadarAlone(const float *strip, float aspect, float *u0, float *u1) {
+    *u0 = strip[0], *u1 = strip[2];
+    if (!(aspect >= MC_RADAR_MIN) || !(strip[3] > strip[1])) return false;
+    const float half = 0.5f * (strip[3] - strip[1]) / aspect;
+    if (!(0.5f - half > strip[0] + 0.01f && 0.5f + half < strip[2] - 0.01f)) return false; // (nothing left beside it)
+    *u0 = 0.5f - half, *u1 = 0.5f + half;
+    return true;
+}
+// Where the bars' parts end beside the radar's square u0..u1. In a wide picture (a screen's, from MC_RADAR_WIDE on)
+// the bars stand far out: heat and coolant end where the square begins, the speed begins where it ends. In a
+// picture about as wide as high (the headset's) the bars stand on the radar's rim, inside the square: their parts
+// reach into it - by 0.036 and 0.010 of a square picture's width, as measured there - and the radar's monitor
+// shows the bars on its rim as well. The bars are lower than the radar: there the parts leave out the strip's top
+// (cut: so much of its height), where they showed the radar's upper rim and its numbers.
+static inline void mcRadarBars(float u0, float u1, float aspect, float *heatTo, float *speedFrom, float *cut) {
+    const bool wide = aspect >= MC_RADAR_WIDE;
+    *heatTo = wide ? u0 : u0 + 0.036f / aspect;
+    *speedFrom = wide ? u1 : u1 - 0.010f / aspect;
+    *cut = wide ? 0.0f : 0.265f;
+}
+
+// The eye's turn in the mech's torso (radians about its upright axis) without what the steps add: a glance of the
+// game's is a quarter turn to a side (or none), panned into quickly (some 145 degrees a second), and with every
+// step the eye turns a degree to and fro about that, slowly (below 10 degrees a second). The two are told apart by
+// their speed: a change faster than MC_GLANCE_PAN is the glance's and is taken as it comes; a slower one is the
+// steps' and is left out. What the steps added while the glance panned stays in it - two degrees at most: standing
+// within MC_GLANCE_NEAR of a quarter turn's multiple, the glance goes to that multiple, MC_GLANCE_EASE a second
+// (too slowly to be seen). (Told apart by their size - a glance from a degree and a half on - the picture jerked
+// as a glance began and ended: the pan's first step is as large as that.)
+// s: kept between the calls (zeroed: nothing known yet). el: the eye's turn now. dt: seconds since the call before.
+struct McGlance {
+    float g, prev;
+    bool has;
+};
+static const float MC_GLANCE_PAN = 0.7f, MC_GLANCE_EASE = 0.035f, MC_GLANCE_NEAR = 0.0524f;
+static inline float mcGlanceStep(McGlance &s, float el, float dt) {
+    const float quarter = 1.5707963f;
+    if (!s.has) { // the first: at a quarter turn's multiple, or panning
+        const float whole = roundf(el / quarter) * quarter;
+        s.has = true, s.prev = el;
+        s.g = fabsf(el - whole) < MC_GLANCE_NEAR ? whole : el;
+        return s.g;
+    }
+    const float d = el - s.prev;
+    s.prev = el;
+    if (fabsf(d) > MC_GLANCE_PAN * dt) return s.g += d;
+    const float off = roundf(s.g / quarter) * quarter - s.g, step = MC_GLANCE_EASE * dt;
+    if (fabsf(off) < MC_GLANCE_NEAR) s.g += fminf(fmaxf(off, -step), step);
+    return s.g;
+}
+
+// How much of a box lies in another: the share of a's volume that is inside b, 0 to 1. A box: its lowest corner,
+// its highest (6 numbers). A box without a volume: 0.
+// What it is for (arms.cpp): the weapons put on a mech are no elements of its scene - a Behemoth's long barrels are
+// not, the block of the arm they stick in is. A part that is no element's goes with the arm's part it sticks in,
+// from MC_ARM_STUCK of its volume on.
+static const float MC_ARM_STUCK = 0.25f;
+static inline float mcBoxShare(const float *a, const float *b) {
+    float in = 1, all = 1;
+    for (int k = 0; k < 3; ++k) {
+        const float len = a[k + 3] - a[k];
+        if (!(len > 0)) return 0;
+        in *= fmaxf(fminf(a[k + 3], b[k + 3]) - fmaxf(a[k], b[k]), 0.0f);
+        all *= len;
+    }
+    return in / all;
+}
+
+// The list's end as shown, from its end as found picture by picture: longer at once (nothing of it is cut off),
+// shorter only after the same shorter end was found `frames` times running (a row that blinks does not make the
+// picture jump). cand, count: what is kept between the calls. found 0 (no list in the picture): as it was.
+static inline float mcListSettle(float shown, float found, float *cand, int *count, int frames) {
+    const float eps = 0.004f;
+    if (!(found > 0)) return shown;
+    if (found > shown + eps || !(shown > 0)) return *count = 0, found;
+    if (!(found < shown - eps)) return *count = 0, shown;
+    if (fabsf(found - *cand) < eps)
+        ++*count;
+    else
+        *cand = found, *count = 1;
+    if (*count < frames) return shown;
+    return *count = 0, found;
+}
+
 // degrees as -180 < d <= 180 (a whole turn is none; what is no number: 0)
 static inline float mcTurnNorm(float d) {
     if (!(d > -1e6f && d < 1e6f)) return 0;
@@ -500,6 +750,14 @@ static inline void mcTurnFit(float mon, float part, float deg, float *m) {
     const float k = fminf(kw, kh); // the part's height in monitor heights
     m[0] = mon * c / (part * k), m[1] = s / (part * k);
     m[2] = -mon * s / k, m[3] = c / k;
+}
+
+// A part fitted by mcTurnFit (m) that is to hang at the top of its own picture rather than in the middle: how far
+// the part's v (about its middle) is moved - the picture's upper edge lies on the monitor's edge it looks to, what
+// is left free lies below it. A picture turned by other than quarter turns stays in the middle (0).
+static inline float mcTurnTop(const float *m) {
+    if (fabsf(m[2]) > 1e-4f && fabsf(m[3]) > 1e-4f) return 0;
+    return fmaxf(0.5f * (fabsf(m[2]) + fabsf(m[3])) - 0.5f, 0.0f);
 }
 
 // The eye's place in a mesh drawn with m (3 rows of 4, mesh -> view: a rotation times the size s, then a shift)
@@ -707,6 +965,176 @@ static inline void mcGlassPose(float right, float up, float D, float *pos, float
 }
 
 // metres for one unit of u, for a part du wide in the HUD image shown width degrees wide
+// An eye's picture on mw4hook's interface spans the headset's own view, which reaches further to one side than to
+// the other (lo < 0 < hi: an axis' tangents). The mod's own way draws the wider side to both: a picture of `side`
+// pixels there is as sharp as one of this many here. Even; never more than `side`, never less than half of it.
+static inline unsigned mcEyeSide(unsigned side, float lo, float hi) {
+    if (!(hi > lo)) return side; // no view told
+    const float k = fmaxf((hi - lo) / (2 * fmaxf(-lo, hi)), 0.5f); // (at most 1: neither side is wider than the wider)
+    return ((unsigned)((float)side * k + 1.5f)) & ~1u;
+}
+// The finer middle of an eye's view (inset.cpp). Whole: how many pixels the whole view has when a middle of *px
+// pixels spans this share of it; even, 4096 at most (*px is made smaller then, and even).
+static inline unsigned mcInsetWhole(unsigned *px, float share) {
+    unsigned out = ((unsigned)((float)*px / share + 1.0f)) & ~1u;
+    if (out > 4096) out = 4096, *px = ((unsigned)(4096 * share)) & ~1u;
+    return out;
+}
+// At: the pixel of the whole the middle begins at on an axis from lo to hi (tangents, lo < 0 < hi): about the
+// place straight ahead (tangent 0), and nowhere over the edge.
+static inline unsigned mcInsetAt(float lo, float hi, unsigned px, unsigned whole) {
+    if (!(hi > lo) || px >= whole) return 0;
+    const float at = (float)whole * -lo / (hi - lo) - 0.5f * (float)px;
+    const unsigned room = whole - px;
+    return at <= 0 ? 0 : at >= (float)room ? room : (unsigned)(at + 0.5f);
+}
+// The middle made smaller while the graphics chip cannot keep up, and larger again after ([vr] inset_auto). The
+// steps: a side of the middle's picture, parts of what is asked for. Fed with every frame: how long it took and how
+// long the mod waited for the chip at its end, ms. Looked at a second at a time:
+//   down: two seconds in a row over the wanted time by a tenth, and it was the chip that was waited for (twice over
+//         by half: two steps)
+//   up:   four seconds in a row with room - no wait for the chip at all, or the frame short enough for the next
+//         step's pixels too. An attempt that has to be taken back within ten seconds doubles the time to the next.
+enum { MC_INSET_STEPS = 4 };
+static inline float mcInsetScale(int step) {
+    static const float k[MC_INSET_STEPS] = {1.0f, 0.8f, 0.64f, 0.5f};
+    return k[step < 0 ? 0 : step >= MC_INSET_STEPS ? MC_INSET_STEPS - 1 : step];
+}
+struct McInsetAuto {
+    int step = 0;
+    int last = MC_INSET_STEPS - 1;     // the smallest it may become
+    float ms = 0, frames = 0, gpu = 0; // the second now running: its time, frames, waits
+    int slow = 0, room = 0;            // seconds in a row
+    float since = 1000;                // seconds since the last step up
+    float hold = 0, pause = 5;         // no step up for so long; the next such time
+};
+// want: ms a frame. true: the step changed
+static inline bool mcInsetPace(McInsetAuto &a, float ms, float gpu, float want) {
+    if (!(ms > 0) || ms > 150 || !(want > 0)) return false; // (loading, a jerk: it tells nothing)
+    a.ms += ms, a.gpu += gpu, a.frames += 1;
+    if (a.ms < 1000) return false;
+    const float t = a.ms / a.frames, w = a.gpu / a.frames, s = a.ms / 1000;
+    a.ms = a.gpu = a.frames = 0;
+    a.since += s, a.hold -= s;
+    a.slow = t > 1.1f * want && w > 2 ? a.slow + 1 : 0;
+    // (the next step's pixels cost at most as much as the whole frame grows with them)
+    const float k0 = mcInsetScale(a.step), k1 = mcInsetScale(a.step - 1);
+    a.room = w < 1.5f || t * (k1 * k1) / (k0 * k0) < want ? a.room + 1 : 0;
+    if (a.slow >= 2 && a.step < a.last) {
+        if (a.since < 10) a.pause = a.pause < 40 ? 2 * a.pause : 80, a.hold = a.pause;
+        a.step += t > 1.5f * want && a.step < a.last - 1 ? 2 : 1;
+        a.slow = a.room = 0;
+        return true;
+    }
+    if (a.room >= 4 && a.step > 0 && a.hold <= 0) {
+        if (a.since > 60) a.pause = 5;
+        --a.step, a.since = 0, a.slow = a.room = 0;
+        return true;
+    }
+    return false;
+}
+// the last step whose middle still has so many per cent of its lines (the first one always has)
+static inline int mcInsetLast(int percent) {
+    int n = MC_INSET_STEPS - 1;
+    while (n > 0 && mcInsetScale(n) * 100 < (float)percent - 0.5f) --n;
+    return n;
+}
+// A stick's throw as an aim's speed, -1 to 1 on each axis. Past the dead zone it counts from zero again.
+// power 0: each axis for itself, squared. Above: the throw as a whole raised to that power, its direction kept - the
+// higher, the finer near the middle.
+static inline void mcStickAim(float x, float y, float dead, float power, float *ox, float *oy) {
+    if (!(power > 0)) {
+        auto one = [&](float v) {
+            float a = fabsf(v);
+            if (a <= dead) return 0.0f;
+            a = (a - dead) / (1.0f - dead);
+            return (v < 0 ? -1.0f : 1.0f) * a * a;
+        };
+        *ox = one(x), *oy = one(y);
+        return;
+    }
+    const float r = sqrtf(x * x + y * y);
+    *ox = *oy = 0;
+    if (r <= dead) return;
+    const float k = powf(fminf((r - dead) / (1.0f - dead), 1.0f), power) / r;
+    *ox = x * k, *oy = y * k;
+}
+// One axis of a stick as one of the game's joystick's: the throw past the dead zone raised to power. It is at its end
+// from full on: not every stick reaches 1, and a steep curve loses much there.
+static inline float mcStickAxis(float v, float dead, float power, float full = 1) {
+    const float a = fabsf(v);
+    if (a <= dead) return 0;
+    return (v < 0 ? -1.0f : 1.0f) * powf(fminf((a - dead) / (full - dead), 1.0f), power);
+}
+// What the game is told for it: it begins at start (the game has a dead zone of its own) and ends at most.
+static inline float mcAxisSpan(float v, float start, float most) {
+    if (v == 0) return 0;
+    const float a = start + (most - start) * fminf(fabsf(v), 1.0f);
+    return v < 0 ? -a : a;
+}
+// A throttle that stays where it was put, moved by a stick that springs back: y is the stick's throw (-1 to 1), rate
+// how much of the way from standing to full speed it goes in a second at the full throw. It stops at zero, until the
+// stick was let go: nobody walks backwards who wanted to stand.
+struct McLever {
+    float at = 0;        // -1 full astern, 1 full ahead
+    bool stopped = false; // it came to zero under way: the stick is to be let go first
+};
+static inline float mcLeverStep(McLever &l, float y, float rate, float dt) {
+    if (y == 0) l.stopped = false;
+    if (l.stopped) return l.at;
+    const float was = l.at;
+    l.at = fmaxf(-1.0f, fminf(1.0f, was + y * rate * dt));
+    if (was * l.at < 0) l.at = 0;
+    if (l.at == 0 && was != 0) l.stopped = true;
+    return l.at;
+}
+// The throttle as the game's joystick axis has it (measured, 2026-12-20, options.ini as it comes: bithrottlecenter 0.3):
+// -1 full ahead, the mech stands around 0.3 to 0.5, 1 full astern.
+static inline float mcThrottleAxis(float v) {
+    if (v > 0) return 0.3f - 1.3f * fminf(v, 1.0f);
+    return 0.5f + 0.5f * fminf(-v, 1.0f);
+}
+// A clock read from a fast counter, set by a slow exact one ([vr] fast_clock, fast.cpp). The counter's pace is measured
+// against the clock over 50 ms and more; from then on the counter answers, for 2 ms at a time. Never backwards. Where
+// the two part by more than half a millisecond the pace is measured anew, and after 20 times the counter is given up -
+// 20 without a hundred good ones in a row between them: a thread put aside between the two readings looks the same.
+struct McClock {
+    unsigned long long firstT = 0, baseT = 0; // the counter where the pace's measuring began; as it was last set
+    long long firstQ = 0, baseQ = 0, last = 0; // the clock at both; the last answer
+    double pace = 0;                           // the clock's ticks for one of the counter's; 0: not known yet
+    int state = 0, bad = 0, good = 0;          // 0: never set, 1: set, -1: given up
+};
+// false: the clock is to be asked, and mcClockSet told
+static inline bool mcClockRead(McClock &c, unsigned long long t, long long freq, long long *q) {
+    if (c.state != 1 || !(c.pace > 0) || t < c.baseT) return false;
+    const double on = (double)(t - c.baseT) * c.pace;
+    if (on * 500 > (double)freq) return false;
+    const long long at = c.baseQ + (long long)on;
+    if (at > c.last) c.last = at;
+    *q = c.last;
+    return true;
+}
+// the clock says q where the counter says t: what to answer
+static inline long long mcClockSet(McClock &c, unsigned long long t, long long q, long long freq) {
+    if (c.state < 0) return q > c.last ? c.last = q : c.last;
+    bool anew = c.state == 0 || t <= c.baseT || q < c.baseQ;
+    // (long not asked: the counter may have stood still meanwhile, that is no fault of its pace)
+    if (!anew && c.pace > 0 && q - c.baseQ < freq / 10) {
+        const double off = (double)(t - c.baseT) * c.pace - (double)(q - c.baseQ);
+        anew = off * 2000 > (double)freq || off * -2000 > (double)freq;
+        c.good = anew ? 0 : c.good + 1;
+        if (c.good >= 100) c.bad = c.good = 0;
+    } else if (!anew && c.pace > 0)
+        anew = true;
+    if (anew) {
+        if (c.state == 1 && q - c.baseQ < freq / 10 && ++c.bad >= 20) c.state = -1;
+        else c.state = 1;
+        c.firstT = t, c.firstQ = q, c.pace = 0;
+    } else if (q - c.firstQ >= freq / 20)
+        c.pace = (double)(q - c.firstQ) / (double)(t - c.firstT);
+    c.baseT = t, c.baseQ = q;
+    return q > c.last ? c.last = q : c.last;
+}
 static inline float mcGlassScale(float width, float D, float du) { return 2 * D * tanf(0.5f * width * MC_RAD) / du; }
 
 // where the pilot looks at the glass: from the head p along f (a unit vector) to the sphere of radius D about the
@@ -950,7 +1378,7 @@ struct McHold {
 };
 // one frame: is it a battle's, was the complete world drawn in it, the clock (ms). How dark the picture is to be:
 // 1 wholly, 0 not at all
-static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now) {
+static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now, double maxMs = MC_HOLD_MAX) {
     if (!battle) {
         h = {};
         return 0;
@@ -964,7 +1392,7 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
             h.t0 = now;
             return h.state == MC_HOLD_SHOWN ? 0.0f : 1.0f;
         }
-        if (now - h.t0 >= MC_HOLD_MAX) h.state = MC_HOLD_FADING, h.t0 = now;
+        if (now - h.t0 >= maxMs) h.state = MC_HOLD_FADING, h.t0 = now;
         return 1;
     }
     if (h.state == MC_HOLD_FADING) {
@@ -973,6 +1401,47 @@ static inline float mcHoldStep(McHold &h, bool battle, bool complete, double now
         h.state = MC_HOLD_SHOWN;
     }
     return 0;
+}
+// mw4hook's interface (api.cpp): "complete" as the renderer tells it is its terrain and what it plants there. The
+// rest it adds to a map - models in place of the game's, water, what stands about - is made while the first
+// pictures are drawn already, and the interface does not tell when that is over. The mod's own hooks on the
+// renderer's device tell (hooks.cpp): every piece of geometry and every picture made there. No more is being
+// loaded once nothing was made for MC_HOLD_QUIET ms. now, last: a clock of 32 bits (ms) that wraps; any: something
+// was made at all. (Another thread may have made something since the frame read its clock: last is the later one
+// then, and that is not "long ago".)
+enum { MC_HOLD_QUIET = 300 };
+static inline bool mcLoadQuiet(unsigned now, unsigned last, bool any) {
+    return !any || (int)(now - last) >= (int)MC_HOLD_QUIET;
+}
+// How long the picture stays dark at most: while the renderer is still loading, MC_HOLD_LOADING ms (a picture
+// that stays dark for ever is worse than one that is not whole); with nothing loading any more and the world still
+// not said to be complete - a map without that terrain - MC_HOLD_MAX as on the mod's own way.
+static const double MC_HOLD_LOADING = 20000;
+static inline double mcHoldMax(bool quiet) { return quiet ? MC_HOLD_MAX : MC_HOLD_LOADING; }
+
+// ---- the methods the mod has put a hook into, and what stood there before (base.cpp) ----
+// One table of an object's methods: for each place the hook the mod put there, and the method it took the place of.
+enum { MC_VT_SLOTS = 256 };
+struct McVt {
+    void **vt;
+    void *o[MC_VT_SLOTS]; // what stood in the place as the hook went in (null: the mod has no hook there)
+    void *h[MC_VT_SLOTS]; // the hook
+};
+// The object's own method at place idx of its table vt: what the mod's hook there took the place of - or, with no
+// hook of the mod's in the place now, what stands there. t: the n tables the mod has hooks in.
+// A table the mod knows nothing of may be a copy the runtime made of one, with the mod's hook in it: that hook's
+// own original then. Told by the hook standing in the place, and by nothing less: the tables of other kinds of
+// object have other methods at the same number. (With mw4hook's interface and the menus in depth the device has
+// hooks and the context has none; place 44 is CreateDeferredContext1 in the one and RSSetViewports in the other.
+// Asked for the context's RSSetViewports, the device's method was given: none of the mod's own passes had its
+// viewport - the cockpit's mask and the cross-hair's own image were not drawn.)
+static inline void *mcOrigOf(const McVt *t, long n, void *const *vt, int idx) {
+    void *const now = vt[idx];
+    for (long i = 0; i < n; ++i)
+        if (t[i].vt == vt) return t[i].o[idx] && t[i].h[idx] == now ? t[i].o[idx] : now;
+    for (long i = 0; i < n; ++i)
+        if (t[i].o[idx] && t[i].h[idx] == now) return t[i].o[idx];
+    return now;
 }
 
 // ---- the video of both eyes (rec.cpp) ----
@@ -1003,4 +1472,149 @@ static inline void mcEyeClip(const float *p, const float *pos, const float *q, c
     out[2] = -v[2];
     out[0] = (2 * v[0] - (tn[1] + tn[0]) * out[2]) / (tn[1] - tn[0]);
     out[1] = (2 * v[1] - (tn[2] + tn[3]) * out[2]) / (tn[2] - tn[3]);
+}
+
+// ---- frame pacing (vr.cpp) ----
+// How many of the headset's display periods a frame stood: the time between its display time and the next
+// submitted frame's, in periods (rounded; the runtime's times jitter by a little). 0: no time between them.
+static inline int mcPaceStand(long long dt, long long period) {
+    if (period <= 0 || dt <= 0) return 0;
+    return (int)((dt + period / 2) / period);
+}
+// Half rate, when the next frame may be ended (in ticks of any clock): two periods after the last one, less the
+// mod's own work between the wait and xrEndFrame (own: the last frame's; at most half a period counted). A runtime
+// that streams its frames (Virtual Desktop) does not keep the app to its display's periods by xrWaitFrame - its
+// display times follow the frames as they come - so the mod keeps the time itself.
+static inline long long mcPaceDue(long long lastEnd, long long period, long long own) {
+    if (own < 0) own = 0;
+    if (own > period / 2) own = period / 2;
+    return lastEnd + 2 * period - own;
+}
+// Half rate: while the game cannot bring a frame every display period, the runtime shows its frames one,
+// sometimes two periods - unevenly, and the world jerks as the mech turns. At half rate every frame stands two
+// periods exactly. It begins when a second had MC_PACE_LATE or more late frames - more than MC_PACE_LATE_AT
+// periods after the frame before (the times jitter by a little); it ends when the game's work has stayed under
+// MC_PACE_FAST of a period for MC_PACE_BACK_MS (a margin, so it does not go back and forth).
+static const int MC_PACE_LATE = 3;
+static const double MC_PACE_LATE_AT = 1.25, MC_PACE_FAST = 0.8, MC_PACE_BACK_MS = 2000;
+struct McPace {
+    bool half;     // the frames go at half rate
+    double winMs;  // the window's time so far (full rate)
+    int late;      // late frames in the window (full rate)
+    double fastMs; // how long the game's frames have taken under MC_PACE_FAST of a period (half rate)
+};
+// One submitted frame: gapMs, the time since the frame before was submitted; workMs, the game's and the mod's
+// work for this frame (the waits not counted); periodMs, the display period. Returns whether the next frame goes
+// at half rate.
+static inline bool mcPaceStep(McPace &p, double gapMs, double workMs, double periodMs) {
+    if (periodMs <= 0 || gapMs < 0) return p.half;
+    if (!p.half) {
+        p.winMs += gapMs;
+        if (gapMs > MC_PACE_LATE_AT * periodMs) ++p.late;
+        if (p.winMs >= 1000) {
+            if (p.late >= MC_PACE_LATE) p.half = true, p.fastMs = 0;
+            p.winMs = 0, p.late = 0;
+        }
+    } else {
+        p.fastMs = workMs < MC_PACE_FAST * periodMs ? p.fastMs + gapMs : 0;
+        if (p.fastMs >= MC_PACE_BACK_MS) p.half = false, p.winMs = 0, p.late = 0;
+    }
+    return p.half;
+}
+
+// ---- the world turned on between two of the game's frames (vr.cpp) ----
+// A rotation matrix (3x3, row-major, on column vectors) as a quaternion x y z w
+static inline void mcQuatFromM(const float *m, float *q) {
+    float tr = m[0] + m[4] + m[8];
+    if (tr > 0) {
+        float s = sqrtf(tr + 1) * 2;
+        q[0] = (m[7] - m[5]) / s, q[1] = (m[2] - m[6]) / s, q[2] = (m[3] - m[1]) / s, q[3] = 0.25f * s;
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        float s = sqrtf(1 + m[0] - m[4] - m[8]) * 2;
+        q[0] = 0.25f * s, q[1] = (m[1] + m[3]) / s, q[2] = (m[2] + m[6]) / s, q[3] = (m[7] - m[5]) / s;
+    } else if (m[4] > m[8]) {
+        float s = sqrtf(1 + m[4] - m[0] - m[8]) * 2;
+        q[0] = (m[1] + m[3]) / s, q[1] = 0.25f * s, q[2] = (m[5] + m[7]) / s, q[3] = (m[2] - m[6]) / s;
+    } else {
+        float s = sqrtf(1 + m[8] - m[0] - m[4]) * 2;
+        q[0] = (m[2] + m[6]) / s, q[1] = (m[5] + m[7]) / s, q[2] = 0.25f * s, q[3] = (m[3] - m[1]) / s;
+    }
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (l > 1e-6f)
+        q[0] /= l, q[1] /= l, q[2] /= l, q[3] /= l;
+    else
+        q[0] = q[1] = q[2] = 0, q[3] = 1;
+}
+// The turn of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world), as
+// the quaternion a picture drawn at Be is turned by to lie where the world is at Bn - in the runtime's view axes
+// (x right, y up, z back). A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcTurnQuat(const float *Bn, const float *Be, const float *A, float *q) {
+    float Dl[9], T1[9], Dx[9];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) Dl[i * 3 + j] = Bn[i] * Be[j] + Bn[4 + i] * Be[4 + j] + Bn[8 + i] * Be[8 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) T1[i * 3 + j] = A[i] * Dl[j] + A[3 + i] * Dl[3 + j] + A[6 + i] * Dl[6 + j];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            float v = T1[i * 3] * A[j] + T1[i * 3 + 1] * A[3 + j] + T1[i * 3 + 2] * A[6 + j];
+            Dx[i * 3 + j] = ((i == 2) != (j == 2)) ? -v : v; // z forward -> z back
+        }
+    mcQuatFromM(Dx, q);
+}
+// The same turn f times as far (f = 0.5: half of it, 2: twice, below 0: back)
+static inline void mcQuatPow(const float *q, float f, float *out) {
+    float s = q[3] < 0 ? -1.0f : 1.0f; // the short way round
+    float v = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (v < 1e-9f) {
+        out[0] = out[1] = out[2] = 0, out[3] = 1;
+        return;
+    }
+    float half = atan2f(v, s * q[3]) * f, k = s * sinf(half) / v;
+    out[0] = q[0] * k, out[1] = q[1] * k, out[2] = q[2] * k, out[3] = cosf(half);
+}
+// How far the world is turned on for a picture shown aheadMs after the time its frame stands for: in parts of
+// the turn between the last two frames, dtMs apart. 0 where the game's rate tells nothing (a hitch, a pause);
+// at most MC_TURN_MAX frames on and MC_TURN_BACK back.
+static const double MC_TURN_DT_MIN = 2, MC_TURN_DT_MAX = 100;
+static const float MC_TURN_MAX = 2.0f, MC_TURN_BACK = -0.5f;
+static inline float mcTurnFactor(double dtMs, double aheadMs) {
+    if (!(dtMs >= MC_TURN_DT_MIN && dtMs <= MC_TURN_DT_MAX)) return 0;
+    double f = aheadMs / dtMs;
+    return f > MC_TURN_MAX ? MC_TURN_MAX : f < MC_TURN_BACK ? MC_TURN_BACK : (float)f;
+}
+// A turn as a vector: its axis, as long as its angle in degrees (the short way round). Small turns add up as
+// their vectors do - how far a picture shown lies from where the world was is reckoned so (vr.cpp, turnJudge).
+static inline void mcQuatRotVec(const float *q, float *v) {
+    float s = q[3] < 0 ? -1.0f : 1.0f;
+    float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    if (l < 1e-9f) {
+        v[0] = v[1] = v[2] = 0;
+        return;
+    }
+    float k = s * 2 * atan2f(l, s * q[3]) * 57.29578f / l;
+    v[0] = q[0] * k, v[1] = q[1] * k, v[2] = q[2] * k;
+}
+// The way of the game's camera from the frame with the matrix Be to the one with Bn (3x4, camera -> world; the
+// fourth column the camera's place), in the view axes of Bn as the runtime has them (x right, y up, z back) and
+// in the world's units. A: the view's axes in the camera's own coordinates (3x3, an axis per column).
+static inline void mcCamWay(const float *Bn, const float *Be, const float *A, float *out) {
+    const float dw[3] = {Bn[3] - Be[3], Bn[7] - Be[7], Bn[11] - Be[11]};
+    float loc[3];
+    for (int i = 0; i < 3; ++i) loc[i] = Bn[i] * dw[0] + Bn[4 + i] * dw[1] + Bn[8 + i] * dw[2];
+    for (int k = 0; k < 3; ++k) out[k] = A[k] * loc[0] + A[3 + k] * loc[1] + A[6 + k] * loc[2];
+    out[2] = -out[2];
+}
+// Where a sound is, in bytes, ms after it was at `from`, at perSec bytes a second (sound.cpp: a sound that plays on
+// without a device). At the start of a sample (align bytes). A sound that does not loop ends: then 0.
+static inline uint32_t mcSoundAt(uint32_t from, double ms, uint32_t perSec, uint32_t size, uint32_t align, bool loop,
+                                 bool *ended) {
+    *ended = false;
+    if (!size || !align) return 0;
+    const double at = from + ms * perSec / 1000;
+    if (!loop && at >= size) {
+        *ended = true;
+        return 0;
+    }
+    const uint32_t p = (uint32_t)fmod(at, size);
+    return p - p % align;
 }

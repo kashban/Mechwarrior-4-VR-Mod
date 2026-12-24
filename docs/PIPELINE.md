@@ -5,7 +5,7 @@ Five workflows on GitHub Actions (`.github/workflows`). What a workflow checks, 
 | Workflow | When | What it does |
 |---|---|---|
 | **CI** (`ci.yml`) | every push to `main`, every pull request | builds the DLLs, runs all tests, holds the coverage gate, puts the package together, runs the guards, the SAST scan and the security checks (`docs/security-check.md`) |
-| **Mutation tests** (`mutation.yml`) | every night after a day with commits; by hand (not on pull requests: run `python tests/mutate.py` before one that touches `core.h`, the converter or their tests) | plants errors into `core.h` and the converter and fails when a test does not notice one |
+| **Mutation tests** (`mutation.yml`) | every night after a day with commits; by hand (not on pull requests: run `python tests/mutate.py` before one that touches `core.h`, the converter, `vr_screens.py` or their tests) | plants errors into `core.h` and the converter and fails when a test does not notice one; a night without a commit ends as the run before it ended, so a failed run stays failed until the tests are mended |
 | **AI review** (`ai-review.yml`) | pull requests from the repository itself, once switched on | a local model reads the diff and writes its findings as a comment; advisory, never fails |
 | **Release** (`release.yml`) | a tag `v<version>` | checks the tag against the version the mod logs, builds, tests, packages with the trees, makes the pre-release |
 | **Publish** (`publish.yml`) | by hand, for a version tested in the headset | makes the pre-release the latest release and sends the package to Nexus Mods |
@@ -20,10 +20,11 @@ Five workflows on GitHub Actions (`.github/workflows`). What a workflow checks, 
 | The shaders compile (`fxc`; in the pipeline the tests may not be skipped) | CI, Release | the same |
 | Line coverage of the converter and the guard, 95 % | CI | `python -m coverage run -m unittest discover -s tests`, then `python -m coverage report --include=tools/cockpit_convert.py,tools/ci/guard.py --fail-under=95` |
 | Mutation score 100 % (`tests/mutation_floor.json`; the floors only rise) | Mutation tests | `python tests/mutate.py` |
+| The last mutation run on `main` passed, and nothing it works on was changed since (`tools/ci/mutation_gate.ps1`) | Release | `gh run list --workflow mutation.yml --branch main --limit 3` |
 | Nothing of MechWarrior 5 or its mods, no large file, no private data - in the files and in all of history | CI | `python tools/ci/guard.py --history` |
 | The package holds nothing of MechWarrior 5 | CI, Release | `tools\package.ps1` |
 | No secrets in the code or its history (gitleaks) | CI | `gitleaks git --redact .` |
-| No known vulnerabilities in the converter's libraries (pip-audit) | CI | `pip-audit -r requirements.txt` |
+| No known vulnerabilities in the converter's libraries (pip-audit) | CI | `pip-audit -r requirements.txt` (one advisory left out by its number since 2026-12-22, see the step in `ci.yml`) |
 | SAST (Semgrep: Python, the workflows) | CI | `semgrep scan --error --config p/python --config p/security-audit --config p/github-actions tools tests docs .github` |
 | The DLLs' hardening (BinSkim, pinned and checksum-verified) | CI, Release | `tools\securityinskim.bat` - an error fails; warnings are listed |
 | The scripts (bandit: Python; PSScriptAnalyzer: PowerShell) | CI | `tools\security\scripts.ps1` - bandit's medium or high findings fail |
@@ -75,13 +76,17 @@ changed in a fork's pull request could name the runner.
 
 1. Set the version in `mod/src/main.cpp` (`MW4VR v<version>`), commit; the commit's message becomes the release notes.
 2. `git tag v<version>` on that commit and push the tag. **Release** does the rest; a version that does not build or
-   fails a test gets no release.
+   fails a test gets no release. Neither does one whose mutation tests failed in their last run on `main`, or
+   whose `core.h`, converter, `vr_screens.py` or their tests were changed since that run: start the run
+   (`gh workflow run mutation.yml`), let it pass, then run the release again (`gh run rerun <the release's run>`) -
+   the tag stays where it is.
 3. Test the pre-release in the headset.
 4. Start **Publish** with the version (Actions, Publish, Run workflow; or `gh workflow run publish.yml -f version=v<version>`).
+   The version becomes the latest release, and its notes get "Stable release." as their first line.
 
 The trees in the package are made from Poly Haven's plants (CC0) by `tools/trees/build_trees.py`; their output is too
-large for the source and lies as `trees.zip` in the release `build-data-trees-2`. After making new trees, put them
-up as `build-data-trees-3` and name that in `release.yml`.
+large for the source and lies as `trees.zip` in the release `build-data-trees-3`. After making new trees, put them
+up as a new `build-data-trees-<n>` and name that, with its SHA-256, in `release.yml`.
 
 ## Nexus Mods and ModDB
 
@@ -91,6 +96,8 @@ exists: the mod's page and its first file are made by hand on the site. Then, in
 - secret `NEXUSMODS_API_KEY` - the **personal API key** from nexusmods.com, Settings, API keys (at the foot of that
   page; the keys listed above it are made for Vortex and other programs)
 - variables `NEXUS_FILE_ID` and `NEXUS_MOD_ID` - from the mod page's Files tab ("Advanced"), or the Manage Files page
+  (both are ids of Nexus Mods' own, several digits long; `NEXUS_MOD_ID` is **not** the number in the mod page's
+  address - with that one the file goes up and the changelog's entry is refused, "Mod not found")
 
 Without `NEXUS_FILE_ID` Publish leaves Nexus Mods out and says so.
 

@@ -9,8 +9,9 @@ with depth. Single player only.
 WHAT YOU NEED
 -------------
 - MechWarrior 4: Mercenaries with MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll), build 20261125_d0cbae4. With another build parts of MW4VR switch
-  themselves off (mw4vr.log tells, lines beginning "abi:").
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4. From this version on the renderer
+  draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
+  older way and parts of it switch themselves off (mw4vr.log tells, lines beginning "api:" and "abi:").
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over
   SteamVR (the Steam Link app in the headset). Meta Quest Link's own runtime does not work: see below.
 - A fast graphics card: every frame is drawn twice.
@@ -39,7 +40,8 @@ By hand:
        vsync=0
        taa=0
        mode=windowed
-       resolution=1300x1300      (any square size; MW4VR renders at its own, see render_height)
+       resolution=1300x1300      (any square size; MW4VR renders at its own, see render_height:
+                                 by default the resolution set in Virtual Desktop or SteamVR)
 2. Copy the files of the package's "game" folder into the game's folder.
 3. Connect the headset, then start the game with mw4vr_start.cmd.
 4. In the cockpit: sit as you will play and press Ctrl+Home.
@@ -57,7 +59,7 @@ dinput.dll             cures the game dying or hanging at start-up on PCs with c
                        (it leaves "other HID devices" out of the game's device list). Not needed if you
                        never had that trouble.
 mw4vr_start.cmd/.ps1   start the game without the administrator prompt
-mw4vr_settings.cmd     a window for all settings in mw4vr.ini (also: "Settings..." in the setup)
+mw4vr_settings.cmd     a window for the settings in mw4vr.ini (also: "Settings..." in the setup)
 mw4vr_cockpit_map.ini  which MechWarrior 5 cockpit each mech gets (only with converted cockpits)
 mw4vr_mechs.ini        written by the mod: what it remembers for each mech
 mw4vr.log              written by the mod: what it did; send it along when you report a fault
@@ -89,6 +91,11 @@ The HUD's parts: 1 radar, 2 target, 3 damage, 4 lance list, 5 weapons, 6 top str
   The part the keys change has a yellow frame for some seconds.
 
 Other
+  Ctrl+F2                      calm leaves and grass (temporal_aa) on / off; with Shift: smooth edges
+                               (edge_aa) on / off
+  Ctrl+F3 / F4                 the calmed picture less / more sharpened (temporal_aa_sharpen); with Shift:
+                               calmer and softer / sharper and more flicker (temporal_aa_share).
+                               Each press is saved to mw4vr.ini and its values are shown for two seconds
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
@@ -131,6 +138,16 @@ Every mech has a cockpit to start with (mw4vr_cockpit_map.ini): its own where Me
 otherwise one with a similar face. At the start of a battle the mod shows the mech's and the cockpit's
 name.
 
+MechWarriorVR: with that MechWarrior 5 mod installed (and the mods ticked in the setup, see below), the
+game's cockpits are taken as it rebuilt them for the headset - blank framed plates where the painted
+instruments were, and on them real monitors for target, map, weapons, your mech's damage and the lance,
+each showing that part of the HUD. If the mod is not found in the mods folder, the setup says so. A
+cockpit converted before stays as it is - until you run the setup again with "Convert again the cockpits
+that are there already" ticked. Whenever a cockpit is converted, its .ini stays as it is while it names
+the monitors the cockpit has; where it names others or none, the .ini is written anew with the cockpit's
+monitors, its other values (the eye, the size, the places on the glass) are taken over, and the one that
+was there is kept as <name>.ini.old.
+
 Cockpits of MechWarrior 5 mods: the setup can export those too ("Also the cockpits of the MechWarrior 5
 mods installed there"; by hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). They are often plainer
 than the game's own - painted in one colour a part, without pictures. MechWarrior 5 draws such painted
@@ -145,10 +162,22 @@ The mech's own arms ([vr] arms, on by default; arms=0: off): from the seat the g
 so beside a cockpit with side windows the arms' weapons fire out of thin air. The mod
 reads the mech's parts the first time you look at it from outside (V; stand still, torso ahead),
 keeps them in mw4vr_arms\<mech>.mwa and draws the arms, weapon pods and a gun on the roof from then
-on. The arms go forth and back with the steps (arms_swing, metres). They do not follow the glance
-keys and do not recoil. A release has the files of all MekPak 3.1c mechs as
-MW4VR-arms-<version>.zip: put it beside the unpacked package and the setup installs what you do
-not have yet, or copy its .mwa files into mw4vr_arms\ yourself.
+on. The arms go forth and back with the steps (arms_swing, metres). With the glance keys the arm of
+that side turns out as the game turns it (arms_turn=0: not) and the game aims there: in the headset
+world and cockpit stay as they are - you look there yourself - and the cross-hair lies to that side;
+on the monitor the view turns in the cockpit. They do not recoil. The files of all MekPak 3.1c mechs are a download of their own,
+MW4VR-arms.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
+Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
+.mwa files into mw4vr_arms\ yourself.
+
+The menus in depth ([vr] menu_3d, on by default; menu_3d=0: flat): outside a battle the game's menus
+are drawn as a relief - frames, buttons and the hangar behind them at their own distances. That
+needs a depth map for each screen, in mw4vr_menu\ in the game's folder; a screen without one is
+shown flat. The maps are a download of their own, MW4VR-menus.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip
+Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
+files into mw4vr_menu\ yourself. They are made from MekPak 3.1c in English.
 
   Ctrl+F11                     the cockpits on / off
   Ctrl+Alt+F11 (Shift: back)   the next cockpit; remembered for the mech you sit in
@@ -166,6 +195,43 @@ not have yet, or copy its .mwa files into mw4vr_arms\ yourself.
 The clan cockpits have monitors; in the others the HUD's parts float in the cockpit's windows.
 
 
+ON THE MONITOR, WITHOUT A HEADSET (a trial)
+-------------------------------------------
+MW4VR can also put a MechWarrior 5 cockpit into the game's normal picture: no headset, no OpenXR. It
+needs MW4Engine DX11 v1.0.8 or later and converted MechWarrior 5 cockpits (above).
+
+In the setup tick "Play on the monitor, without a headset". By hand: [vr] enabled=2 in mw4vr.ini, and
+in mw4hook.ini antihack=0, fov=100 and taa=0 - the window, its size and vsync stay your own. Start the
+game as ever, or with mw4vr_start.cmd.
+
+Both by turns: the setup's second tick ("... and in the headset whenever one is connected"), by hand
+[vr] enabled=3. At each start MW4VR looks for a headset and plays there if it finds one, else on the
+monitor. mw4hook.ini then holds the monitor's settings with vsync=0. Its window's kind ([display] mode)
+MW4VR sets itself: borderless, the whole screen, on the monitor; windowed in the headset. Where it had
+to change it the game starts anew once, by itself (auto_display=0 in mw4vr.ini: not).
+
+- The HUD: the cockpit's monitors show radar, target, damage and weapons; compass, mission texts,
+  cross-hair and target marks stay in the picture. In a cockpit without monitors and seen from outside
+  the HUD is the game's own. The radar has its monitor to itself: heat and coolant, and the speed, which
+  stand far beside it in a wide picture, are two parts of their own beside the cross-hair. On the monitor they stay
+  with the cross-hair and do not sway with the cockpit; in the headset they lie on the cockpit's glass. They have no
+  key of their own: Ctrl+Alt+Shift+1 chooses the radar, pressed again its heat, again its speed - the
+  one framed is moved like any part, and Ctrl+Alt+1 puts it where you look, also onto a monitor.
+- The game's keys work as ever: a glance to the side turns the cockpit, the zoom window opens in the
+  middle, Esc shows the game's menu.
+- The field of view is fov in mw4hook.ini. At 16:9 a cockpit's monitors are all in the picture from
+  about 90 degrees on; 100 shows more of the world.
+- The head sits 0.3 m behind and 0.1 m below the headset's seat, so that the dashboard is in the
+  picture: flat_seat in mw4vr.ini (metres right, up, back).
+- What a cockpit shows on its glass instead of on monitors lies there on the monitor too, 1.5 times as
+  wide and 4 degrees higher than in the headset: flat_glass in mw4vr.ini (read again while the game runs).
+  Heat and speed stand another 1.5 degrees higher, clear of the weapon groups: its third number.
+
+Not there yet: MW4VR's notes and its page of keys (Ctrl+F1), the menus in depth, a seat of its own for
+each cockpit (the one above was set in the Timber Wolf's). MW4VR's keys for the seat and the HUD's
+parts are not tested on the monitor.
+
+
 TREES (optional, if the package has a "trees" folder)
 -----------------------------------------------------
 Fourteen kinds of trees and shrubs for MW4Engine's terrain clutter, made from Poly Haven's plant
@@ -173,6 +239,17 @@ models (CC0). Copy the folder "Content" from "trees" over the game's and add the
 clutter_trees.txt to the end of Content\Clutter\clutter.txt. Too many for your PC: set a kind's
 "enabled = 0" or lower its density there.
 
+
+ON A QUEST 3 WITHOUT A PC (A TRIAL)
+-----------------------------------
+The game, MW4Engine DX11 and MW4VR also run on the headset alone, in WinlatorXR, a free app that runs Windows programs.
+Around 35 to 40 pictures a second, less in big fights; the picture is coarser than from a PC.
+1. The game runs on the PC with MW4Engine DX11. Cockpits and arms you want there too: install them on the PC first.
+2. Headset in developer mode, WinlatorXR installed on it, cable in.
+3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". It needs adb.exe (Android's SDK Platform-Tools).
+   The terrain's HD pictures are left out: with them every battle takes minutes to load there.
+4. In the headset: the window's button "What to do in the headset" says it.
+Copying again brings only what is new. Pilots and settings on the headset stay (a tick sets the settings anew).
 
 TOO FEW PICTURES A SECOND
 -------------------------
@@ -195,14 +272,37 @@ The window stops responding at the start, with Meta Quest Link     mw4vr.log end
                               SteamVR instead - the Steam Link app in the headset, and in SteamVR's
                               settings: OpenXR, set SteamVR as the OpenXR runtime - or Virtual Desktop.
 The picture is one frame late or smeared      taa=0 in mw4hook.ini.
+Edges crawl or flicker as the head moves      edge_aa=1 in mw4vr.ini smooths them, temporal_aa=1 calms leaves,
+                              grass and what is thinner than a pixel (both on as the mod comes). Too soft:
+                              a larger temporal_aa_sharpen (1) or temporal_aa_share (0.2), or temporal_aa=0.
+Edges double as the mech turns                The game makes fewer pictures than the headset shows, and
+                              world_turn is 0 in mw4vr.ini (a file from v11.99 or v11.100 has that):
+                              set world_turn=1 - the mod carries the picture on between the game's
+                              frames. Or a lower quality in the headset's software (the mod renders
+                              at its resolution).
+No picture, or a worse one, since v11.101     world_turn=0 in mw4vr.ini: the frames go to the headset as
+                              before. (world_turn was tried with Virtual Desktop and SteamVR -
+                              please report which headset and software it fails with.)
+Other mechs or vehicles tear or smear         world_move=0 in mw4vr.ini: what moves by its own is no
+                              longer carried on between the game's frames (it doubles as it crosses
+                              the view instead).
+The box on a target looks wrong or broken     mark_move=0 in mw4vr.ini: it is shown with the HUD again (and
+                              jumps after its target as the mech turns, at a low frame rate).
+A fault that came with v12                    [vr] api=0 in mw4vr.ini: MW4VR draws its own way, as up to
+                              v11.101, not through MW4Engine's interface (no world_move then) -
+                              please report what it mends.
+The water's reflections flicker               water_reflection=0.3 and water_reflection_scale=0.5 in
+                              mw4hook.ini (the mirrored scene is drawn without anti-aliasing).
 Things vanish at the picture's edge           fov=130 in mw4hook.ini.
+The game ends when the headset sleeps         Fixed: the game goes on when its audio device goes (sound_keep=1 in
+                              mw4vr.ini, on as the mod comes) and plays on when there is one again.
 The game dies at start-up     Is the mod's dinput.dll in the game's folder?
 Windows asks for administrator rights         Start with mw4vr_start.cmd, not the exe.
 The cockpit is too large or small, you sit wrong      Ctrl+Ins / Del and Ctrl+arrows, then Ctrl+F10.
 A new build of MW4Engine      Parts of MW4VR switch themselves off until MW4VR is updated.
 
 Known limits: no motion controllers; with the arrow keys' side view the mech's own hull can cut into a
-MechWarrior 5 cockpit.
+MechWarrior 5 cockpit (not where the mod has the mech's arms: there the game's mech is left out).
 
 
 SHARE YOUR SETTINGS, REPORT FAULTS
@@ -239,8 +339,10 @@ Nur Einzelspieler.
 VORAUSSETZUNGEN
 ---------------
 - MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll), Build 20261125_d0cbae4. Bei einem anderen Build schalten sich Teile
-  von MW4VR selbst ab (steht in mw4vr.log, Zeilen mit "abi:").
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4. Ab dieser Version zeichnet der
+  Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
+  MW4VR auf seine eigene, ältere Art, und Teile schalten sich selbst ab (steht in mw4vr.log, Zeilen
+  mit "api:" und "abi:").
 - VR-Headset mit 32-Bit-OpenXR-Laufzeit. Getestet mit Quest 3 über Virtual Desktop (VDXR) und über
   SteamVR (Steam Link App im Headset). Die eigene Laufzeit von Meta Quest Link geht nicht: siehe unten.
 - Schnelle Grafikkarte: jedes Bild wird zweimal gezeichnet.
@@ -270,7 +372,8 @@ Von Hand:
        taa=0
        mode=windowed
        resolution=1300x1300      (beliebige quadratische Größe; MW4VR rendert in eigener Größe,
-                                  siehe render_height)
+                                  siehe render_height: ohne Angabe die in Virtual Desktop
+                                  oder SteamVR eingestellte Auflösung)
 2. Dateien aus dem Ordner "game" des Pakets in den Spielordner kopieren.
 3. Headset verbinden, dann das Spiel mit mw4vr_start.cmd starten.
 4. Im Cockpit: so hinsetzen, wie du spielst, und Strg+Pos1 drücken.
@@ -289,7 +392,7 @@ dinput.dll             behebt Abstürze und Hänger beim Spielstart auf PCs mit 
                        (lässt "sonstige HID-Geräte" aus der Geräteliste des Spiels). Unnötig, wenn du
                        das Problem nie hattest.
 mw4vr_start.cmd/.ps1   startet das Spiel ohne Administrator-Abfrage
-mw4vr_settings.cmd     ein Fenster für alle Einstellungen der mw4vr.ini (auch: "Settings..." im Setup)
+mw4vr_settings.cmd     ein Fenster für die Einstellungen der mw4vr.ini (auch: "Settings..." im Setup)
 mw4vr_cockpit_map.ini  welches MechWarrior-5-Cockpit jeder Mech bekommt (nur mit umgewandelten Cockpits)
 mw4vr_mechs.ini        schreibt der Mod: was er sich je Mech merkt
 mw4vr.log              schreibt der Mod: was er getan hat; bei Fehlermeldungen mitschicken
@@ -321,6 +424,12 @@ Teile des HUD: 1 Radar, 2 Ziel, 3 Schaden, 4 Lanzenliste, 5 Waffen, 6 Kopfleiste
   Der Teil, den die Tasten gerade ändern, hat einige Sekunden einen gelben Rahmen.
 
 Sonstiges
+  Strg+F2                      Laub und Gras beruhigen (temporal_aa) an / aus; mit Umschalt: Kanten
+                               glätten (edge_aa) an / aus
+  Strg+F3 / F4                 das beruhigte Bild weniger / mehr schärfen (temporal_aa_sharpen); mit
+                               Umschalt: ruhiger und weicher / schärfer und mehr Flimmern
+                               (temporal_aa_share). Jeder Druck wird in mw4vr.ini gespeichert, die Werte
+                               stehen zwei Sekunden im Bild
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
@@ -362,6 +471,17 @@ UE Viewer (umodel), Python 3 mit numpy und Pillow, etwa 6 GB Plattenplatz. Aus "
 Jeder Mech hat ein Cockpit vorab (mw4vr_cockpit_map.ini): sein eigenes, wo MechWarrior 5 es hat,
 sonst eines mit ähnlichem Gesicht. Bei Gefechtsbeginn zeigt der Mod Mech- und Cockpit-Namen.
 
+MechWarriorVR: Ist dieses MechWarrior-5-Mod installiert (und im Setup der Haken bei den Mods gesetzt,
+siehe unten), werden die Cockpits des Spiels so genommen, wie es sie für das Headset umgebaut hat -
+leere gerahmte Platten statt gemalter Instrumente, darauf echte Monitore für Ziel, Karte, Waffen,
+Schaden des eigenen Mechs und Lanze, jeder mit seinem Teil des HUD. Wird das Mod im Mods-Ordner nicht
+gefunden, sagt das Setup das. Ein früher umgewandeltes Cockpit bleibt, wie es ist - bis du das Setup noch
+einmal mit dem Haken "Convert again the cockpits that are there already" laufen lässt. Wann immer ein
+Cockpit umgewandelt wird, bleibt seine .ini, wie sie ist, solange sie die Monitore nennt, die das Cockpit
+hat; nennt sie andere oder keine, wird die .ini mit den Monitoren des Cockpits neu geschrieben, ihre
+übrigen Werte (Auge, Größe, Plätze auf dem Glas) werden übernommen, und die bisherige bleibt als
+<name>.ini.old erhalten.
+
 Cockpits aus MechWarrior-5-Mods: Das Setup kann auch die exportieren ("Also the cockpits of the
 MechWarrior 5 mods installed there"; von Hand: export_cockpits.ps1 -Mods <...\MW5Mercs\Mods>). Sie sind
 oft schlichter als die des Spiels - je Teil einfarbig lackiert, ohne Bilder. MechWarrior 5 zeichnet
@@ -377,10 +497,23 @@ Die eigenen Arme des Mechs ([vr] arms, ab Werk an; arms=0: aus): Vom Sitz aus ze
 eigenen Mech, neben einem Cockpit mit Seitenfenstern feuern die Armwaffen darum aus der Luft.
 Der Mod liest die Teile des Mechs beim ersten Blick von außen (V; stehen bleiben, Torso nach
 vorn), legt sie in mw4vr_arms\<mech>.mwa ab und zeichnet von da an Arme, Waffengondeln und eine
-Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Sie folgen nicht den
-Seitenblick-Tasten und haben keinen Rückstoß. Ein Release hat die Dateien aller Mechs des MekPak
-3.1c als MW4VR-arms-<Version>.zip: neben das entpackte Paket legen, dann spielt das Setup ein, was
-noch fehlt - oder die .mwa-Dateien selbst nach mw4vr_arms\ kopieren.
+Kanone auf dem Dach. Die Arme schwingen mit den Schritten (arms_swing, Meter). Bei den
+Seitenblick-Tasten schwenkt der Arm dieser Seite aus, wie das Spiel ihn dreht (arms_turn=0: nicht),
+und das Spiel zielt dorthin: im Headset bleiben Welt und Cockpit stehen - du schaust selbst hin - und
+das Fadenkreuz liegt auf dieser Seite; am Monitor dreht sich der Blick im Cockpit.
+Rückstoß haben sie keinen. Die Dateien aller Mechs des MekPak 3.1c sind ein
+eigener Download, MW4VR-arms.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip
+Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die .mwa-Dateien
+selbst nach mw4vr_arms\ kopieren.
+
+Die Menüs in Tiefe ([vr] menu_3d, ab Werk an; menu_3d=0: flach): Außerhalb eines Gefechts werden die
+Menüs des Spiels als Relief gezeichnet - Rahmen, Knöpfe und der Hangar dahinter in ihren eigenen
+Abständen. Dafür braucht jeder Schirm eine Tiefenkarte in mw4vr_menu\ im Spielordner; ein Schirm
+ohne Karte bleibt flach. Die Karten sind ein eigener Download, MW4VR-menus.zip:
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip
+Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die Dateien
+selbst nach mw4vr_menu\ kopieren. Sie sind für das MekPak 3.1c in Englisch gemacht.
 
   Strg+F11                     Cockpits an / aus
   Strg+Alt+F11 (Umschalt: zurück)   nächstes Cockpit; für den Mech gemerkt, in dem du sitzt
@@ -397,6 +530,45 @@ noch fehlt - oder die .mwa-Dateien selbst nach mw4vr_arms\ kopieren.
                                screen_<n>_turn in seiner .ini)
 
 Die Clan-Cockpits haben Monitore; in den anderen schweben die Teile des HUD in den Cockpitfenstern.
+
+
+AM BILDSCHIRM, OHNE HEADSET (ein Versuch)
+-----------------------------------------
+MW4VR kann ein MechWarrior-5-Cockpit auch ins normale Bild des Spiels setzen: ohne Headset, ohne
+OpenXR. Nötig sind MW4Engine DX11 v1.0.8 oder neuer und umgewandelte MechWarrior-5-Cockpits (oben).
+
+Im Setup den Haken "Play on the monitor, without a headset" setzen. Von Hand: [vr] enabled=2 in
+mw4vr.ini, und in mw4hook.ini antihack=0, fov=100 und taa=0 - Fenster, Auflösung und vsync bleiben
+deine eigenen. Das Spiel wie gewohnt starten, oder mit mw4vr_start.cmd.
+
+Beides im Wechsel: der zweite Haken im Setup ("... and in the headset whenever one is connected"), von
+Hand [vr] enabled=3. Bei jedem Start sucht MW4VR ein Headset und spielt dort, wenn es eins findet,
+sonst am Bildschirm. In mw4hook.ini stehen dann die Werte für den Bildschirm mit vsync=0. Die Art des
+Fensters ([display] mode) stellt MW4VR selbst: borderless, der ganze Bildschirm, am Bildschirm; windowed
+im Headset. Musste es sie ändern, startet das Spiel einmal von selbst neu (auto_display=0 in mw4vr.ini:
+nicht).
+
+- Das HUD: die Monitore des Cockpits zeigen Radar, Ziel, Schaden und Waffen; Kompass, Missionstexte,
+  Fadenkreuz und Zielmarken bleiben im Bild. In einem Cockpit ohne Monitore und in der Außenansicht
+  ist das HUD das des Spiels. Das Radar hat seinen Monitor für sich: Hitze und Kühlmittel sowie das
+  Tempo, die im breiten Bild weit daneben stehen, sind zwei eigene Teile neben dem Fadenkreuz. Am Monitor bleiben sie beim
+  Fadenkreuz und schwingen nicht mit dem Cockpit; im Headset liegen sie auf dem Cockpit-Glas. Sie
+  haben keine eigene Taste: Strg+Alt+Umschalt+1 wählt das Radar, noch einmal gedrückt dessen Hitze,
+  noch einmal dessen Tempo - das umrahmte Teil lässt sich wie jedes verschieben, und Strg+Alt+1 setzt
+  es dorthin, wo du hinsiehst, auch auf einen Monitor.
+- Die Tasten des Spiels wirken wie gewohnt: der Seitenblick dreht das Cockpit, das Zoomfenster öffnet
+  sich in der Mitte, Esc zeigt das Menü des Spiels.
+- Das Sichtfeld ist fov in mw4hook.ini. Bei 16:9 sind die Monitore eines Cockpits ab etwa 90 Grad alle
+  im Bild; 100 zeigt mehr von der Welt.
+- Der Kopf sitzt 0,3 m hinter und 0,1 m unter dem Sitz des Headsets, damit das Armaturenbrett im Bild
+  ist: flat_seat in mw4vr.ini (Meter nach rechts, oben, hinten).
+- Was ein Cockpit statt auf Monitoren auf seinem Glas zeigt, liegt auch am Bildschirm dort, 1,5-mal so
+  breit und 4 Grad höher als im Headset: flat_glass in mw4vr.ini (wird bei laufendem Spiel neu gelesen).
+  Hitze und Geschwindigkeit stehen weitere 1,5 Grad höher, frei von den Waffengruppen: die dritte Zahl.
+
+Noch nicht dabei: die Hinweise von MW4VR und seine Tastenseite (Strg+F1), die Menüs mit Tiefe, ein
+eigener Sitz je Cockpit (der oben wurde im Cockpit des Timber Wolf eingestellt). Die Tasten von MW4VR
+für Sitz und HUD-Teile sind am Bildschirm nicht geprüft.
 
 
 BÄUME (optional, falls das Paket einen Ordner "trees" hat)
@@ -419,6 +591,17 @@ wie schwer, hängt von deinem PC ab. Was hilft, das Stärkste zuerst:
 Kabel oder gutes 5/6-GHz-WLAN zum PC: kurze Hänger kommen meist vom Netz, nicht vom Spiel.
 
 
+AUF EINER QUEST 3 OHNE PC (VERSUCH)
+-----------------------------------
+Das Spiel, MW4Engine DX11 und MW4VR laufen auch auf dem Headset allein, in WinlatorXR, einer kostenlosen App für
+Windows-Programme. Etwa 35 bis 40 Bilder pro Sekunde, in großen Kämpfen weniger; das Bild ist gröber als vom PC.
+1. Das Spiel läuft auf dem PC mit MW4Engine DX11. Cockpits und Arme, die mit sollen, vorher auf dem PC installieren.
+2. Headset im Entwicklermodus, WinlatorXR darauf installiert, Kabel dran.
+3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". Dafür braucht es adb.exe (Androids SDK Platform-Tools).
+   Die HD-Bilder des Geländes bleiben weg: mit ihnen lädt dort jede Schlacht minutenlang.
+4. Im Headset: siehe Knopf "What to do in the headset" im Fenster.
+Nochmal kopieren bringt nur Neues. Piloten und Einstellungen auf dem Headset bleiben (ein Haken setzt die Einstellungen neu).
+
 WENN ETWAS NICHT STIMMT
 -----------------------
 Nichts im Headset             OpenXR-Laufzeit 32-Bit-fähig und aktiv? mw4vr.log nennt den Fehler.
@@ -429,14 +612,39 @@ Fenster reagiert beim Start nicht mehr, mit Meta Quest Link       mw4vr.log ende
                               Einstellungen: OpenXR, SteamVR als OpenXR-Laufzeit festlegen - oder
                               Virtual Desktop.
 Bild hängt ein Bild nach oder schmiert        taa=0 in mw4hook.ini.
+Kanten flimmern, wenn sich der Kopf bewegt    edge_aa=1 in mw4vr.ini glättet sie, temporal_aa=1 beruhigt Laub, Gras
+                              und was dünner ist als ein Pixel (beides an, so kommt der Mod). Zu weich:
+                              temporal_aa_sharpen (1) oder temporal_aa_share (0.2) größer, oder temporal_aa=0.
+Kanten doppeln sich, wenn der Mech dreht      Das Spiel liefert weniger Bilder, als das Headset zeigt, und
+                              world_turn steht in mw4vr.ini auf 0 (so in einer Datei aus v11.99
+                              oder v11.100): world_turn=1 setzen - der Mod führt das Bild zwischen
+                              den Bildern des Spiels weiter. Oder niedrigere Qualität in der
+                              Software des Headsets (der Mod rendert in deren Auflösung).
+Kein Bild oder ein schlechteres seit v11.101  world_turn=0 in mw4vr.ini: Die Bilder gehen wie vorher ans
+                              Headset. (world_turn wurde mit Virtual Desktop und SteamVR erprobt -
+                              bitte melden, mit welchem Headset und welcher Software es scheitert.)
+Andere Mechs oder Fahrzeuge reißen/schmieren  world_move=0 in mw4vr.ini: Was sich selbst bewegt, wird nicht
+                              mehr zwischen den Bildern des Spiels weitergeführt (es doppelt sich
+                              dafür, wenn es durchs Bild zieht).
+Der Rahmen am Ziel sieht falsch aus           mark_move=0 in mw4vr.ini: Er wird wieder mit dem HUD gezeigt
+                              (und springt bei niedriger Bildrate beim Drehen dem Ziel hinterher).
+Ein Fehler, der mit v12 kam                   [vr] api=0 in mw4vr.ini: MW4VR zeichnet auf seine eigene Art
+                              wie bis v11.101, nicht über die Schnittstelle von MW4Engine (dann
+                              ohne world_move) - bitte melden, was das behebt.
+Spiegelungen auf dem Wasser flimmern          water_reflection=0.3 und water_reflection_scale=0.5 in
+                              mw4hook.ini (die gespiegelte Szene wird ohne Kantenglättung gezeichnet).
 Dinge verschwinden am Bildrand                fov=130 in mw4hook.ini.
+Spiel endet, wenn das Headset schläft         Behoben: Das Spiel läuft weiter, wenn sein Audiogerät verschwindet
+                              (sound_keep=1 in mw4vr.ini, so kommt der Mod), und klingt wieder,
+                              sobald eines da ist.
 Spiel stürzt beim Start ab    Liegt die dinput.dll des Mods im Spielordner?
 Windows fragt nach Administratorrechten       Mit mw4vr_start.cmd starten, nicht mit der exe.
 Cockpit zu groß oder klein, Sitz falsch       Strg+Einfg / Entf und Strg+Pfeile, dann Strg+F10.
 Neuer Build von MW4Engine     Teile von MW4VR schalten sich ab, bis MW4VR angepasst ist.
 
 Bekannte Grenzen: keine Bewegungs-Controller; Menüs und Filme sind eine Leinwand vor dir; beim
-Seitenblick per Pfeiltasten kann der eigene Mech in ein MechWarrior-5-Cockpit ragen.
+Seitenblick per Pfeiltasten kann der eigene Mech in ein MechWarrior-5-Cockpit ragen (nicht, wo der Mod
+die Arme des Mechs hat: dort wird der Mech des Spiels weggelassen).
 
 
 EINSTELLUNGEN TEILEN, FEHLER MELDEN

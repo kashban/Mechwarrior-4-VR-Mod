@@ -65,7 +65,7 @@ class File(unittest.TestCase):
                      'HK_OUT_WIDTH', 'HK_PTR_GETCURSORPOS', 'HK_PTR_SETCURSORPOS', 'HK_PTR_CLIPCURSOR', 'HK_IAT_GETCLIENTRECT',
                      'HK_AT_PICTURE_READ', 'HK_AT_WIDTH_STORE', 'HK_AT_SIZE_CALL', 'HK_AT_WATER_CHECK', 'HK_AT_GETCURSORPOS', 'HK_AT_CLIPCURSOR',
                      'HK_AT_DRAWSHAPE', 'HK_PTR_DRAWSHAPE', 'HK_AT_FOG', 'HK_FOG',
-                     'GM_CAMERA_DRAW', 'GM_HWND', 'EL_PARENT', 'EL_LOCAL', 'EL_LOCAL_COPY', 'EL_WORLD', 'CAM_PLANES', 'CAM_TANGENTS', 'CAM_VIEWPORT'):
+                     'GM_CAMERA_DRAW', 'GM_HWND', 'GM_DSOUND_CREATE', 'GM_DSOUND_OBJ', 'EL_PARENT', 'EL_LOCAL', 'EL_LOCAL_COPY', 'EL_WORLD', 'CAM_PLANES', 'CAM_TANGENTS', 'CAM_VIEWPORT'):
             self.assertIn(name, self.nums)
         self.assertEqual(set(self.builds), {'HK_KNOWN', 'GM_KNOWN'})
         self.assertEqual(len(self.labels), 8)
@@ -84,6 +84,8 @@ class File(unittest.TestCase):
                 self.assertLess(v, self.builds['HK_KNOWN'][1], name)  # inside the image
         self.assertLess(n['GM_CAMERA_DRAW'] - 0x400000, self.builds['GM_KNOWN'][1])
         self.assertLess(n['GM_HWND'] - 0x400000, self.builds['GM_KNOWN'][1])
+        for name in ('CREATE', 'ON', 'CS', 'OBJ', 'CHANNELS', 'INDEX', 'LIST'):
+            self.assertLess(n['GM_DSOUND_' + name] - 0x400000, self.builds['GM_KNOWN'][1], name)
 
 
 @unittest.skipUnless(GAME and os.path.exists(os.path.join(GAME, 'mw4hook.dll')), 'MW4_DIR does not name a folder with mw4hook.dll')

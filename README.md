@@ -7,6 +7,10 @@ its cockpits in place of the old ones.
 Pictures, videos and the download: [the mod's page](https://kashban.github.io/Mechwarrior-4-VR-Mod/). Also on
 [Nexus Mods](https://www.nexusmods.com/mechwarrior4/mods/18).
 
+**Status: stable.** The [latest release](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/latest) is the
+stable version: built by the pipeline, tested in a headset, then published. Entries marked "Pre-release" on the
+releases page are builds still under test.
+
 **Single player only.** The mod needs MekTek's AntiHack switched off (`antihack=0` in `mw4hook.ini`). Do not
 use it online.
 
@@ -23,8 +27,8 @@ It sits behind the *MW4Engine DX11* renderer mod (`mw4hook.dll`, by another auth
 ## Requirements
 
 - MechWarrior 4: Mercenaries, MekTek MekPak 3.1c
-- [MW4Engine DX11](https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul) (`mw4hook.dll`) **build 20261125_d0cbae4** (v1.0.8). The mod reaches into this build's memory; with any
-  other build those parts switch themselves off (see `mw4vr.log`, lines starting `abi:`).
+- [MW4Engine DX11](https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul) (`mw4hook.dll`) **v1.0.8** (build 20261125_d0cbae4). From this version on the renderer draws both eyes itself, through its interface for MW4VR; with an
+  older build the mod draws its own, older way and parts of it switch themselves off (see `mw4vr.log`, lines starting `api:` and `abi:`).
 - A 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over SteamVR (the Steam Link app).
   Meta Quest Link's own runtime does not work: its 32-bit library dies in its own code at the start (the game's
   window stops responding; `mw4vr.log` ends with `vr: runtime ...Oculus... loaded`). Make SteamVR the OpenXR
@@ -40,7 +44,8 @@ cockpits. A later package updates the same way (the button reads "Update"): prog
 settings stay and only get what is new. By hand:
 
 1. In `mw4hook.ini` (MW4Engine DX11): `antihack=0`, `fov=130`, `vsync=0`, `taa=0`, `mode=windowed` and a square
-   `resolution` (for example `1300x1300`; the mod renders at `render_height` whatever the window's size).
+   `resolution` (for example `1300x1300`; the mod renders at `render_height` whatever the window's size - by default at the
+   resolution set in Virtual Desktop or SteamVR).
 2. Copy everything in the package's `game` folder into the game's folder: `d3d11.dll`, `dinput.dll`, `mw4vr.ini`,
    `mw4vr_cockpit_map.ini`, `mw4vr_start.cmd`, `mw4vr_start.ps1`, `mw4vr_settings.cmd`, `mw4vr_settings.ps1`.
 3. Start the game with `mw4vr_start.cmd`, the headset connected. `Ctrl+Home` recentres the view.
@@ -51,8 +56,10 @@ What the files are:
 - `dinput.dll` - on some PCs the game often dies or hangs right at start-up: the system's old DirectInput damages
   the heap while it lists "other HID devices" (light controllers, receivers). This one lists only mice, keyboards
   and joysticks. It writes `mw4vr_dinput.log`. Leave it out if you never had that trouble.
-- `mw4vr_settings.cmd` - a window for `mw4vr.ini`: every setting with its explanation, tick boxes and fields
-  (`tools/setup/mw4vr_settings.ps1`; it is made from the file itself, so a new key needs no change there).
+- `mw4vr_settings.cmd` - a window for `mw4vr.ini`: the settings a player needs, each with a name, its
+  explanation and a tick box, a list or a field; "Show advanced settings" brings the rest
+  (`tools/setup/mw4vr_settings.ps1`: a table there says which page a key is on; a key it does not know shows
+  up on a page "Other"). Switches that were made to compare one way with another are not in it.
 - `mw4vr_start.cmd` - starts the game without the administrator prompt its manifest asks for (the game does not
   need the rights while its folder is writable).
 - `mw4vr_cockpit_map.ini` - which MechWarrior 5 cockpit each mech gets (only used with converted cockpits, below).
@@ -66,6 +73,10 @@ Without MechWarrior 5 the game's own cockpits are used, and the HUD's parts - ra
 weapons, the top strip - float as panes of their own before you, below the view ahead (the compass above it). Move them with the
 Ctrl+Alt keys below.
 
+In a MechWarrior 5 cockpit the radar has its monitor to itself. Heat and coolant, and the speed, which the game
+draws beside it, are two parts of their own: on the monitor they stand beside the cross-hair and stay with it, in
+the headset they lie on the cockpit's glass left and right of it.
+
 ## Keys (in a battle)
 
 | Key | |
@@ -75,6 +86,7 @@ Ctrl+Alt keys below.
 | Ctrl+F11 | own cockpit mesh on / off |
 | Ctrl+Alt+F11 (with Shift: back) | the next cockpit mesh; remembered for the mech you sit in |
 | Ctrl+Alt+1 … 6 | radar / target / damage / lance list / weapons / top strip: onto the monitor you look at or, looking elsewhere, to where you look (0: the monitor goes dark); remembered per cockpit |
+| Ctrl+Alt+Shift+1, pressed again | with the radar on a monitor: its heat and coolant, pressed once more its speed - two parts of their own, moved and placed like any other |
 | Ctrl+Alt+7 | all floating parts back to their automatic places (in the cockpit's windows; without a cockpit of our own: their row) |
 | Ctrl+Alt+9 | this cockpit's monitors off / on (off: all of the HUD on the glass) |
 | Ctrl+Alt+Shift+9 | the chosen part leaves its monitor and goes onto the glass |
@@ -144,6 +156,17 @@ cockpits belong to Piranha Games. You convert your own:
    start of a battle and shows it together with the cockpit's. Ctrl+Alt+F11 steps through the cockpits and
    remembers the choice for the mech you sit in (`mw4vr_mechs.ini`).
 
+With the MechWarrior 5 mod MechWarriorVR installed (and `-Mods <...\MW5Mercs\Mods>` given to the export), the
+game's cockpits are taken as that mod rebuilt them for the headset: blank framed plates where the painted
+instruments were, and on them the screens its blueprints place - target, map, weapons, the own mech's damage and
+the lance, each showing that part of MW4's HUD (`tools/vr_screens.py` reads the places). A cockpit converted
+before keeps its `.mwc` until you delete it, or until `convert_all.py --again` (the setup: "Convert again the
+cockpits that are there already") makes it again. Whenever a cockpit is converted, an `.ini` that is there - the
+player's, or the package's default the setup put there - stays as it is while it names the monitors the cockpit
+has; where it names others or none, it is written anew with the old one's other values, and the old one kept as
+`<name>.ini.old`.
+Without `MechWarriorVR_Cockpits.pak` under the mods folder the export says that the mod is not there.
+
 A cockpit of a mod often has no pictures, only one paint a part: the converter takes that paint (and a paint mask's
 second and third), shades it with the mesh's vertex colours and takes the mod's hologram materials as monitors.
 Such parts are MechWarrior 5's painted metal, whose look its shader makes; the converter marks them (`PAINT:` before
@@ -158,10 +181,22 @@ parts once, the first time you look at it from outside (`V`; stand still, torso 
 weapon pods, a gun on the roof. The arms go forth and back with the mech's steps (`arms_swing`, metres; 0: not).
 Mechs whose arms have no joints - guns fixed to the body, as the Rifleman's or the Urban Mech's - are named in
 `arms_rigid`; theirs stay put.
-They do not follow the game's glance keys, and they do not recoil. A release has the files of all MekPak 3.1c mechs
-as `MW4VR-arms-<version>.zip` beside the package: put the zip beside the unpacked package (or unpack it there as
-`arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
-(see `mw4vr.ini.example`); `arms_all=1` draws every part, to see what there is.
+With the game's glance keys the arm of that side turns out as the game turns it (`arms_turn=0`: not), and the game aims
+there: cross-hair and target marks lie to that side. In the headset the glance turns nothing else - you look there
+yourself; on the monitor the view turns in the cockpit. The game draws its own mech in a glance; where the mod has the
+mech's arms, that is left out and the mod's are shown. A mech's arm turns as far as its joint allows, which can be
+less than the quarter turn the game aims at: shots then leave it at an angle. The arms do not recoil. The files of all MekPak 3.1c mechs are a download
+of their own, [`MW4VR-arms.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-arms-1/MW4VR-arms.zip) (the release `build-data-arms-1`): put the zip beside the unpacked package (or
+unpack it there as `arms`) and the setup installs what you do not have yet - or copy the `.mwa` files into `mw4vr_arms\` yourself. Which parts are taken: `arms_side`, `arms_low`, `arms_deep`, `arms_wide`, `arms_above`, `arms_near`
+(no lines in `mw4vr.ini` - write them under `[vr]`; their values are at the end of `mw4vr.ini.example`);
+`arms_all=1` draws every part, to see what there is.
+
+**The menus in depth** (`[vr] menu_3d`, on by default; `menu_3d=0`: flat). Outside a battle the game's menus are drawn
+as a relief: frames, buttons and the hangar behind them at their own distances. That needs a depth map for each
+screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. The maps are a download of their own,
+[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip) (the release `build-data-menus-2`): put the zip beside the unpacked package (or unpack it
+there as `menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
+made from MekPak 3.1c in English.
 
 The converter turns the larger faces of the material `Panels*` into monitors and writes a `<name>.ini` beside
 each `.mwc`: which part of the HUD each monitor shows (`screen_<n>`; `screen_<n>_turn`: its picture turned by so
@@ -179,6 +214,16 @@ Each player sets this for their own machine:
 - the streaming quality of the headset's software (Virtual Desktop: "VR Graphics Quality"; tested on Medium),
 - `clutter_density` in `mw4hook.ini` (1.0 = all grass and trees, 0 = none; read again when the file is saved),
 - fewer enemies and smaller maps.
+
+The mod renders at the resolution set there (`render_height=auto`). Where the game still makes fewer pictures than
+the headset shows, edges would double as the mech turns: the mod carries the picture on between the game's frames
+(`world_turn=1` in `mw4vr.ini`, the default; 0 turns it off) - the world turns and moves on smoothly, the cockpit
+stays
+([how it works and what it costs](docs/PERFORMANCE.md#below-the-headsets-rate-the-picture-carried-on-world_turn)).
+Other mechs, vehicles and helicopters are carried on by their own way too (`world_move=1`, the default, with
+MW4Engine DX11 v1.0.8's interface; 0 turns it off), and so is the box that marks a target (`mark_move=1`, the
+default).
+If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
 
 Short freezes over WiFi are mostly the network; a cable to the PC cured them in our test.
 
@@ -213,7 +258,7 @@ Visual Studio 2022 Build Tools (x86), then `mod\build.bat`. The results are `mod
 
 `tests/run_tests.bat mutation` also plants small errors into the converter and into `core.h`, one at a time,
 and checks that a test fails for each (`tests/mutate.py`); the share found must not fall below the floor in
-`tests/mutation_floor.json` (both at 100 %). What needs the game, a headset or Direct3D - the hooks, OpenXR,
+`tests/mutation_floor.json` (all at 100 %). What needs the game, a headset or Direct3D - the hooks, OpenXR,
 drawing - is not covered by tests.
 
 ## Layout

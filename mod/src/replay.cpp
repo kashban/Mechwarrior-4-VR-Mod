@@ -713,6 +713,39 @@ static ID3D11ShaderResourceView *rpViewSrv(ID3D11DeviceContext *c, void *buf) {
     return v.srv;
 }
 
+// mask.cpp: the matrices into clip space - this frame's and the last frame's - of the rigid object the draw in hand
+// draws, as the game wrote them (the left eye's); false: the vertex shader has none, or they are not known
+bool rpObjClip(ID3D11DeviceContext *c, float *to, float *prev) {
+    if (!rpUsed()) return false;
+    CtxState *s = ctxOf(c);
+    const ShaderInfo *sh = s->st[ST_VS].sh;
+    if (!sh) return false;
+    static std::unordered_map<const ShaderInfo *, uint64_t> at; // slot, the two offsets; all bits set: none
+    auto it = at.find(sh);
+    if (it == at.end()) {
+        uint64_t v = ~0ull;
+        for (const CBInfo &cb : sh->cbs) {
+            int a = -1, b = -1;
+            for (const VarInfo &x : cb.vars) {
+                if (x.name == "g_mlrToClip" && x.size >= 64) a = (int)x.offset;
+                if (x.name == "g_mlrPrevToClip" && x.size >= 64) b = (int)x.offset;
+            }
+            if (a >= 0 && b >= 0 && a < 65536 && b < 65536 && cb.slot < CB_SLOTS)
+                v = ((uint64_t)cb.slot << 32) | ((uint64_t)a << 16) | (uint64_t)b;
+        }
+        it = at.emplace(sh, v).first;
+    }
+    if (it->second == ~0ull) return false;
+    const UINT slot = (UINT)(it->second >> 32), a = (UINT)(it->second >> 16) & 0xffff, b = (UINT)it->second & 0xffff;
+    auto cb = g_rpCb.find(s->st[ST_VS].cb[slot]);
+    if (cb == g_rpCb.end() || cb->second.d.size() < (size_t)max(a, b) + 64) return false;
+    memcpy(to, cb->second.d.data() + a, 64);
+    memcpy(prev, cb->second.d.data() + b, 64);
+    return true;
+}
+// a matrix into the left eye's clip space times this is the right eye's; null: not known in this frame
+const float *rpKc() { return g_rpKOk ? g_rpKcF : nullptr; }
+
 // the first instance's record of the draw in hand, as the vertex shader is told it; false: not known
 static bool rpInstBase(CtxState *s, UINT *base) {
     const ShaderInfo *sh = s->st[ST_VS].sh;

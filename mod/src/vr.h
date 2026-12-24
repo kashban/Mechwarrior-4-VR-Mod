@@ -37,6 +37,7 @@ struct VrState {
     float hudPanelScale = 0.6f;   // the edge strips' angular size against the game's image (drawn towards the middle)
     float cockpitScale = 1.0f;    // the cockpit's size: eye movement for the near CPU-path geometry, times this
     bool mechReproject = true;    // the older eye image turned by what the mech turned since
+    bool halfRate = false;        // [vr] half_rate: frames at half the headset's rate while the game is slower
     float panelX = 0, panelY = 0; // the near HUD frame moved right / up, metres
     // with the own cockpit's monitors: the torso mark (below the cross-hair, in the HUD image) is shown this much
     // higher, clear of the dashboard
@@ -53,6 +54,7 @@ struct VrState {
     float zoomScale = 0.9f; // zoomed: the image shown at this share of the full view (smaller = weaker zoom)
     float baseP00 = 0, baseP11 = 0; // the game's projection at its widest (not zoomed): what the layers span
     UINT w = 0, h = 0;
+    UINT eyeW = 0, eyeH = 0; // the eyes' swap chains: w x h, on mw4hook's interface less (vrApiEyeSize)
     bool have[2] = {false, false}; // an image of this eye was delivered
     float distance = 2.5f, width = 4.0f, eyeOffset = 0.032f;
     float ipd = 0.064f, hudDistance = 5.0f; // the quads sit in front of each eye; the HUD's apparent depth
@@ -68,8 +70,13 @@ struct VrState {
     XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}}; // the head pose the game camera stands for
     XrPosef next[2], used[2];                // located for the next frame; the pose each eye's image was rendered with
     bool nextOk[2] = {}, usedOk[2] = {};
+    // A menu with mw4hook's interface: where the head is, seen from the seat's reference - to the right, up and
+    // back, metres -, and the frame that was told in (none yet: all bits set). For the menus in depth, lab.cpp.
+    float menuHead[3] = {};
+    unsigned menuHeadFrame = ~0u;
     XrFovf usedFov[2];
     XrPosef layerPose[2]; // the pose each eye's latest image belongs to
+    XrFovf rawFov[2];     // the headset's own field of view for each eye, as located last (api.cpp)
     XrFovf layerFov[2];   // and its field of view
     bool layerOk[2] = {};
     // functions
@@ -95,6 +102,7 @@ struct VrState {
     PFN_xrGetD3D11GraphicsRequirementsKHR GetD3D11GraphicsRequirementsKHR;
 };
 extern VrState g_vr;
+void vrShutdown(); // the game's window closes: session and instance are given back
 XrQuaternionf qconj(XrQuaternionf q);
 XrVector3f qrot(XrQuaternionf q, XrVector3f v);
 // eye: 0 left, 1 right, -1 the image is for both (no eye offset this frame)
@@ -112,8 +120,13 @@ extern unsigned g_vrWorldFrame; // the frame mw4hook last drew its complete worl
 extern bool g_fadeMenu;         // the sheet is a paused battle's (blue): its menu is up
 extern unsigned
     g_sheetCleanFrame; // the frame whose HUD image holds the sheet and the menu alone (draws.cpp: hudSheetPost)
+// the height in pixels the VR runtime recommends for an eye (0: none - no runtime, no headset); its instance
+// stays for the session
+int vrRecommendedHeight();
 void vrOnPresent(IDXGISwapChain *swap, int eye);
 // after buildK: the pose this frame is rendered with, for its layer at the next Present
 void vrAfterBuildK();
+
+extern unsigned g_vrEyesFrame; // the last frame the headset got the eyes' pictures of (mw4hook's interface)
 
 #endif // MW4VR_VR_H

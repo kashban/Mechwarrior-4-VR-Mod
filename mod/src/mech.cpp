@@ -386,6 +386,9 @@ static bool swvOnPresent() {
     return true;
 }
 
+// api.cpp, at a frame's end: the sway alone - the cockpit's place was told (swayPoseTold)
+void mechSwayStep() { swvOnPresent(); }
+
 // the vertices are read from the buffers' own memory; nothing here has a destructor (SEH)
 // collect: the left eye's pass (the sway, the cockpit's shape). Returns how many of the cockpit's triangles it read.
 static int mgRead(const uint8_t *vbase, UINT vbytes, UINT stride, UINT voff, INT baseV, const uint8_t *ibase,
@@ -593,6 +596,41 @@ static void mechIdentify() {
          "deg, window middle %.0f deg",
          g_mechCur + 1, valid, bd < 1e8f ? bd : -1.0f, p.dash, p.top, p.centre);
     Beep(500, 40);
+}
+
+// mw4hook's own interface (api.cpp): the game's cockpit is not seen there, so the mech's profile goes by the
+// mech's name alone. Asked while a battle's mech is not known yet; true: the game tells the name now. A mech
+// without a profile gets one - without a shape and its measures (nothing is fitted from the others: the [vr]
+// values hold until it is set by hand), but with a place for what is kept for a mech: "this cockpit fits", the
+// cockpit of ours chosen for it, the HUD's parts.
+bool mechByName() {
+    if (!g_mechLoaded) mechLoad();
+    char mech[32];
+    if (!gmPlayerMech(mech, 32)) return false;
+    wchar_t model[32];
+    swprintf(model, 32, L"%hs", mech);
+    int best = -1;
+    for (int i = 0; i < g_mechN && best < 0; ++i)
+        if (g_mechs[i].model[0] && !_wcsicmp(model, g_mechs[i].model)) best = i;
+    bool made = false;
+    if (best < 0 && model[0] && g_mechOn && g_mechN < MECH_MAX) {
+        MechProfile &p = g_mechs[g_mechN];
+        memset(&p, 0, sizeof p);
+        wcscpy_s(p.name, model), wcscpy_s(p.model, model);
+        p.cockpitScale = 1, p.panelDist = 1.5f, p.panelScale = 0.6f;
+        best = g_mechN++;
+        mechWriteNew(best);
+        made = true;
+    }
+    g_mechBattleFrame = g_frame;
+    g_mechCur = best;
+    g_mechSearching = best < 0;
+    if (best >= 0 && !made) mechReload(best);
+    logf("mech: frame %u: the mech is '%ls' - %s", g_frame, model,
+         made        ? "a new profile by its name (no shape: the [vr] values hold until it is set by hand)"
+         : best >= 0 ? "its profile is in use"
+                     : "no profile of that name and no room for another, the [vr] values hold");
+    return true;
 }
 
 // inBattle: the main camera is drawn with head tracking; zoomed: its projection is not the wide one

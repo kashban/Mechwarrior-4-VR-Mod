@@ -311,6 +311,7 @@ volatile bool g_vrInitRunning; // devices created now belong to the VR runtime
 volatile bool g_menuMode;
 bool g_renderOverride;        // the game renders larger than its window ([vr] render_height)
 void *volatile g_foreignDev;  // the VR runtime's device (shares the vtable with the game's)
+void *volatile g_turnDev;     // the device of the thread that hands the frames over (vr.cpp, world_turn)
 volatile bool g_inHud;        // inside the top-level "after 3D: HUD, 2D" label
 volatile bool g_smallCamSide; // the small camera being drawn is a window at the picture's side (the target's
                               // view), not the zoom window

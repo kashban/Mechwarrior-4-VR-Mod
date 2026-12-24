@@ -67,11 +67,33 @@ class Record(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('only 1 frames', text)
 
+    def test_the_interfaces_table(self):
+        head = HEAD.rstrip('\n') + ',api\n'
+        path = self.write(head + ''.join(line(2.0 + i * 0.01).rstrip('\n') + ',1\n' for i in range(50)))
+        self.assertTrue(perf.is_api(perf.read(path, 2.0, 60.0)))
+        code, text = self.run_main([path])
+        self.assertEqual(code, 0)
+        self.assertIn("50 frames in the mech, 50.0 a second (mw4hook's interface)", text)
+        self.assertRegex(text, r'left eye \(and what both share\)\s+8\.00\s+8\.00\s+8\.00\s+8\.00  ms')
+        self.assertRegex(text, r'waiting for the headset\s+1\.00')
+        self.assertRegex(text, r'the renderer beside the eyes\s+4\.39')
+        self.assertNotIn('draw calls', text)
+        self.assertNotIn('Present', text)
+
+    def test_the_own_way_is_told_by_the_column_or_its_absence(self):
+        head = HEAD.rstrip('\n') + ',api\n'
+        own = self.write(head + line(3.0).rstrip('\n') + ',0\n')
+        mixed = self.write(head + line(3.0).rstrip('\n') + ',1\n' + line(3.1).rstrip('\n') + ',0\n')
+        self.assertFalse(perf.is_api(perf.read(own, 2.0, 60.0)))
+        self.assertFalse(perf.is_api(perf.read(mixed, 2.0, 60.0)))
+        self.assertFalse(perf.is_api(perf.read(self.write(HEAD + line(3.0)), 2.0, 60.0)))
+        self.assertFalse(perf.is_api([]))
+
     def test_the_table(self):
         path = self.write(HEAD + ''.join(line(2.0 + i * 0.01) for i in range(50)))
         code, text = self.run_main([path])
         self.assertEqual(code, 0)
-        self.assertIn('50 frames in the mech, 50.0 a second', text)
+        self.assertIn('50 frames in the mech, 50.0 a second\n', text)
         self.assertRegex(text, r"left eye's pass\s+8\.00\s+8\.00\s+8\.00\s+8\.00  ms")
         self.assertRegex(text, r'draw calls\s+700\s+700\s+700\s+700\n')
 

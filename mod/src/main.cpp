@@ -67,6 +67,14 @@ static void waterBothEyes() {
 static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR name) {
     InterlockedIncrement(&g_statLabels);
     CtxState *s = ctxOfAnn(a);
+    if (g_apiMode) { // (mw4hook's interface: the menus in depth alone - which of the renderer's passes this is)
+        if (s->depth == 0 && !s->deferred) {
+            g_in3D = name && wcscmp(name, HK_LBL_3D) == 0;
+            labLabel(name);
+        }
+        ++s->depth;
+        return ORIG(PFN_Begin, a, VT_Ann_BeginEvent)(a, name);
+    }
     if (!g_labelsSeen) {
         g_labelsSeen = true;
         logf("first annotation label: '%s'", narrow(name).c_str());
@@ -99,6 +107,7 @@ static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR 
         }
     }
     if (s->depth == 0 && !s->deferred) {
+        if (g_labOn) labLabel(name);
         g_inHud = name && wcsncmp(name, HK_LBL_HUD, 8) == 0;
         if (g_inHud) hudBegin((ID3D11DeviceContext *)s->self);
         if (g_inHud && (hudShift() != 0 || hudWideNow())) applyViewports((ID3D11DeviceContext *)s->self, s, true);
@@ -146,6 +155,14 @@ static INT STDMETHODCALLTYPE H_BeginEvent(ID3DUserDefinedAnnotation *a, LPCWSTR 
 typedef INT(STDMETHODCALLTYPE *PFN_End)(ID3DUserDefinedAnnotation *);
 static INT STDMETHODCALLTYPE H_EndEvent(ID3DUserDefinedAnnotation *a) {
     CtxState *s = ctxOfAnn(a);
+    if (g_apiMode) {
+        if (s->depth > 0) --s->depth;
+        if (s->depth == 0 && !s->deferred) {
+            g_in3D = false;
+            labLabel(nullptr);
+        }
+        return ORIG(PFN_End, a, VT_Ann_EndEvent)(a);
+    }
     if (g_cap) flushPending(s);
     if (s->depth > 0) --s->depth;
     if (!s->deferred) rpLabel(nullptr, s->depth, false);
@@ -157,6 +174,7 @@ static INT STDMETHODCALLTYPE H_EndEvent(ID3DUserDefinedAnnotation *a) {
         if (g_inHud && (hudShift() != 0 || hudWideNow())) applyViewports((ID3D11DeviceContext *)s->self, s, false);
         if (g_inHud) hudEnd((ID3D11DeviceContext *)s->self);
         g_inHud = false;
+        if (g_labOn) labLabel(nullptr);
     }
     return ORIG(PFN_End, a, VT_Ann_EndEvent)(a);
 }
@@ -263,24 +281,30 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
         names += " " #idx;                                                                                             \
         if (repair && g_frame < 8) names += "(was " + moduleOf(g_lastReplaced) + ")";                                  \
     }
-    PT(ctx, VT_Ctx_VSSetShader, H_VSSetShader);
-    PT(ctx, VT_Ctx_PSSetShader, H_PSSetShader);
-    PT(ctx, VT_Ctx_CSSetShader, H_CSSetShader);
-    PT(ctx, VT_Ctx_VSSetConstantBuffers, H_VSSetConstantBuffers);
-    PT(ctx, VT_Ctx_VSSetShaderResources, H_VSSetShaderResources);
-    PT(ctx, VT_Ctx_PSSetConstantBuffers, H_PSSetConstantBuffers);
-    PT(ctx, VT_Ctx_CSSetConstantBuffers, H_CSSetConstantBuffers);
-    PT(ctx, VT_Ctx_Map, H_Map);
-    PT(ctx, VT_Ctx_Unmap, H_Unmap);
-    PT(ctx, VT_Ctx_OMSetRenderTargets, H_OMSetRenderTargets);
-    PT(ctx, VT_Ctx_OMSetRenderTargetsAndUAVs, H_OMSetRenderTargetsAndUAVs);
-    PT(ctx, VT_Ctx_RSSetViewports, H_RSSetViewports);
-    PT(ctx, VT_Ctx_ExecuteCommandList, H_ExecuteCommandList);
-    PT(ctx, VT_Ctx_FinishCommandList, H_FinishCommandList);
-    n += rpHookContext(ctx);
+    // (With mw4hook's interface the renderer draws both eyes itself, and the mod hooks nothing of a battle's. What
+    // the interface does not have - a menu's draws, for the menus in depth, lab.cpp - is taken by hooks as on the
+    // mod's own way: those few alone, each of which passes on all that is no menu's.)
+    const bool lab = g_apiMode;
+    if (!lab) { // (lab: these three are hooked in the code of d3d11.dll itself, draws.cpp - see SL_MAP)
+        PT(ctx, VT_Ctx_VSSetShader, H_VSSetShader);
+        PT(ctx, VT_Ctx_Map, H_Map);
+        PT(ctx, VT_Ctx_Unmap, H_Unmap);
+        PT(ctx, VT_Ctx_PSSetShader, H_PSSetShader);
+        PT(ctx, VT_Ctx_CSSetShader, H_CSSetShader);
+        PT(ctx, VT_Ctx_VSSetConstantBuffers, H_VSSetConstantBuffers);
+        PT(ctx, VT_Ctx_VSSetShaderResources, H_VSSetShaderResources);
+        PT(ctx, VT_Ctx_PSSetConstantBuffers, H_PSSetConstantBuffers);
+        PT(ctx, VT_Ctx_CSSetConstantBuffers, H_CSSetConstantBuffers);
+        PT(ctx, VT_Ctx_OMSetRenderTargets, H_OMSetRenderTargets);
+        PT(ctx, VT_Ctx_OMSetRenderTargetsAndUAVs, H_OMSetRenderTargetsAndUAVs);
+        PT(ctx, VT_Ctx_RSSetViewports, H_RSSetViewports);
+        PT(ctx, VT_Ctx_ExecuteCommandList, H_ExecuteCommandList);
+        PT(ctx, VT_Ctx_FinishCommandList, H_FinishCommandList);
+        n += rpHookContext(ctx);
+    }
 
     ID3D11DeviceContext1 *c1 = nullptr;
-    if (SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&c1))) {
+    if (!lab && SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&c1))) {
         if ((void *)c1 != (void *)ctx) logf("note: ID3D11DeviceContext1 pointer differs from the context");
         PT(c1, VT_Ctx_VSSetConstantBuffers1, H_VSSetConstantBuffers1);
         PT(c1, VT_Ctx_PSSetConstantBuffers1, H_PSSetConstantBuffers1);
@@ -295,8 +319,8 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
         }
         PT(ann, VT_Ann_BeginEvent, H_BeginEvent);
         PT(ann, VT_Ann_EndEvent, H_EndEvent);
-        PT(ann, VT_Ann_SetMarker, H_SetMarker);
-        PT(ann, VT_Ann_GetStatus, H_GetStatus);
+        if (!lab) PT(ann, VT_Ann_SetMarker, H_SetMarker);
+        PT(ann, VT_Ann_GetStatus, H_GetStatus); // (the renderer names its passes only where it is told somebody listens)
         ann->Release(); // the context keeps it alive; we only use the pointer as a key
     }
 #undef PT
@@ -310,15 +334,29 @@ int hookContext(ID3D11DeviceContext *ctx, bool deferred, bool repair) {
     return n;
 }
 
+// mw4hook's interface: what the renderer's device makes while a map is loaded, for the mission's first pictures
+// held back ([vr] load_hold; api.cpp). These two methods of the device and no other; nothing of a frame's draws.
+static void hookLoads(ID3D11Device *dev) {
+    waterHook(dev); // ([vr] water_plain; the renderer makes its shaders right after its device)
+    if (!g_apiHold) return;
+    const bool a = patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
+    const bool b = patch(dev, VT_Dev_CreateTexture2D, (void *)H_CreateTexture2D);
+    if (a || b) logf("device %p: what it makes is counted (a mission's first pictures wait for the loading)", dev);
+}
+
 static void hookDevice(ID3D11Device *dev) {
+    const bool lab = g_apiMode; // (mw4hook's interface: the hooks the menus in depth need, see hookContext)
+    if (lab) hookLoads(dev);
     patch(dev, VT_Dev_CreateBuffer, (void *)H_CreateBuffer);
     patch(dev, VT_Dev_CreateVertexShader, (void *)H_CreateVertexShader);
-    patch(dev, VT_Dev_CreateInputLayout, (void *)H_CreateInputLayout);
-    patch(dev, VT_Dev_CreatePixelShader, (void *)H_CreatePixelShader);
-    patch(dev, VT_Dev_CreateComputeShader, (void *)H_CreateComputeShader);
-    patch(dev, VT_Dev_CreateGeometryShader, (void *)H_CreateGeometryShader);
-    patch(dev, VT_Dev_CreateHullShader, (void *)H_CreateHullShader);
-    patch(dev, VT_Dev_CreateDomainShader, (void *)H_CreateDomainShader);
+    if (!lab) {
+        patch(dev, VT_Dev_CreateInputLayout, (void *)H_CreateInputLayout);
+        patch(dev, VT_Dev_CreatePixelShader, (void *)H_CreatePixelShader);
+        patch(dev, VT_Dev_CreateComputeShader, (void *)H_CreateComputeShader);
+        patch(dev, VT_Dev_CreateGeometryShader, (void *)H_CreateGeometryShader);
+        patch(dev, VT_Dev_CreateHullShader, (void *)H_CreateHullShader);
+        patch(dev, VT_Dev_CreateDomainShader, (void *)H_CreateDomainShader);
+    }
     patch(dev, VT_Dev_CreateDeferredContext, (void *)H_CreateDeferredContext);
     ID3D11Device3 *d3 = nullptr;
     if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11Device3), (void **)&d3))) {
@@ -344,7 +382,7 @@ static void hookDevice(ID3D11Device *dev) {
     }
 
     IDXGIDevice *dd = nullptr;
-    if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&dd))) {
+    if (!lab && SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice), (void **)&dd))) {
         IDXGIAdapter *ad = nullptr;
         if (SUCCEEDED(dd->GetAdapter(&ad))) {
             DXGI_ADAPTER_DESC adesc;
@@ -362,7 +400,7 @@ static void hookDevice(ID3D11Device *dev) {
         dd->Release();
     }
     if (g_imm) hotpatchScan(g_imm);
-    logf("device %p hooked (thread %lu)", dev, GetCurrentThreadId());
+    logf("device %p hooked%s (thread %lu)", dev, lab ? " for the menus in depth alone" : "", GetCurrentThreadId());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -493,6 +531,136 @@ void mouseInstall() {
     }
 }
 
+// [vr] run_behind=1: the game goes on drawing while another window is in front. The game stops its picture when
+// its window leaves the foreground; a headset on its own (WinlatorXR) shows VR only while its OpenXR runtime's
+// own window is in front - the two together would be a still picture. So the three messages that tell the
+// game it left the foreground are kept from it: its window procedure is wrapped, once.
+static WNDPROC g_behindPrev;
+static volatile LONG g_behindKeyAsked; // how often the game or mw4hook asked for a mouse button's state in a menu
+static bool g_behindUni;
+static LRESULT CALLBACK behindProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if ((m == WM_ACTIVATEAPP && !wp) || (m == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) || m == WM_KILLFOCUS) {
+        static int told;
+        if (told++ < 3) logf("focus: the game is not told that it left the foreground (message %04x, run_behind)", m);
+        return 0;
+    }
+    if (m == WM_CLOSE || m == WM_DESTROY) vrShutdown();
+    if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
+        static int seen[2];
+        if (g_menuMode && seen[g_mechSeated ? 1 : 0]++ < 8) {
+            POINT c = {};
+            GetCursorPos(&c);
+            ScreenToClient(h, &c);
+            logf("focus: in a menu the game's window gets the left button %s at %d,%d (the cursor is at %ld,%ld; in front: "
+                 "%s; asked for a mouse button's state %ld times so far)",
+                 m == WM_LBUTTONDOWN ? "down" : "up", (int)(short)LOWORD(lp), (int)(short)HIWORD(lp), c.x, c.y,
+                 GetForegroundWindow() == h ? "the game" : "another window", (long)g_behindKeyAsked);
+        }
+    }
+    return g_behindUni ? CallWindowProcW(g_behindPrev, h, m, wp, lp) : CallWindowProcA(g_behindPrev, h, m, wp, lp);
+}
+// The game and mw4hook also ask the system which window is in front, has the keys, is active (a menu's click counts
+// only then): with run_behind they are told "the game's". Their import slots alone are changed - the mod itself
+// and the headset's runtime go on asking the system.
+static HWND WINAPI behindWindow() { return *(HWND *)GM_HWND; }
+// ... and whether a mouse button is down (a menu's click, where the device's state is not asked): a button the
+// headset's controllers hold is down for them, whatever window the system gave the click to.
+static int behindButton(int vk) {
+    const int bit = vk == VK_LBUTTON ? 1 : vk == VK_RBUTTON ? 2 : vk == VK_MBUTTON ? 4 : 0;
+    if (!bit) return 0;
+    if (g_menuMode) InterlockedIncrement(&g_behindKeyAsked);
+    return (padMouseDown() & bit) != 0;
+}
+static SHORT WINAPI behindAsyncKey(int vk) {
+    static bool was[3];
+    if (behindButton(vk)) {
+        const int i = vk == VK_LBUTTON ? 0 : vk == VK_RBUTTON ? 1 : 2;
+        const bool first = !was[i];
+        was[i] = true;
+        return (SHORT)(0x8000 | (first ? 1 : 0));
+    }
+    if (vk == VK_LBUTTON) was[0] = false;
+    if (vk == VK_RBUTTON) was[1] = false;
+    if (vk == VK_MBUTTON) was[2] = false;
+    return GetAsyncKeyState(vk);
+}
+static SHORT WINAPI behindKey(int vk) { return behindButton(vk) ? (SHORT)0x8000 : GetKeyState(vk); }
+static int behindImports(HMODULE m) {
+    int n = 0;
+    __try {
+        BYTE *base = (BYTE *)m;
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+        if (!m || dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+        const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+        const IMAGE_DATA_DIRECTORY &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress || !dir.Size) return 0;
+        HMODULE user = GetModuleHandleW(L"user32.dll");
+        void *real[3] = {(void *)GetProcAddress(user, "GetForegroundWindow"), (void *)GetProcAddress(user, "GetFocus"),
+                         (void *)GetProcAddress(user, "GetActiveWindow")};
+        void *key[2] = {(void *)GetProcAddress(user, "GetAsyncKeyState"), (void *)GetProcAddress(user, "GetKeyState")};
+        for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress);
+             d->Name && d->FirstThunk; ++d) {
+            if (_stricmp((const char *)(base + d->Name), "user32.dll") != 0) continue;
+            for (void **slot = (void **)(base + d->FirstThunk); *slot; ++slot) {
+                void *ours = *slot == real[0] || *slot == real[1] || *slot == real[2] ? (void *)behindWindow
+                             : *slot == key[0]                                           ? (void *)behindAsyncKey
+                             : *slot == key[1]                                           ? (void *)behindKey
+                                                                                         : nullptr;
+                if (!ours) continue;
+                DWORD old = 0;
+                if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) continue;
+                *slot = ours;
+                VirtualProtect(slot, sizeof *slot, old, &old);
+                ++n;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return n;
+}
+// [vr] vr_window_front=1 (0 as the mod comes): a headset on its own shows VR only while the window of its OpenXR
+// runtime is in front - in a battle the game's window stayed there, and VR came only after a click beside it. So
+// from a mission's first picture on the runtime's window is put in front, where the game's is: tried once a second,
+// five times a mission at most. Not before the headset got the eyes' pictures for 30 frames on end behind the game's
+// window: at a mission's end the game takes the front itself for its menu, with the last pictures just gone. Taken
+// from it there the menu's cursor could not be moved any more.
+static void vrWindowFront(HWND w) {
+    static int want = -1, tries, steady;
+    static DWORD last;
+    if (want < 0) want = GetPrivateProfileIntW(L"vr", L"vr_window_front", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    if (!want || !w) return;
+    // (a mission's film is drawn for both eyes as well: what counts is that the headset got the eyes' pictures)
+    const unsigned ago = g_frame - g_vrEyesFrame;
+    if (ago > 60) tries = 0;
+    steady = ago <= 1 && GetForegroundWindow() == w ? steady + 1 : 0;
+    const DWORD now = GetTickCount();
+    if (steady < 30 || tries >= 5 || now - last < 1000) return;
+    HWND v = FindWindowW(L"OpenXR Simulator", nullptr);
+    if (!v || !IsWindowVisible(v)) return;
+    last = now, ++tries;
+    BringWindowToTop(v);
+    const BOOL ok = SetForegroundWindow(v);
+    static int told;
+    if (told++ < 20)
+        logf("focus: frame %u: the headset's window is put in front (attempt %d) - %s", g_frame, tries,
+             GetForegroundWindow() == v ? "it is" : ok ? "taken, not there yet" : "REFUSED");
+}
+static void runBehind(HWND w) {
+    static int want = -1;
+    if (want < 0) want = GetPrivateProfileIntW(L"vr", L"run_behind", 0, (g_dir + L"mw4vr.ini").c_str());
+    if (!want || !w || g_behindPrev) return;
+    g_behindUni = IsWindowUnicode(w) != 0;
+    g_behindPrev = (WNDPROC)(g_behindUni ? SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)behindProc)
+                                        : SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)behindProc));
+    logf("focus: [vr] run_behind=1 - the game goes on drawing behind another window%s",
+         g_behindPrev ? "" : " (NOT: its window procedure could not be wrapped)");
+    if (!g_behindPrev) want = 0;
+    if (g_behindPrev)
+        logf("focus: who is in front, has the keys, is active - the game is told its own window in %d places, mw4hook in %d",
+             behindImports(GetModuleHandleW(nullptr)), behindImports(GetModuleHandleW(L"mw4hook.dll")));
+}
+
 // In a battle the cursor is the mouse's stick: held to one side it runs out of the game's window, and
 // the window under it then takes the input. While the game's window is in front and a battle runs the
 // cursor is kept inside the window ([vr] mouse_capture=0: not). Who is in front is logged when it changes.
@@ -500,6 +668,11 @@ void mouseCapture() {
     static int want = -1;
     if (want < 0) want = GetPrivateProfileIntW(L"vr", L"mouse_capture", 1, (g_dir + L"mw4vr.ini").c_str());
     HWND w = *(HWND *)GM_HWND, fg = GetForegroundWindow();
+    runBehind(w);
+    vrWindowFront(w);
+    acmStart();
+    soundFrame();
+    fastFrame();
     static HWND lastFg = (HWND)(INT_PTR)-1;
     if (fg != lastFg) {
         lastFg = fg;
@@ -612,11 +785,28 @@ static void renderSizeSet(int want) {
     }
 }
 
+// [vr] render_height: a height in pixels, 0 = the window's, auto (or none given) = what the VR runtime recommends -
+// the resolution set in Virtual Desktop or SteamVR. The game's graphics card time grows with it: on a heavy map
+// 2600 lines made 43 frames a second where 1824 made 68 (72 Hz), and below the headset's rate the edges double.
 static void renderSizeApply() {
     std::wstring ini = g_dir + L"mw4vr.ini";
-    int want = GetPrivateProfileIntW(L"vr", L"render_height", 0, ini.c_str());
+    wchar_t b[32];
+    GetPrivateProfileStringW(L"vr", L"render_height", L"auto", b, 32, ini.c_str());
     if (!GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str())) return;
     if (GetPrivateProfileIntW(L"vr", L"mouse_capture", 1, ini.c_str())) mouseInstall();
+    int want;
+    if (_wcsicmp(b, L"auto") == 0) {
+        g_vrInitRunning = true; // a device the runtime makes now is its own (and does not come back here)
+        want = vrRecommendedHeight();
+        g_vrInitRunning = false;
+        if (want < 400) {
+            logf("render: render_height=auto - no size from the VR runtime, the game renders at its window's size");
+            return;
+        }
+        logf("render: render_height=auto - %d lines, as the VR runtime recommends", want);
+    } else {
+        want = _wtoi(b);
+    }
     if (want <= 0) return;
     renderSizeSet(want);
 }
@@ -625,11 +815,17 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDevice(IDXGIAdapter *a, D3D_DRIVER_TYP
                                                  const D3D_FEATURE_LEVEL *fls, UINT nfl, UINT sdk, ID3D11Device **dev,
                                                  D3D_FEATURE_LEVEL *ofl, ID3D11DeviceContext **ctx) {
     if (!loadReal() || !r_CreateDevice) return E_FAIL;
-    if (!g_dev && !g_vrInitRunning) renderSizeApply();
+    const bool api = apiProbe(); // (mw4hook's own interface: nothing of ours is hooked or patched)
+    if (!api && !g_dev && !g_vrInitRunning) renderSizeApply();
+    soundHook();
     HRESULT hr = r_CreateDevice(a, dt, sw, fl, fls, nfl, sdk, dev, ofl, ctx);
     logf("D3D11CreateDevice(adapter %p, driver %d, flags 0x%x, %u levels) -> 0x%08lx", a, (int)dt, fl, nfl, hr);
     if (SUCCEEDED(hr) && dev && *dev) {
-        if (g_vrInitRunning) {
+        if (api) {
+            if (!g_vrInitRunning) apiRegister();
+            if (!g_vrInitRunning && g_labOn) hookDevice(*dev); // ([vr] menu_3d: a menu's draws, by hooks)
+            if (!g_vrInitRunning && !g_labOn) hookLoads(*dev);
+        } else if (g_vrInitRunning) {
             ID3D11DeviceContext *ic = nullptr;
             (*dev)->GetImmediateContext(&ic);
             if (ic) {
@@ -651,8 +847,15 @@ extern "C" HRESULT WINAPI Hook_D3D11CreateDeviceAndSwapChain(IDXGIAdapter *a, D3
                                                              ID3D11Device **dev, D3D_FEATURE_LEVEL *ofl,
                                                              ID3D11DeviceContext **ctx) {
     if (!loadReal() || !r_CreateDeviceAndSwapChain) return E_FAIL;
+    soundHook();
     HRESULT hr = r_CreateDeviceAndSwapChain(a, dt, sw, fl, fls, nfl, sdk, scd, sc, dev, ofl, ctx);
     logf("D3D11CreateDeviceAndSwapChain -> 0x%08lx", hr);
+    if (apiProbe()) {
+        if (SUCCEEDED(hr) && !g_vrInitRunning) apiRegister();
+        if (SUCCEEDED(hr) && !g_vrInitRunning && g_labOn && dev && *dev) hookDevice(*dev);
+        if (SUCCEEDED(hr) && !g_vrInitRunning && !g_labOn && dev && *dev) hookLoads(*dev);
+        return hr;
+    }
     if (SUCCEEDED(hr) && dev && *dev) hookDevice(*dev);
     if (SUCCEEDED(hr) && sc && *sc) hookSwapChain(*sc);
     return hr;
@@ -672,9 +875,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         if (g_dbg) g_shlog = _wfsopen((g_dir + L"mw4vr_shaders.txt").c_str(), L"w", _SH_DENYNO);
         wchar_t exe[MAX_PATH];
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        logf("MW4VR v11.98 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
+        logf("MW4VR v13.7 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
         if (!loadReal()) logf("ERROR: the system d3d11.dll could not be loaded");
         rpReadIni();
+        labReadIni();
     }
     return TRUE;
 }

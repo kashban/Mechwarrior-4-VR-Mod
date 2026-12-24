@@ -14,10 +14,15 @@ enum {
     PF_D3D,  // Direct3D's own draw and dispatch calls
     PF_MAP,  // Direct3D's Map
     PF_EXEC, // ExecuteCommandList
+    PF_SCWAIT, // the runtime's xrAcquireSwapchainImage and xrWaitSwapchainImage (in PF_OURS)
+    PF_SCREL,  // the runtime's xrReleaseSwapchainImage (in PF_OURS)
+    PF_END,    // the runtime's xrEndFrame (in PF_OURS)
     PF_N
 };
 extern bool g_perfOn;
 extern LONGLONG g_perfAcc[PF_N]; // ticks of QueryPerformanceCounter, since the last line
+// mw4hook's interface: the eye the renderer draws now (api.cpp; -1: none) - where the sampler counts a sample
+extern volatile LONG g_perfEye;
 
 static inline LONGLONG perfNow() {
     LARGE_INTEGER q;
@@ -50,5 +55,12 @@ struct PerfScope {
 void perfStart(bool sampling);
 // after every Present: a line for the frame that ended with it; t: the test plan's clock
 void perfFrame(float t);
+
+// a thread's place, by its instruction pointer and its stack, into the log
+void perfWhere(unsigned ip, const std::vector<uint32_t> &stack, DWORD thread);
+// [vr] gpu_log=1: what the graphics card's time goes to, by parts of the frame. A mark books the time since the mark
+// before it to `part` (a text that stays); every ten seconds a line "gpu:" in the log. Nothing without it.
+void gpuMark(ID3D11DeviceContext *c, const char *part);
+void gpuFrame(ID3D11DeviceContext *c); // the frame's last mark was made
 
 #endif // MW4VR_PERF_H

@@ -3,6 +3,8 @@ name: Release
 # A tag v<version> makes the release: the tag must be the version the mod logs, the mod builds, every test passes,
 # the package is put together with the trees and goes up as a pre-release with the tag's commit message as its
 # notes. Nothing is released by hand any more, so nothing untested or unbuilt gets a release.
+# The mutation tests (mutation.yml, every night) are part of that: no release while their last run on the main
+# branch failed, or while what they test was changed since that run.
 # Making it the public version (and sending it to Nexus Mods) is the Publish workflow, started by hand.
 on:
   push:
@@ -10,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  actions: read # (the mutation tests' runs)
 
 concurrency:
   group: release-${{ github.ref }}
@@ -21,9 +24,14 @@ jobs:
     timeout-minutes: 40
     env:
       TAG: ${{ github.ref_name }}
-      TREES: build-data-trees-2 # a release of this repository holding trees.zip: build_trees.py's output (Poly Haven, CC0)
+      TREES: build-data-trees-3 # a release of this repository holding trees.zip: build_trees.py's output (Poly Haven, CC0)
       # trees.zip's SHA-256: a release's file can be replaced, so the one the package is built with is named here
-      TREES_SHA256: f66557498a6e6d317c2ad97e11d09daa08516f64aa3621c5359b7c3814af9ff8
+      TREES_SHA256: 40274ef263e433eef4e5e1708d9d9d78068860a340b377743bd6b680511dab50
+      # what the mutation tests plant errors into, their tests and the runner itself
+      MUTATED: >-
+        mod/src/core.h tools/cockpit_convert.py tools/vr_screens.py
+        tests/core_test.cpp tests/core_test.bat tests/test_convert.py tests/test_vr_screens.py tests/packages.py
+        tests/mutate.py tests/mutation_floor.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag is the version the mod logs
@@ -32,6 +40,12 @@ jobs:
           $m = [regex]::Match((Get-Content mod/src/main.cpp -Raw), 'MW4VR v([0-9.]+) \(debug')
           if (-not $m.Success) { throw 'no version found in mod/src/main.cpp' }
           if ("v$($m.Groups[1].Value)" -ne $env:TAG) { throw "the tag is $env:TAG, but the mod calls itself v$($m.Groups[1].Value)" }
+      - name: The mutation tests passed, and on what is released
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: .\tools\ci\mutation_gate.ps1 -Repo $env:GITHUB_REPOSITORY -Branch $env:BRANCH -Commit $env:GITHUB_SHA -Files ($env:MUTATED -split '\s+')
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -55,6 +69,9 @@ jobs:
           if ($got -ne $env:TREES_SHA256) { throw "trees.zip is not the file named here: SHA-256 $got" }
           Expand-Archive (Join-Path $env:RUNNER_TEMP 'trees.zip') (Join-Path $env:RUNNER_TEMP 'trees')
           if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'trees/clutter_trees.txt'))) { throw 'trees.zip holds no clutter_trees.txt' }
+          # no plant vanishes before the mech: every kind is drawn from 0 metres on (build_trees.py, NEAR)
+          $near = @(Select-String -Path (Join-Path $env:RUNNER_TEMP 'trees/clutter_trees.txt') -Pattern '^\s*distance\s*=\s*(?!0\s)\S')
+          if ($near) { throw "trees.zip hides plants near the mech: $($near[0].Line.Trim())" }
       - name: BinSkim on the DLLs (pinned, checksum-verified) - no release with an error
         shell: pwsh
         run: |

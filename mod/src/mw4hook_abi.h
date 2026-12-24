@@ -93,6 +93,14 @@ static const uint64_t HK_PS_BACKDROP = 0x3c49bfee1754587bull; // a small camera'
 // --- MW4Mercs.exe ---
 static const uintptr_t GM_CAMERA_DRAW = 0x4b6ec0; // CameraElement::Draw (mw4hook puts a jmp there)
 static const uintptr_t GM_HWND = 0x1241050;       // HWND of the game's window
+static const uintptr_t GM_DSOUND_CREATE = 0x12d2ed8; // the game's pointer to DirectSoundCreate
+static const uintptr_t GM_DSOUND_ON = 0x123e8bc;     // 1: the game's sound is open
+static const uintptr_t GM_DSOUND_CS = 0x1240a08;     // its CRITICAL_SECTION
+static const uintptr_t GM_DSOUND_OBJ = 0x123e8b4;    // -> listener, primary buffer, a test's 3D buffer, IDirectSound
+static const uintptr_t GM_DSOUND_CHANNELS = 0x123e7b0; // how many, then a pointer to each; it begins with its buffer
+static const uintptr_t GM_DSOUND_INDEX = 0x123fc54;  // the device that is open: its place in ...
+static const uintptr_t GM_DSOUND_LIST = 0x123e8d0;   // ... the list of devices, each begins with its GUID
+static const uint32_t GM_DSOUND_LIST_SIZE = 0x270;   // (from one to the next)
 // a scene element (the camera is one)
 enum : uint32_t {
     EL_PARENT = 0x10, // the element above it
@@ -121,11 +129,31 @@ enum : uint32_t {
     PL_HOLDER = 0x18,
     PL_VEHICLE = 0x174,
     VEH_MODEL = 0x5c, // char *: the vehicle's model file, "mechs\<mech>\<mech>.data"
+    // a mech's MechWarrior4::Torso: what turns against the legs, and the arms. Found from the mech through a slot.
+    VEH_TORSO_SLOT = 0x440,  // -> a pointer to the Torso
+    TORSO_VEHICLE = 0xc4,    // the mech it is of
+    TORSO_ARM_LEFT = 0x18c,  // the arms' joints and the eye's (0: the mech has none): entities,
+    TORSO_ARM_RIGHT = 0x190, // each with a scene element whose own matrix (EL_LOCAL) the game writes in every frame -
+    TORSO_EYE = 0x194,       // an arm's: its turn to a glance's side and its pitch, about the joint's place
+    ENT_ELEMENT = 0xd8,      // an entity's scene element
+    EL_CHILDREN = 0x144,     // a scene element's first child: -> {the child, -> the next such pair}
+    EL_SPHERE = 0xfc,        // the sphere about all an element holds: its middle in the world at +0, +0x10, +0x20,
+    EL_SPHERE_R = 0x12c,     // and its radius (below 0: none)
+    // a shape element's: EL_DRAW_NOT while the camera sits in its mech and looks ahead (the mech is not drawn),
+    // EL_DRAW_YES from a glance to the side on (the game draws the mech). Written by the game when the view
+    // changes, not in every frame.
+    EL_DRAW = 0x150,
+    EL_DRAW_NOT = 2,
+    EL_DRAW_YES = 0x20,
 };
+static const uint32_t GM_SHAPE_VTABLE = 0x788ca8; // an element that holds one shape (a part of a mech) begins so
+static const uint32_t GM_TORSO_VTABLE = 0x7a339c; // what a Torso begins with
 
 // the mech the player sits in: its folder's name in small letters ("catapult"); false: not a mech,
 // or not in a battle
 bool gmPlayerMech(char *out, int n);
+// the vehicle the player sits in (0: none). Not checked to be readable.
+uintptr_t gmPlayerVehicle();
 // mw4hook.dll's base - nullptr while it is not loaded, and for good when it is not the known build
 uint8_t *hkBase();
 // the game itself: a warning only (the camera hook checks its own place)

@@ -44,7 +44,10 @@ other; each unit includes `mod.h` and nothing else. (So a header is not meant to
 
 The units share state through those variables: what the game has bound, which eye a pass is for, the head's pose.
 All drawing happens on the game's one render thread, so that state is not locked; what other threads touch (the
-log, the shaders' table, the contexts' table) has a mutex. The build optimises across the units at link time
+log, the shaders' table, the contexts' table) has a mutex. With `[vr] world_turn` one more thread hands the frames
+to the headset (`vr`): it has a graphics device of its own and never touches the game's - the game's thread fills
+shared textures and tells the layers under one lock, which the thread holds from `xrBeginFrame` to `xrEndFrame`.
+(The game's device must not be made safe for two threads: its context then no longer goes through the hooks.) The build optimises across the units at link time
 (`/GL`, `/LTCG`), so a call between two of them costs what a call inside one file costs.
 
 | Unit | What it holds |
@@ -64,15 +67,37 @@ log, the shaders' table, the contexts' table) has a mutex. The build optimises a
 | `hud` | The HUD pass drawn into a texture of our own; the eyes' textures. |
 | `vr` | OpenXR: the session, the swap chains, the layers of a frame, the settings in `mw4vr.ini`, the hot keys for seat and sizes. |
 | `mw5` | A cockpit mesh of our own (`.mwc`): loading, drawing, its monitors, the HUD's parts on its glass, the hot keys that place them. |
-| `arms` | `[vr] arms=1`: the player's own mech beside the cockpit. Its parts are read once from the picture seen from outside (the parts' constant buffer and vertex buffers), kept in `mw4vr_arms\<mech>.mwa`, and those beside or above the seat are drawn with the cockpit; the arms go forth and back with the sway's steps. |
-| `cross` | The cross-hair taken out of the HUD's picture by its colour, as a layer of its own. |
+| `arms` | `[vr] arms=1`: the player's own mech beside the cockpit. Its parts are read once from the picture seen from outside (the parts' constant buffer and vertex buffers), kept in `mw4vr_arms\<mech>.mwa`, and those beside or above the seat are drawn with the cockpit; the arms go forth and back with the sway's steps, and an arm turns to a glance's side as the game turns it (read from the game's own mech, `mw4hook_abi.h`). The game's own mech is left out of the picture then: by the renderer where its interface can (`docs/mw4hook_api_20261218.md`), else by the mod. |
+| `cross` | The cross-hair taken out of the HUD's picture by its colour, as a layer of its own; the box on a target found in it by its shape (`mark_move`; shaders in `mark_hlsl.h`) and handed to `world_turn`'s thread, which lays it over the eyes' pictures, turned with the world. |
+| `mask` | The mask of each eye's picture, told by depth: what is the cockpit and how far the world is. With `world_turn` the thread in `vr` turns and shifts the world by it and leaves the cockpit. |
 | `sway`, `note`, `help`, `shot` | The sway's values for its users, and the cockpit's place read where the game hands its cockpit to its renderer; a line of text in the headset; the page of keys (Ctrl+F1); pictures for diagnosis (Ctrl+F12). |
+| `sound` | `[vr] sound_keep`: objects of the mod's in front of the game's DirectSound. The game ends when a call of DirectSound fails, and all of them do once the audio device is gone (a headset's, when Virtual Desktop ends the connection). They keep every sound's data and state, play on by the clock without a device, and make everything anew on Windows' default device. The game has opened its sound before the mod is loaded: the device, the primary buffer and the listener are taken over as the renderer makes its device; sounds in use by then keep the game's pointers, and DirectSound's methods for them lead to the mod's objects. |
 | `rec` | A video of both eyes with the game's sound (Ctrl+F5): the frame's layers drawn side by side into a texture shared with a device of the video's own, where Media Foundation's writer hands it to the graphics card's HEVC encoder on a thread of its own; the sound from this process's loopback. No picture passes through the processor's memory, and the render thread never waits for the encoder. |
 | `e2e` | The test mode for the end-to-end test: only with `MW4VR_E2E` set, plays a plan of keys and records every frame. |
 | `perf` | For a performance run of that test: every frame's length and the time of its parts, and where the render thread is ([PERFORMANCE.md](PERFORMANCE.md)). |
 | `eye_tl_vs.hlsl` / `.h` | The replacement vertex shader for the CPU path. |
 | `vtidx.c` | The positions of methods in Direct3D's vtables, taken from the SDK's own C declarations. |
-| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs. |
+| `inset`, `between`, `pad`, `fast`, `water`, `acm` | For a headset of its own (below): the eyes drawn small with a sharp middle; a picture between two of the game's while the mech turns; the controllers as keys, mouse and joystick; a fast clock, a quiet message queue and a watchdog for a thread that sleeps too long; plain water; the cockpit's corner shade kept on disk. |
+| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick (`[input] controller_stick`). |
+
+## On a headset of its own
+
+The game, MW4Engine DX11 and the mod also run on a Quest 3 alone, in WinlatorXR (Wine, FEX and DXVK on Android),
+whose 32-bit OpenXR runtime hands the eyes to the headset. That is a third way beside the PC's 2D and VR: everything
+it needs is behind switches that are off as the mod comes, and `defaults/quest/mw4vr.ini` and `mw4hook.ini` hold
+what is set there, each switch with a line on why. The processor is emulated and the headset's own app draws on the
+same graphics chip, so most of these switches spend less of either: the eyes drawn at 800 lines with a sharper middle
+(`inset`), the frame handed to the chip in pieces (`gpu_split`), a clock that does not call the system
+(`fast_clock`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
+picture over between two of the game's while the mech turns, the world turned on by half a step; `host_renew` works
+round a runtime that loses one of its images now and then.
+
+`tools/setup/mw4vr_quest.ps1` (the setup's button "Quest...") copies the player's game with the mod to the headset
+over adb and sets those settings there. In the headset's container `tools/quest/mw4vr_quest.cpp` (`mw4vr_quest.exe`)
+puts a shortcut on its desktop that brings the graphics driver, DXVK and the rest along, and then starts the game:
+it has Wine take `version.dll` and `dinput.dll` from the game's folder, names the runtime to the game
+(`XR_RUNTIME_JSON`) and keeps what the game writes to the registry, which the app would lose when it ends the
+container. `tools/quest/run.py` runs the end-to-end test there, unattended, with `mw4run.exe` in the container.
 
 ## How the mod gets between the calls
 
@@ -98,6 +123,7 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 
 | | |
 |---|---|
+| `tools/vr_screens.py` | Reads where the MechWarrior 5 mod MechWarriorVR places a cockpit's screens (target, map, weapons ...) out of that mod's blueprints - cooked Unreal Engine 4.26 packages from the player's own installation - and hands them to the converter as monitors. |
 | `tools/cockpit_convert.py`, `convert_all.py` | A cockpit exported from MechWarrior 5 (glTF, by UE Viewer) becomes a `.mwc`. Nothing of MechWarrior 5 is in the repository or the package - the player converts their own copy. |
 | `tools/setup` | The setup's window (PowerShell): installs the mod into the game's folder, exports and converts cockpits. |
 | `tools/start` | Starts the game without the administrator prompt. |
@@ -108,15 +134,16 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 | `tools/security` | The security checks the pipeline runs. |
 | `tools/package.ps1` | Puts the release package together. |
 | `tools/pack_arms.ps1` | Packs a game folder's `mw4vr_arms\*.mwa` into `release\MW4VR-arms-<version>.zip`: a release's attachment, uploaded by hand - the files are the game's geometry and are not in the repository. |
+| `tools/menu_titles.py` | Writes the title of each menu screen (`<name>_sigt.pgm`: the strip where the screen's name stands, as 48 x 3 cells of grey) from the backdrops the mod dumped (`[vr] menu_3d_dump=1`). The mod knows a screen by its title first, then by its look (`lab.cpp`, `labTitle`). `tools/pack_menus.ps1` packs them with the depth maps. |
 
 ## Tests
 
 - `tests/core_test.cpp` tests `core.h`; `tests/test_*.py` the converter, the shaders (compiled with `fxc`), the
   guard and the check of mw4hook's build.
 - `tests/mutate.py` plants errors into `core.h` and the converter and expects a test to fail for each
-  (`tests/mutation_floor.json`: both at 100 %, and the floors only rise). The mutants of `core.h` share one
-  build of the test program, which is run once for each (`--check` holds some of them against a build of their
-  own); the converter's tests stop at the first failure.
+  (`tests/mutation_floor.json`: all at 100 %, and the floors only rise; `tools/vr_screens.py` is held the same way).
+  The mutants of `core.h` share one build of the test program, which is run once for each (`--check` holds some of
+  them against a build of their own); the converter's tests stop at the first failure.
 - What needs the game, a headset or Direct3D is not reached by those. For that there is an end-to-end test
   (`tools/e2e/run.ps1`): it starts the game with `MW4VR_E2E` set to a plan, the mod (`e2e.cpp`) plays the plan's
   keys and writes a record of every frame, and `tools/e2e/judge.py` judges that record. It needs the game, the

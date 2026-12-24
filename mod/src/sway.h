@@ -12,6 +12,7 @@ void swayOrtho(float *R);
 void swayHookInstall();
 // the cockpit's step against the camera since the frame before, from its place in the world (sway.cpp)
 int swayStep(float *w, float *d);
+void swayPoseTold(const float *rel);
 void swayShapeCounts(long *all, long *nearCam);
 
 #endif // MW4VR_SWAY_H
