@@ -7,7 +7,11 @@ $ErrorActionPreference = 'Stop'
 $script:Pkg = $PSScriptRoot
 $script:LogFile = Join-Path $env:TEMP 'mw4vr_setup.log'
 $script:Say = { param($t) Write-Host $t }
-$KnownHookStamp = 0x6b06a117   # MW4Engine DX11 v1.0.8, build 20261125_d0cbae4 (the PE header's time stamp)
+# the builds of MW4Engine DX11 MW4VR is tested with, by the time stamp in mw4hook.dll's PE header
+$KnownHooks = @{
+    [uint32]0x6b06a117 = 'v1.0.8'                           # build 20261125_d0cbae4
+    [uint32]0x6b25838f = 'the build of 18 December 2026'    # interface 1, extended (docs/mw4hook_api_20261218.md)
+}
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
 # On the monitor, without a headset ([vr] enabled=2): a screen's field of view - at 100 degrees and 16:9 all of a
 # cockpit's monitors are in the picture. The window, its size and vsync are the player's own.
@@ -19,20 +23,28 @@ function Say([string]$t) {
     & $script:Say $t
 }
 
-# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it the build MW4VR was made for (v1.0.8)?
-# 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
-# 'other': a build without it, older than v1.0.8.
-function Get-HookState([string]$Game) {
+# mw4hook.dll's build: the time stamp in its PE header; 0: not a DLL
+function Get-HookStamp([string]$Game) {
     $p = Join-Path $Game 'mw4hook.dll'
-    if (-not (Test-Path $p)) { return 'none' }
     $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
     try {
         $b = New-Object byte[] 4096
         [void]$fs.Read($b, 0, 4096)
     } finally { $fs.Close() }
     $pe = [BitConverter]::ToInt32($b, 0x3c)
-    if ($pe -lt 0 -or $pe -gt 4000) { return 'other' }
-    if ([BitConverter]::ToUInt32($b, $pe + 8) -eq $KnownHookStamp) { return 'ok' }
+    if ($pe -lt 0 -or $pe -gt 4000) { return [uint32]0 }
+    return [BitConverter]::ToUInt32($b, $pe + 8)
+}
+
+# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it a build MW4VR is tested with ($KnownHooks)?
+# 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
+# 'other': a build without it, older than v1.0.8.
+function Get-HookState([string]$Game) {
+    $p = Join-Path $Game 'mw4hook.dll'
+    if (-not (Test-Path $p)) { return 'none' }
+    $stamp = Get-HookStamp $Game
+    if ($stamp -eq 0) { return 'other' }
+    if ($KnownHooks.ContainsKey($stamp)) { return 'ok' }
     # the interface's entry, by its name among the file's exports
     try {
         if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p)).Contains('MW4Hook_GetApi')) { return 'api' }
@@ -698,8 +710,8 @@ function Show-Game {
     if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*3\s*$' -Quiet)) { $cAuto.Checked = $true }
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
-        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11 v1.0.8, the build MW4VR was made for.$ver"; $lGame.ForeColor = $hue.Hud }
-        'api' { $lGame.Text = 'Found the game. MW4Engine DX11 is another build than v1.0.8, which MW4VR was made for: it should work, but is not tested.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11, $($KnownHooks[(Get-HookStamp $g)]), which MW4VR is tested with.$ver"; $lGame.ForeColor = $hue.Hud }
+        'api' { $lGame.Text = 'Found the game. This build of MW4Engine DX11 is not one MW4VR is tested with (v1.0.8 and the build of 18 December 2026 are): it should work.' + $ver; $lGame.ForeColor = $hue.Amber }
         'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
         default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
     }

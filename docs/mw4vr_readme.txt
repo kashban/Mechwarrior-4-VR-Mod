@@ -9,8 +9,8 @@ with depth. Single player only.
 WHAT YOU NEED
 -------------
 - MechWarrior 4: Mercenaries with MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4. From this version on the renderer
-  draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4, or the build of 18 December 2026.
+  From v1.0.8 on the renderer draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
   older way and parts of it switch themselves off (mw4vr.log tells, lines beginning "api:" and "abi:").
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over
   SteamVR (the Steam Link app in the headset). Meta Quest Link's own runtime does not work: see below.
@@ -339,8 +339,8 @@ Nur Einzelspieler.
 VORAUSSETZUNGEN
 ---------------
 - MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4. Ab dieser Version zeichnet der
-  Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
+- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4, oder der Build vom 18. Dezember 2026.
+  Ab v1.0.8 zeichnet der Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
   MW4VR auf seine eigene, ältere Art, und Teile schalten sich selbst ab (steht in mw4vr.log, Zeilen
   mit "api:" und "abi:").
 - VR-Headset mit 32-Bit-OpenXR-Laufzeit. Getestet mit Quest 3 über Virtual Desktop (VDXR) und über
