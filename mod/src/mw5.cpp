@@ -2116,13 +2116,17 @@ static void mw5CockpitPutStr(const wchar_t *key, const wchar_t *val) {
 
 // ---- the parts on the glass: where they go ----
 
-// a part's height / width as shown (its base: the lance list without its menu)
+// a part's height / width as shown (its base: the lance list without its menu). The HUD picture's own shape counts:
+// on mw4hook's interface it is as wide as a screen, not as an eye's picture. (Taken for as narrow as that, the
+// compass's strip was reckoned nearly twice as high as it is: over the cross-hair it did not fit below the roof any
+// more and was put 18 degrees to the left - the King Crab's, recording of 2026-12-24.)
 static float mw5GlassAspect(int p) {
     float r[4];
     mw5PartNow(p, r);
     if (!(r[2] > r[0])) memcpy(r, g_m5Part[p], sizeof r);
     float v1 = p == 5 ? g_vr.hudTop : r[3];
-    float px = g_vr.w && g_vr.h ? (float)g_vr.h / (float)g_vr.w : 1.0f;
+    const float hud = mw5HudAspect();
+    float px = hud > 0 ? 1 / hud : g_vr.w && g_vr.h ? (float)g_vr.h / (float)g_vr.w : 1.0f;
     return (v1 - r[1]) / (r[2] - r[0]) * px;
 }
 
@@ -2169,6 +2173,15 @@ static void mw5GlassFit() {
         float a = mw5GlassAspect(p), r = def[0], u = def[1], w = def[2];
         bool ok = false;
         static const float shrink[4] = {1.0f, 0.85f, 0.7f, 0.55f}; // smaller if it does not fit whole
+        if (p == M5_TOP) { // the compass: above the cross-hair, a little smaller if need be, rather than whole to a side
+            float side[M5_PARTS + 4][4] = {{-180, -90, 0, 90}, {0, -90, 180, 90}, {-180, -90, 180, 8}};
+            memcpy(side + 3, taken, sizeof taken);
+            for (int s = 0; s < 3 && !ok; ++s) {
+                w = def[2] * shrink[s];
+                side[0][2] = -0.5f * w - 3, side[1][0] = 0.5f * w + 3;
+                ok = mcGridFit(g_m5Grid, w + 1, w * a + 1, def[0], def[1], 13, side, nt + 3, &r, &u);
+            }
+        }
         for (int s = 0; s < 4 && !ok; ++s) {
             w = def[2] * shrink[s];
             ok = mcGridFit(g_m5Grid, w + 1, w * a + 1, def[0], def[1], 40, taken, nt, &r,
@@ -2605,11 +2618,11 @@ void mw5OnPresent() {
         was = down;
     }
     if (!g_mw5On && !mw5Plain()) return;
-    if (g_mw5On) { // the seat, the eye in the mesh or the mesh itself changed: the automatic places on the glass are
-                   // found anew
-        static float last[8];
-        float now[8] = {g_vr.seatUp, g_vr.seatFwd, g_vr.cockpitScale, g_mw5Eye[0],
-                        g_mw5Eye[1], g_mw5Eye[2],  g_mw5Scale,        (float)g_m5Tri.size()};
+    if (g_mw5On) { // the seat, the eye in the mesh, the mesh itself or the HUD picture's shape changed: the automatic
+                   // places on the glass are found anew
+        static float last[9];
+        float now[9] = {g_vr.seatUp, g_vr.seatFwd, g_vr.cockpitScale,     g_mw5Eye[0],   g_mw5Eye[1],
+                        g_mw5Eye[2], g_mw5Scale,   (float)g_m5Tri.size(), mw5HudAspect()};
         if (g_mw5State == 1 && memcmp(last, now, sizeof now) != 0) {
             memcpy(last, now, sizeof now);
             mw5GlassFit();
