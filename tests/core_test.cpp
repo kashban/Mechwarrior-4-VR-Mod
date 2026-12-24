@@ -2183,6 +2183,29 @@ static void testGlanceOnly() {
     NEAR(mcGlanceStep(m, 1.0f, 0.1f), q - 0.052f + 0.0035f);
     m.g = q + 0.053f;
     CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q + 0.053f); // (too far: a pan that stopped half-way stays)
+    // hits: the eye is thrown aside fast and comes back slowly - nothing of it stays, however many there were
+    McGlance t = {};
+    mcGlanceStep(t, 0.0f, 0.036f);
+    for (int hit = 0; hit < 5; ++hit) {
+        mcGlanceStep(t, 8.0f * deg, 0.036f);
+        for (int i = 1; i <= 40; ++i) mcGlanceStep(t, (8.0f - 0.2f * (float)i) * deg, 0.036f);
+    }
+    for (int i = 0; i < 80; ++i) mcGlanceStep(t, 0.0f, 0.036f);
+    CHECK(fabsf(t.g) < 0.1f * deg);
+    // the way back: a share of what is left, from the eye's own quarter turn, only where the eye stands near one
+    McGlance b1 = {};
+    b1.has = true, b1.prev = 0.05f, b1.g = -0.4f;
+    NEAR(mcGlanceStep(b1, 0.05f, 0.1f), -0.32f);
+    b1.g = 0.4f;
+    NEAR(mcGlanceStep(b1, 0.05f, 0.1f), 0.32f);
+    b1.prev = q - 0.05f, b1.g = q + 0.4f;
+    NEAR(mcGlanceStep(b1, q - 0.05f, 0.1f), q + 0.32f);
+    b1.prev = 0, b1.g = 0.4f;
+    CHECK(mcGlanceStep(b1, 0.0f, 0.7f) == 0.0f); // (a long pause: all of it, not past it)
+    b1.prev = MC_GLANCE_NEAR, b1.g = 0.4f;
+    CHECK(mcGlanceStep(b1, MC_GLANCE_NEAR, 0.1f) == 0.4f); // (the edge itself: not near)
+    b1.prev = 0, b1.g = MC_GLANCE_NEAR;
+    NEAR(mcGlanceStep(b1, 0.0f, 0.1f), 0.8f * MC_GLANCE_NEAR); // (the least that is left)
     m.g = q - 0.053f;
     CHECK(mcGlanceStep(m, 1.0f, 0.1f) == q - 0.053f);
     m.g = MC_GLANCE_NEAR;
