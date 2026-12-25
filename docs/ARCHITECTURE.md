@@ -147,7 +147,11 @@ trusted: sizes, counts and names are checked before they are used (`core.h`: `mc
 - What needs the game, a headset or Direct3D is not reached by those. For that there is an end-to-end test
   (`tools/e2e/run.ps1`): it starts the game with `MW4VR_E2E` set to a plan, the mod (`e2e.cpp`) plays the plan's
   keys and writes a record of every frame, and `tools/e2e/judge.py` judges that record. It needs the game, the
-  cockpits and an awake headset, so it runs on a developer's PC and not in the pipeline. Without `MW4VR_E2E` the
-  test mode does nothing.
+  cockpits and an OpenXR runtime, so it runs on a developer's PC, unlocked, and not in the pipeline. The runtime is
+  [OpenXR-Simulator](https://github.com/elliotttate/OpenXR-Simulator) (its x86 build, for this start alone;
+  `-Simulator` or `MW4VR_SIMULATOR` says where it is), SteamVR without a headset (`-Runtime steamvr-null`: the
+  cross-check before a release) or the headset (`-Runtime active`). Only the simulator gives pictures as the headset
+  shows them, the HUD's layers included (`-Snaps`). Without `MW4VR_E2E` the test mode
+  does nothing.
 
 The pipeline is described in [PIPELINE.md](PIPELINE.md).
