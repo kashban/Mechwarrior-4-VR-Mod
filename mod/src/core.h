@@ -1684,41 +1684,35 @@ static inline uint32_t mcSoundAt(uint32_t from, double ms, uint32_t perSec, uint
 // The place of a key's value in an ini file's text: its line begins with "key=" (blanks around the key are the
 // file's own business). false: there is no such line
 static inline bool mcIniFind(const std::string &text, const std::string &key, size_t *from, size_t *to) {
-    size_t at = 0;
-    while (at < text.size()) {
-        size_t end = text.find('\n', at);
-        if (end == std::string::npos) end = text.size();
-        size_t a = at;
-        while (a < end && (text[a] == ' ' || text[a] == '\t')) ++a;
-        if (text.compare(a, key.size(), key) == 0) {
-            size_t b = a + key.size();
-            while (b < end && (text[b] == ' ' || text[b] == '\t')) ++b;
-            if (b < end && text[b] == '=') {
-                ++b;
-                while (b < end && (text[b] == ' ' || text[b] == '\t')) ++b;
-                size_t e = end;
-                while (e > b && (text[e - 1] == '\r' || text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
-                *from = b, *to = e;
+    for (size_t at = 0;;) {
+        const size_t end = text.find('\n', at);
+        const std::string line = text.substr(at, end == std::string::npos ? end : end - at);
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos) { // (so there is something in the line, and a value may be missing only behind it)
+            const size_t a = line.find_first_not_of(" \t");
+            if (line.compare(a, key.size(), key) == 0 && line.find_first_not_of(" \t", a + key.size()) == eq) {
+                const size_t first = line.find_first_not_of(" \t\r", eq + 1), last = line.find_last_not_of(" \t\r");
+                *from = at + (first == std::string::npos ? eq + 1 : first);
+                *to = at + last + 1;
                 return true;
             }
         }
+        if (end == std::string::npos) return false;
         at = end + 1;
     }
-    return false;
 }
 // The settings of `list` ("key=value key=value") put into the text. from: each one's value is the one it has in that
 // text, not the list's. false: a key is missing in one of them (the text is then as it was)
 static inline bool mcIniApply(std::string &text, const char *list, const std::string *from = nullptr) {
     std::string out = text;
     const std::string l = list;
-    size_t at = 0;
-    while (at < l.size()) {
-        size_t end = l.find(' ', at);
-        if (end == std::string::npos) end = l.size();
-        const size_t eq = l.find('=', at);
-        if (eq == std::string::npos || eq >= end) return false;
-        const std::string key = l.substr(at, eq - at);
-        std::string value = l.substr(eq + 1, end - eq - 1);
+    for (size_t at = 0; at < l.size();) {
+        const size_t end = l.find(' ', at);
+        const std::string item = l.substr(at, end == std::string::npos ? end : end - at);
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) return false;
+        const std::string key = item.substr(0, eq);
+        std::string value = item.substr(eq + 1);
         size_t a, b;
         if (from) {
             if (!mcIniFind(*from, key, &a, &b)) return false;
@@ -1726,7 +1720,7 @@ static inline bool mcIniApply(std::string &text, const char *list, const std::st
         }
         if (!mcIniFind(out, key, &a, &b)) return false;
         out.replace(a, b - a, value);
-        at = end + 1;
+        at += item.size() + 1;
     }
     text = out;
     return true;

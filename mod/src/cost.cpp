@@ -3,7 +3,7 @@
 // ends it early). mw4hook reads most of mw4hook.ini again when the file is saved; the run writes one change after
 // another into it, each between two stretches with the player's own settings, and compares the frames' lengths:
 //   own - change 1 - own - change 2 - own - ...
-// so that a battle that grows heavier meanwhile counts for neither side. The table goes into mw4vr.log ("cost:").
+// so that a battle that grows heavier meanwhile counts for neither side. Each result goes into mw4vr.log ("cost:").
 // The mech should stand still. Afterwards every setting has the value it had. The values from before lie beside the
 // file as mw4hook.ini.measuring while the run is on: a game that ends in the middle of it is put right at the next
 // start (costRepair).
@@ -11,25 +11,26 @@
 #include "mod.h"
 
 // (a change that is the player's own setting already is left out)
+// (what matters most comes first: a battle may end before the run does)
 static const char *const g_costTry[] = {
+    // all of it together: what is left is what only fewer pixels can make faster
+    "ssgi=0 ssao=0 clutter=0 sun_shadows=0 spot_shadows=0 water_reflection=0 water_sim=0 bloom=0",
+    "water_reflection=0",
+    "water_reflection_scale=0.5",
     "ssgi=1",
     "ssgi=0",
-    "ssgi=1 ssgi_radius=4",
     "ssao=0",
     "clutter=0",
     "clutter_density=0.5",
+    "spot_shadows=0",
+    "bloom=0",
+    "water_sim=0",
+    "terrain_rtin_density=40",
     "clutter_distance=0.5",
     "clutter_shadows=0",
     "sun_shadows=0",
     "sun_shadows=1",
-    "spot_shadows=0",
-    "water_reflection=0",
-    "water_reflection_scale=0.5",
-    "water_sim=0",
-    "terrain_rtin_density=40",
-    "bloom=0",
-    // all of it together: what is left is what only fewer pixels can make faster
-    "ssgi=0 ssao=0 clutter=0 sun_shadows=0 spot_shadows=0 water_reflection=0 water_sim=0 bloom=0",
+    "ssgi=1 ssgi_radius=4",
 };
 enum { COST_TRIES = sizeof g_costTry / sizeof g_costTry[0] };
 static const double COST_SETTLE = 2.0, COST_TAKE = 4.0; // seconds after a change that do not count; that do
@@ -99,14 +100,16 @@ void costRepair() {
              GetLastError());
 }
 
-static void costTable() {
-    for (size_t i = 0; 2 * i + 2 < g_costMean.size(); ++i) {
-        const float own = (g_costMean[2 * i] + g_costMean[2 * i + 2]) / 2, with = g_costMean[2 * i + 1];
-        if (!(own > 0) || !(with > 0)) continue;
-        logf("cost: %+6.2f ms (%5.2f -> %5.2f, %5.1f -> %5.1f fps; own settings before / after %5.2f / %5.2f)  %s",
-             with - own, own, with, 1000 / own, 1000 / with, g_costMean[2 * i], g_costMean[2 * i + 2],
-             g_costTry[g_costList[i]]);
-    }
+// the change whose two stretches with the player's settings are both in: its line
+static void costTell() {
+    const size_t n = g_costMean.size();
+    if (n < 3 || n % 2 == 0) return;
+    const float before = g_costMean[n - 3], with = g_costMean[n - 2], after = g_costMean[n - 1];
+    const float own = (before + after) / 2;
+    if (!(own > 0) || !(with > 0)) return;
+    logf("cost: %+6.2f ms (%5.2f -> %5.2f, %5.1f -> %5.1f fps; own settings before / after %5.2f / %5.2f%s)  %s",
+         with - own, own, with, 1000 / own, 1000 / with, before, after,
+         fabsf(before - after) > own * 0.1f ? ", UNSTEADY" : "", g_costTry[g_costList[n / 2 - 1]]);
 }
 
 void costStop(const char *why) {
@@ -117,7 +120,6 @@ void costStop(const char *why) {
     logf("cost: %s, frame %u - %s", why, g_frame,
          back ? "mw4hook.ini's settings are as they were"
               : "mw4hook.ini could NOT be put back: the settings from before are in mw4hook.ini.measuring");
-    costTable();
 }
 
 static void costBegin() {
@@ -136,6 +138,7 @@ static void costBegin() {
         else
             g_costList.push_back(i);
     }
+    recExitHook(); // (the game may end in the middle of it)
     g_costOn = true, g_costAt = 0, g_costT = 0;
     g_costMs.clear(), g_costMean.clear();
     logf("cost: frame %u: the measuring run begins, %u changes, about %.0f s", g_frame, (unsigned)g_costList.size(),
@@ -154,7 +157,7 @@ static bool costNext() {
         mcIniApply(t, what);
         wchar_t note[128];
         swprintf(note, 128, L"Measuring %u of %u: %hs", (unsigned)(g_costAt / 2 + 1), (unsigned)g_costList.size(),
-                 g_costAt / 2 + 1 == g_costList.size() ? "all of it off" : what);
+                 strlen(what) > 40 ? "all of it off" : what);
         noteShow(note, 1); // (gone before the frames count)
     }
     return costWrite(costIni(), t);
@@ -194,6 +197,7 @@ void costFrame(bool battle, bool paused) {
     if (g_costT > COST_SETTLE && ms > 0 && ms < 250) g_costMs.push_back((float)ms);
     if (g_costT < COST_SETTLE + COST_TAKE) return;
     g_costMean.push_back(mcMiddleMean(g_costMs));
+    costTell(); // (at once: the game may end before the run does)
     if (g_costAt == 2 * g_costList.size()) {
         costStop("the measuring run is done");
         noteShow(L"Measuring done - your settings are back", 5);

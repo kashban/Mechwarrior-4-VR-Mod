@@ -1289,7 +1289,7 @@ static DWORD WINAPI recThreadMain(void *) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// the game ends while a video runs
+// the game ends while a video (or a measuring run, cost.cpp) runs
 //
 // A video's file is whole only once its writer has finished it. So the first video puts a jump at the beginning of
 // ntdll's RtlExitUserProcess - where ExitProcess goes, before it stops the other threads: there the video is ended
@@ -1301,6 +1301,7 @@ static PFN_ExitUserProcess g_recExitReal;
 
 // (the call below goes into the middle of ntdll's function, behind our jump: not a place control flow guard knows)
 __declspec(guard(nocf)) static void NTAPI recOnExit(LONG code) {
+    costStop("the game ends");
     for (int i = 0; i < 150 && g_recState.load() == REC_STARTING; ++i) Sleep(20); // (its file is being opened)
     int running = REC_RUNNING;
     if (g_recState.compare_exchange_strong(running, REC_STOPPING)) {
@@ -1311,7 +1312,7 @@ __declspec(guard(nocf)) static void NTAPI recOnExit(LONG code) {
     g_recExitReal(code);
 }
 
-static void recExitHook() {
+void recExitHook() {
     static bool tried;
     if (tried) return;
     tried = true;

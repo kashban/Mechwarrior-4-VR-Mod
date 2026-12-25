@@ -3553,11 +3553,15 @@ static void testIniSet() {
     CHECK(!mcIniFind(t, "las", &a, &b) && !mcIniFind(t, "radius", &a, &b) && !mcIniFind("", "x", &a, &b));
     CHECK(!mcIniFind("x", "x", &a, &b) && !mcIniFind("x \ny=1", "x", &a, &b) && a == 99 && b == 99);
     CHECK(mcIniFind("\tx\t=\t5\t", "x", &a, &b) && a == 5 && b == 6);
+    CHECK(mcIniFind("a\n \n\nx=  \r\ny=1", "x", &a, &b) && a == 7 && b == 7);
+    CHECK(mcIniFind("xx=2\nx x=3\nx=4 5", "x", &a, &b) && a == 13 && b == 16);
     std::string n = t;
     CHECK(mcIniApply(n, "ssgi=0 ssgi_radius=4"));
     CHECK(n == "; ssgi=9 is a note\r\n[d3d11]\r\nssgi_radius=4\r\n ssgi = 0 \r\nempty=\nlast=3");
     CHECK(mcIniApply(n, "ssgi=7 ssgi_radius=7", &t) && n == t);
     CHECK(mcIniApply(n, "empty=5 last=") && n.substr(n.size() - 13) == "empty=5\nlast=");
+    n = t;
+    CHECK(mcIniApply(n, "last=1 empty=2 ssgi=3") && n.substr(n.size() - 26) == " ssgi = 3 \r\nempty=2\nlast=1");
     n = t;
     CHECK(!mcIniApply(n, "last=4 none=1") && n == t);
     CHECK(!mcIniApply(n, "last=4 none") && n == t);
