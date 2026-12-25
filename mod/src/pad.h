@@ -10,6 +10,9 @@ short padGameKey(int vk); // 0x8000 while the controllers hold this key of the g
 // a test plan's key (a virtual key; -1, -2: the left, right mouse button), by the way the controllers' keys go; false: that
 // way is not there
 bool padPress(int vk, bool down);
+// a menu's pointer where the controllers move it (parts of the game's picture); false: it is the system's cursor
+bool padPointer(float *x, float *y);
+bool padPoint(float x, float y); // ... put there by a test plan; false: the controllers do not have it
 unsigned padMouseDown(); // the mouse buttons the controllers hold (bits 0..2: left, right, middle)
 struct HelpText;
 std::vector<HelpText> padHelp(int page); // page 0 or 1 of what tells what the controllers do (help.cpp shows it)

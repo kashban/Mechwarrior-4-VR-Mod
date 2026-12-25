@@ -625,6 +625,7 @@ static int behindImports(HMODULE m) {
 // five times a mission at most. Not before the headset got the eyes' pictures for 30 frames on end behind the game's
 // window: at a mission's end the game takes the front itself for its menu, with the last pictures just gone. Taken
 // from it there the menu's cursor could not be moved any more.
+// With [vr] menus_in_eyes there is VR all the time: the window is put in front at once, whenever the game's is.
 static void vrWindowFront(HWND w) {
     static int want = -1, tries, steady;
     static DWORD last;
@@ -635,7 +636,7 @@ static void vrWindowFront(HWND w) {
     if (ago > 60) tries = 0;
     steady = ago <= 1 && GetForegroundWindow() == w ? steady + 1 : 0;
     const DWORD now = GetTickCount();
-    if (steady < 30 || tries >= 5 || now - last < 1000) return;
+    if (vrMenusInEyes() ? !steady || now - last < 200 : steady < 30 || tries >= 5 || now - last < 1000) return;
     HWND v = FindWindowW(L"OpenXR Simulator", nullptr);
     if (!v || !IsWindowVisible(v)) return;
     last = now, ++tries;

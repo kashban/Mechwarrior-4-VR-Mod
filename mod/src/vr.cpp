@@ -915,6 +915,7 @@ static void vrLocate(XrTime when) {
     g_vrFovOk = true;
 }
 
+static XrPosef vrMenuRef();
 // the head's place alone, between the eyes, from the seat's reference (where a menu's screen stands before)
 static void vrMenuHead(XrTime when) {
     XrView v[2];
@@ -922,8 +923,7 @@ static void vrMenuHead(XrTime when) {
     const XrVector3f &a = v[0].pose.position, &b = v[1].pose.position;
     const float apart = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z);
     if (!(apart > 1e-4f)) return; // (both eyes in one point: the runtime tells no place)
-    XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}};
-    if (g_vr.haveRef) ref = g_vr.ref;
+    const XrPosef ref = vrMenuRef();
     const XrVector3f d = qrot(qconj(ref.orientation), XrVector3f{(a.x + b.x) * 0.5f - ref.position.x,
                                                                  (a.y + b.y) * 0.5f - ref.position.y,
                                                                  (a.z + b.z) * 0.5f - ref.position.z});
@@ -3581,6 +3581,52 @@ static void hostRenewRead() {
     s_hostRenew = (int)GetPrivateProfileIntW(L"vr", L"host_renew", 0, (g_dir + L"mw4vr.ini").c_str());
 }
 
+// [vr] menus_in_eyes=1 (0 as the mod comes): a headset on its own (WinlatorXR) switches to VR with the first eyes'
+// pictures it gets, and a menu was a screen for the runtime to show: flat, with VR coming on at each mission's start,
+// where for a second or two the desktop stood there split in two. With it a menu, a film, the loading and the dark
+// before a battle are drawn into the eyes' pictures as well (needs [vr] layers_in_eyes), about them it is black.
+bool vrMenusInEyes() {
+    static int on = -1;
+    if (on < 0) {
+        const std::wstring ini = g_dir + L"mw4vr.ini";
+        on = GetPrivateProfileIntW(L"vr", L"menus_in_eyes", 0, ini.c_str()) != 0 &&
+             GetPrivateProfileIntW(L"vr", L"layers_in_eyes", 0, ini.c_str()) != 0;
+    }
+    return on && !s_turnOn && g_vr.tracking;
+}
+static XrView s_menuView[2];
+static unsigned s_menuViewFrame = ~0u;
+// where the menus' screens stand: ahead of where the head looked, level, when the menus began (after each battle anew)
+static XrPosef s_menuRef;
+static bool s_menuRefOk;
+static XrTime s_menuSpaceAt; // the runtime's last recentring that is followed
+static void vrMenuView(XrTime when) {
+    XrView v[2];
+    if (!vrViewsAt(when, v)) return;
+    const XrVector3f &a = v[0].pose.position, &b = v[1].pose.position;
+    const float apart = (b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z);
+    if (!(apart > 1e-4f) || !(v[0].fov.angleRight > v[0].fov.angleLeft)) return; // (the runtime tells no place yet)
+    if (g_vr.spaceChange && when >= g_vr.spaceChangeAt && s_menuSpaceAt != g_vr.spaceChangeAt)
+        s_menuSpaceAt = g_vr.spaceChangeAt, s_menuRefOk = false;
+    if (!s_menuRefOk) {
+        const XrVector3f f = qrot(v[0].pose.orientation, XrVector3f{0, 0, -1});
+        const float yaw = atan2f(-f.x, -f.z);
+        s_menuRef.orientation = {0, sinf(yaw / 2), 0, cosf(yaw / 2)};
+        s_menuRef.position = {(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
+        s_menuRefOk = true;
+    }
+    for (int e = 0; e < 2; ++e) {
+        s_menuView[e] = v[e];
+        if (!g_vrFovOk) g_vr.rawFov[e] = v[e].fov; // (vrApiEyeSize goes by it)
+    }
+    s_menuViewFrame = g_frame;
+}
+// the seat's reference, or the menus' own
+static XrPosef vrMenuRef() {
+    if (s_menuRefOk) return s_menuRef;
+    return g_vr.haveRef ? g_vr.ref : XrPosef{{0, 0, 0, 1}, {0, 0, 0}};
+}
+
 int vrApiBegin(MW4Eye *eyes, bool camera) {
     {
         static DWORD lastIni; // the settings are read again now and then, as on the mod's own way
@@ -3642,6 +3688,7 @@ int vrApiBegin(MW4Eye *eyes, bool camera) {
     if (g_apiWanted && camera) vrLocate(shown);
     // A menu's frame: where the head is, and no more, for the menus in depth - what lies behind their screen is
     // seen from there. (Not vrLocate: it would take the seat's reference from a pose told in a menu.)
+    if (g_apiWanted && vrMenusInEyes()) vrMenuView(shown);
     if (g_apiWanted && !camera && g_labOn) vrMenuHead(shown);
     // [vr] tracking=0: the fixed screen. The eyes stay where the seat's reference is, eye_offset_m to each side
     // (game metres); the head moves nothing.
@@ -3834,8 +3881,7 @@ static void vrApiQuad(XrCompositionLayerQuad &q, const ApiScreen &s, float dist,
     q.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     q.subImage.swapchain = s.sc;
     q.subImage.imageRect.extent = {(int32_t)s.w, (int32_t)s.h};
-    XrPosef ref = {{0, 0, 0, 1}, {0, 0, 0}};
-    if (g_vr.haveRef) ref = g_vr.ref;
+    const XrPosef ref = vrMenuRef();
     const XrVector3f ahead = qrot(ref.orientation, XrVector3f{0, 0, -dist});
     q.pose.orientation = ref.orientation;
     q.pose.position = {ref.position.x + ahead.x, ref.position.y + ahead.y, ref.position.z + ahead.z};
@@ -4405,6 +4451,68 @@ void vrApiBetween(ID3D11DeviceContext *ctx) {
 // the layers of the frame that ended last (they live in vrApiEnd's own storage)
 static const XrCompositionLayerBaseHeader *g_apiLayers[VR_LAYERS];
 static uint32_t g_apiLayerN;
+// [vr] menus_in_eyes: this frame's screens (none: black) drawn into the eyes' images, and the layer that shows them
+// told in their place. false: the layers stay as they are.
+static bool vrMenuEyes(ID3D11DeviceContext *ctx, const XrCompositionLayerBaseHeader **layers, uint32_t *nl) {
+    if (s_menuViewFrame == ~0u || g_frame - s_menuViewFrame > 60) return false;
+    g_vrEyesFrame = g_frame; // (main.cpp puts the runtime's window in front by it)
+    // Not before that window is in front: the picture split for the two eyes stood on the flat screen else.
+    static HWND front;
+    static DWORD since;
+    if (!since) {
+        if (!front || !IsWindow(front)) front = FindWindowW(L"OpenXR Simulator", nullptr);
+        static DWORD asked;
+        if (!asked) asked = GetTickCount() | 1;
+        const bool there = !front || GetForegroundWindow() == front;
+        if (!there && GetTickCount() - asked < 3000) return false;
+        since = GetTickCount() | 1;
+        logf("vr: frame %u: [vr] menus_in_eyes - menus and loading are handed over as the eyes' pictures (%s)", g_frame,
+             !front  ? "no window of the runtime's"
+             : there ? "its window is in front"
+                     : "its window did NOT come to the front");
+    }
+    if (!vrApiEyeSize()) return false;
+    for (int e = 0; e < 2; ++e) {
+        XrSwapchainImageAcquireInfo ai = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        uint32_t idx = 0;
+        if (XR_FAILED(vrAcquire(g_vr.sc[e], &ai, &idx))) {
+            vrApiRelease();
+            return false;
+        }
+        g_apiHeld[e] = true;
+        XrSwapchainImageWaitInfo wi = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        wi.timeout = XR_INFINITE_DURATION;
+        if (XR_FAILED(vrWaitImage(g_vr.sc[e], &wi))) {
+            vrApiRelease();
+            return false;
+        }
+        g_apiTex[e] = g_vr.img[e][idx].texture;
+    }
+    static XrCompositionLayerProjectionView pv[2];
+    static XrCompositionLayerProjection proj;
+    proj = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    UINT useW = g_vr.eyeW, useH = g_vr.eyeH;
+    insetUsed(&useW, &useH);
+    for (int e = 0; e < 2; ++e) {
+        pv[e] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+        pv[e].pose = s_menuView[e].pose;
+        pv[e].fov = s_menuView[e].fov;
+        pv[e].subImage.swapchain = g_vr.sc[e];
+        pv[e].subImage.imageRect.extent = {(int32_t)useW, (int32_t)useH};
+    }
+    proj.space = g_vr.space;
+    proj.viewCount = 2;
+    proj.views = pv;
+    const bool ok = recCompose(ctx, layers, *nl, &proj, g_apiTex, true);
+    vrApiRelease();
+    if (!ok) return false;
+    if (s_hostRenew > 0 && GetTickCount() - s_hostAt > (DWORD)s_hostRenew * 1000) hostRenew("host_renew");
+    for (XrCompositionLayerProjectionView &v : pv) hostTrim(v);
+    layers[0] = (const XrCompositionLayerBaseHeader *)&proj;
+    *nl = 1;
+    return true;
+}
+
 void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     // ([vr] world_turn: from here to the layers told this thread holds the lock - the other images are filled, swap
     // chains made anew)
@@ -4580,6 +4688,10 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
     }
     if (merge) vrApiRelease();
     if (rec) recFrame(ctx, layers, nl); // what the headset is about to show, into the video
+    if (drawn && !end.dark)
+        s_menuRefOk = false; // (the next menu stands where the pilot looks then)
+    else if (vrMenusInEyes())
+        vrMenuEyes(ctx, layers, &nl);
     if (s_turnOn) {
         // The thread hands them over, from its next frame on, and carries the eyes' pictures on between the game's
         // frames: from the mech's seat, and with [vr] world_outside from outside too (turnPublish).

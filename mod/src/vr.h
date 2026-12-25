@@ -127,6 +127,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye);
 // after buildK: the pose this frame is rendered with, for its layer at the next Present
 void vrAfterBuildK();
 
+bool vrMenusInEyes();          // [vr] menus_in_eyes: menus, films and loading are handed over as the eyes' pictures too
 extern unsigned g_vrEyesFrame; // the last frame the headset got the eyes' pictures of (mw4hook's interface)
 
 void vrIniAgain(); // mw4vr.ini was written by the mod: read again with the next frame

@@ -478,6 +478,19 @@ bool padPress(int vk, bool down) {
     return true;
 }
 
+static DWORD g_pointAt; // when the renderer was last told a menu's pointer
+bool padPointer(float *x, float *y) {
+    if (!s.ready || !s.host || !g_menuMode || !g_pointAt || GetTickCount() - g_pointAt > 2000) return false;
+    *x = s.px, *y = s.py;
+    return true;
+}
+bool padPoint(float x, float y) {
+    float was[2];
+    if (!padPointer(&was[0], &was[1])) return false;
+    s.px = fminf(fmaxf(x, 0.0f), 0.999f), s.py = fminf(fmaxf(y, 0.0f), 0.999f);
+    return true;
+}
+
 void padRead() {
     if (s.ready) readFeel();
 }
@@ -721,7 +734,8 @@ void padFrame() {
         setAnalog(B_RLEFT, -rs.x);
         setAnalog(B_RRIGHT, rs.x);
     }
-    if (s.host) hostTell(mx, my, g_menuMode);
+    if (s.host)
+        hostTell(mx, my, g_menuMode), g_pointAt = g_menuMode ? GetTickCount() : 0;
     else if (s.feed) s.feed(mx, my, s.mouseDown, 7);
 }
 

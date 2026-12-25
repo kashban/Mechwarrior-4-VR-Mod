@@ -90,7 +90,9 @@ same graphics chip, so most of these switches spend less of either: the eyes dra
 (`inset`), the frame handed to the chip in pieces (`gpu_split`), a clock that does not call the system
 (`fast_clock`), quality steps of its own (`steps=quest`, `PERFORMANCE.md`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
 picture over between two of the game's while the mech turns, the world turned on by half a step; `host_renew` works
-round a runtime that loses one of its images now and then. The headset's controllers are the game's keys, mouse and
+round a runtime that loses one of its images now and then. `menus_in_eyes` draws menus, films and
+the loading into the eyes' pictures as well: the headset is in VR from the main menu on, not switched to it at each
+mission's start. The headset's controllers are the game's keys, mouse and
 joystick (`pad.cpp`); what each button does is told by a page of its own in place of the keys' (`padHelp`, made from
 the settings in force; X and Y held).
 

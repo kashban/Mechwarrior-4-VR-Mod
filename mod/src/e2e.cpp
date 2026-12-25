@@ -85,6 +85,10 @@ static void e2eSend(const E2eKey &k, bool down) {
         logf("e2e: %s %s at %.2f s, as the controllers' keys go", k.name, down ? "down" : "up", e2eTime());
         return;
     }
+    if (k.vk == -3 && padPoint(k.mx, k.my)) {
+        if (down) logf("e2e: the pointer to %.3f, %.3f of the picture, as the controllers move it", k.mx, k.my);
+        return;
+    }
     // only into the game: with another program's window in front the key would be typed there
     DWORD pid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &pid);

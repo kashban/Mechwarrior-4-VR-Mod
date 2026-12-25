@@ -1816,7 +1816,11 @@ static void labPointer(ID3D11DeviceContext *c) {
     HWND w = *(HWND *)GM_HWND;
     RECT r;
     POINT p;
-    if (!w || !GetClientRect(w, &r) || r.right < 16 || r.bottom < 16 || !GetCursorPos(&p) || !ScreenToClient(w, &p))
+    if (!w || !GetClientRect(w, &r) || r.right < 16 || r.bottom < 16) return;
+    float px, py; // (the headset's controllers move it through the renderer: the system's cursor stands still then)
+    if (padPointer(&px, &py))
+        p = {(LONG)(px * (float)r.right), (LONG)(py * (float)r.bottom)};
+    else if (!GetCursorPos(&p) || !ScreenToClient(w, &p))
         return;
     // (the picture in the window: as large as fits, in its middle)
     const float s = min((float)r.right / (float)g_layW, (float)r.bottom / (float)g_layH);
