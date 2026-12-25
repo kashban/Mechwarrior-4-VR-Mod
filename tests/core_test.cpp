@@ -3541,6 +3541,41 @@ static void testSoundAt() {
     CHECK(mcSoundAt(5, 1, 1000, 0, 4, false, &e) == 0 && !e);
 }
 
+static void testIniSet() {
+    g_test = "iniSet";
+    size_t a = 99, b = 99;
+    const std::string t = "; ssgi=9 is a note\r\n[d3d11]\r\nssgi_radius=12.0\r\n ssgi = 1 \r\nempty=\nlast=3";
+    CHECK(mcIniFind(t, "ssgi", &a, &b) && t.substr(a, b - a) == "1");
+    CHECK(mcIniFind(t, "ssgi_radius", &a, &b) && t.substr(a, b - a) == "12.0");
+    CHECK(mcIniFind(t, "empty", &a, &b) && a == b);
+    CHECK(mcIniFind(t, "last", &a, &b) && t.substr(a, b - a) == "3" && b == t.size());
+    a = b = 99;
+    CHECK(!mcIniFind(t, "las", &a, &b) && !mcIniFind(t, "radius", &a, &b) && !mcIniFind("", "x", &a, &b));
+    CHECK(!mcIniFind("x", "x", &a, &b) && !mcIniFind("x \ny=1", "x", &a, &b) && a == 99 && b == 99);
+    CHECK(mcIniFind("\tx\t=\t5\t", "x", &a, &b) && a == 5 && b == 6);
+    std::string n = t;
+    CHECK(mcIniApply(n, "ssgi=0 ssgi_radius=4"));
+    CHECK(n == "; ssgi=9 is a note\r\n[d3d11]\r\nssgi_radius=4\r\n ssgi = 0 \r\nempty=\nlast=3");
+    CHECK(mcIniApply(n, "ssgi=7 ssgi_radius=7", &t) && n == t);
+    CHECK(mcIniApply(n, "empty=5 last=") && n.substr(n.size() - 13) == "empty=5\nlast=");
+    n = t;
+    CHECK(!mcIniApply(n, "last=4 none=1") && n == t);
+    CHECK(!mcIniApply(n, "last=4 none") && n == t);
+    CHECK(!mcIniApply(n, "last last=4") && n == t);
+    const std::string other = "last=8";
+    CHECK(!mcIniApply(n, "last=4 ssgi=0", &other) && n == t);
+    CHECK(mcIniApply(n, "") && n == t);
+}
+
+static void testMiddleMean() {
+    g_test = "middleMean";
+    CHECK(mcMiddleMean({}) == 0);
+    NEAR(mcMiddleMean({5}), 5);
+    NEAR(mcMiddleMean({9, 1, 2}), 4);
+    NEAR(mcMiddleMean({200, 10, 11, 12, 13, 14, 15, 16, 17, 1}), 13.5f);                // one off each end
+    NEAR(mcMiddleMean({200, 10, 11, 12, 13, 14, 15, 16, 1}), 292.0f / 9);              // nine: none
+}
+
 int main() {
 #ifdef __MSVC_RUNTIME_CHECKS
     _RTC_SetErrorFunc(rtcStop);
@@ -3564,6 +3599,7 @@ int main() {
     testOrigOf();
     testPaceEdges(), testQuatFromMAll(), testTurnEdges(), testListEdges();
     testSoundAt();
+    testIniSet(), testMiddleMean();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -14,6 +14,7 @@
 #include "mech.h"
 #include "note.h"
 #include "help.h"
+#include "cost.h"
 #include "hud.h"
 #include "shot.h"
 #include "e2e.h"

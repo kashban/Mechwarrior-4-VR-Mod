@@ -1,9 +1,12 @@
 // MW4VR's arithmetic without Windows, Direct3D or the game: plain functions of numbers, so that
 // tests/core_test.cpp can test them outside the game (tests/mutate.py plants errors into this file).
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <vector>
 
 // ---- 3x4 matrices (rows: axis x, y, z; the fourth column the translation) ----
 static const float MC_STEP_MAX = 0.03125f; // a step of the cockpit against the camera: under 3 cm, 0.03 rad a frame
@@ -1675,4 +1678,65 @@ static inline uint32_t mcSoundAt(uint32_t from, double ms, uint32_t perSec, uint
     }
     const uint32_t p = (uint32_t)fmod(at, size);
     return p - p % align;
+}
+
+// ---- what a setting costs (cost.cpp: the measuring run) ----
+// The place of a key's value in an ini file's text: its line begins with "key=" (blanks around the key are the
+// file's own business). false: there is no such line
+static inline bool mcIniFind(const std::string &text, const std::string &key, size_t *from, size_t *to) {
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        size_t a = at;
+        while (a < end && (text[a] == ' ' || text[a] == '\t')) ++a;
+        if (text.compare(a, key.size(), key) == 0) {
+            size_t b = a + key.size();
+            while (b < end && (text[b] == ' ' || text[b] == '\t')) ++b;
+            if (b < end && text[b] == '=') {
+                ++b;
+                while (b < end && (text[b] == ' ' || text[b] == '\t')) ++b;
+                size_t e = end;
+                while (e > b && (text[e - 1] == '\r' || text[e - 1] == ' ' || text[e - 1] == '\t')) --e;
+                *from = b, *to = e;
+                return true;
+            }
+        }
+        at = end + 1;
+    }
+    return false;
+}
+// The settings of `list` ("key=value key=value") put into the text. from: each one's value is the one it has in that
+// text, not the list's. false: a key is missing in one of them (the text is then as it was)
+static inline bool mcIniApply(std::string &text, const char *list, const std::string *from = nullptr) {
+    std::string out = text;
+    const std::string l = list;
+    size_t at = 0;
+    while (at < l.size()) {
+        size_t end = l.find(' ', at);
+        if (end == std::string::npos) end = l.size();
+        const size_t eq = l.find('=', at);
+        if (eq == std::string::npos || eq >= end) return false;
+        const std::string key = l.substr(at, eq - at);
+        std::string value = l.substr(eq + 1, end - eq - 1);
+        size_t a, b;
+        if (from) {
+            if (!mcIniFind(*from, key, &a, &b)) return false;
+            value = from->substr(a, b - a);
+        }
+        if (!mcIniFind(out, key, &a, &b)) return false;
+        out.replace(a, b - a, value);
+        at = end + 1;
+    }
+    text = out;
+    return true;
+}
+// The mean of the middle four fifths: a single jerk (a file read, a mech that falls) does not count. 0: no values
+static inline float mcMiddleMean(std::vector<float> v) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    const size_t cut = v.size() / 10;
+    double sum = 0;
+    for (size_t i = cut; i < v.size() - cut; ++i) sum += v[i];
+    return (float)(sum / (double)(v.size() - 2 * cut));
 }

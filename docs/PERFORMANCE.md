@@ -310,6 +310,14 @@ Not measured: a video at `render_height=3840`, and one on a graphics card that i
 
 ## Measuring
 
+What the renderer's settings cost on a computer: `Ctrl+Alt+F5` in a battle, the mech standing still. For about three
+and a half minutes the mod (`mod/src/cost.cpp`) writes one change after another into `mw4hook.ini` - which mw4hook
+reads again while it runs -, each between two stretches with the player's own settings, and compares the frames'
+lengths. The table is in `mw4vr.log` (`cost:`); the settings are as they were afterwards. The key again ends it early.
+Below the frame rate's own limit (`fps_limit`, a headset the game waits for) nothing can be seen to cost anything.
+
+Everything else is measured with the test runner:
+
 ```
 powershell -File tools\e2e\run.ps1 -Game <the game's folder> -Pilot <pilot> -Runtime active -Perf -Map 33 -Seconds 35 -Keys "8:W:25"
 ```

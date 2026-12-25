@@ -536,6 +536,7 @@ static void apiFrameEnd(const MW4FrameInfo *info) {
     memcpy(g_apiCamWas, g_apiCam, sizeof g_apiCamWas);
     g_apiHudNow = false;
     perfFrame(e2eTime());
+    costFrame(info->screen == MW4_BATTLE || info->screen == MW4_PAUSED, info->screen == MW4_PAUSED);
     if (g_labOn && g_imm) { // (the runtime writes a context's slots anew: the hooks for the menus in depth, kept up)
         hookContext(g_imm, false, true);
         hotpatchScan(g_imm);
