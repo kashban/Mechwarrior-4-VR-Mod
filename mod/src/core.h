@@ -1773,6 +1773,21 @@ static inline int mcQualityOf(const std::string &text) {
 // the step after q: Max, High, Medium, Low, the player's own if there are any, Max
 static inline int mcQualityNext(int q, bool own) { return (q + 1) % (own ? MC_QUALITIES + 1 : MC_QUALITIES); }
 
+// ---- the benchmark (cost.cpp): each step twice, there and back, so that a battle that grows heavier counts for none ----
+static const int MC_BENCH[] = {0, 1, 2, 3, 3, 2, 1, 0};
+enum { MC_BENCHES = sizeof MC_BENCH / sizeof MC_BENCH[0] };
+// The frames a second a step has to reach: half the headset's rate - the pictures between are the mod's or the
+// runtime's - and 15 per cent more, for a battle heavier than the one measured. Without a headset (0): 60
+static inline float mcBenchTarget(float hz) { return hz > 0 ? hz * 0.575f : 60; }
+// The first step that reaches the target. Where none does, the first that is as good as the fastest one, less 5 per
+// cent: with the processor as the limit all are equally fast, and a lower quality would be given away for nothing.
+static inline int mcBenchPick(const float *fps, float target) {
+    const float most = *std::max_element(fps, fps + MC_QUALITIES) * 0.95f;
+    int q = 0;
+    while (fps[q] < target && fps[q] < most) ++q;
+    return q;
+}
+
 // The mean of the middle four fifths: a single jerk (a file read, a mech that falls) does not count. 0: no values
 static inline float mcMiddleMean(std::vector<float> v) {
     if (v.empty()) return 0;

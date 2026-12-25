@@ -330,6 +330,13 @@ Styk - Reinforcement, the mech standing, from 21.3 ms a frame (47 a second) with
 | SSAO | on | on | off | off |
 | Ground clutter and trees | all | all | half as dense | off |
 
+The benchmark (`Ctrl+F7`, `mod/src/cost.cpp`) measures each step twice, Max to Low and back, 2 s to settle and 4 s
+taken each time, and sets the first one that reaches half the headset's rate and 15 per cent more (52 frames a second
+at 90 Hz; 60 without a headset). Where none does, it is the first that is within 5 per cent of the fastest: with the
+processor as the limit a lower quality would gain nothing. Behind another window the game runs slower, so the run waits
+until the game's is in front. `tools/setup/mw4vr_benchmark.ps1` starts the game for it: `MW4VR_BENCH=1` makes the mod
+begin by itself in the battle that `MW4HOOK_IA` starts, and the result is written to `mw4vr_bench.txt`.
+
 ## Measuring
 
 What the renderer's settings cost on a computer: `Ctrl+Shift+F8` in a battle, the mech standing still. For about three

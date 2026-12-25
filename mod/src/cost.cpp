@@ -7,6 +7,11 @@
 // The mech should stand still. Afterwards every setting has the value it had. The values from before lie beside the
 // file as mw4hook.ini.measuring while the run is on: a game that ends in the middle of it is put right at the next
 // start (costRepair).
+//
+// Ctrl+F7 begins the benchmark, the same kind of run for the quality's steps (core.h, MC_BENCH): each one twice, and
+// the first that reaches the frames a second wanted (mcBenchTarget) is set and stays. It begins by itself, once, in a
+// game started with the environment variable MW4VR_BENCH=1 (tools/setup/mw4vr_benchmark.ps1), which waits for what it
+// found in mw4vr_bench.txt.
 
 #include "mod.h"
 
@@ -36,6 +41,7 @@ enum { COST_TRIES = sizeof g_costTry / sizeof g_costTry[0] };
 static const double COST_SETTLE = 2.0, COST_TAKE = 4.0; // seconds after a change that do not count; that do
 
 static bool g_costOn;
+static bool g_benchOn;                // the run is the benchmark
 static std::string g_costOwn;         // mw4hook.ini as the run found it
 static std::vector<int> g_costList;   // the changes to be tried
 static size_t g_costAt;               // the stretch: even ones have the player's settings
@@ -78,6 +84,15 @@ bool hookIniWrite(const std::wstring &path, const std::string &text) {
     return false;
 }
 
+// a game started for the benchmark alone
+static bool benchAsked() {
+    static const bool asked = [] {
+        wchar_t t[8];
+        return GetEnvironmentVariableW(L"MW4VR_BENCH", t, 8) == 1 && t[0] == L'1';
+    }();
+    return asked;
+}
+
 // every setting a run touches gets its value from `own`; what else was changed in the file stays
 static bool costPutBack(const std::string &own) {
     std::string now;
@@ -88,7 +103,8 @@ static bool costPutBack(const std::string &own) {
 }
 
 void costRepair() {
-    logf("cost: Ctrl+Shift+F8 in a battle measures what the renderer's settings cost");
+    logf("cost: Ctrl+F7 in a battle finds the best quality for this computer; Ctrl+Shift+F8 measures what the "
+         "renderer's settings cost");
     std::string own;
     if (!hookIniRead(costKept(), &own)) return;
     if (costPutBack(own)) {
@@ -112,9 +128,21 @@ static void costTell() {
          fabsf(before - after) > own * 0.1f ? ", UNSTEADY" : "", g_costTry[g_costList[n / 2 - 1]]);
 }
 
+// the benchmark's result for the script that started the game, once
+static void benchTell(const char *fmt, const char *what) {
+    static bool told;
+    if (!benchAsked() || told) return;
+    told = true;
+    char line[512];
+    snprintf(line, sizeof line, fmt, what);
+    hookIniWrite(g_dir + L"mw4vr_bench.txt", std::string(line) + "\r\n");
+}
+
 void costStop(const char *why) {
     if (!g_costOn) return;
     g_costOn = false;
+    if (g_benchOn) benchTell("failed=%s", why); // (a benchmark that is done has told already)
+    g_benchOn = false;
     const bool back = costPutBack(g_costOwn);
     if (back) DeleteFileW(costKept().c_str());
     logf("cost: %s, frame %u - %s", why, g_frame,
@@ -122,14 +150,17 @@ void costStop(const char *why) {
               : "mw4hook.ini could NOT be put back: the settings from before are in mw4hook.ini.measuring");
 }
 
-static void costBegin() {
+static bool costSet();
+
+static void costBegin(bool bench) {
     if (!hookIniRead(hookIni(), &g_costOwn) || !hookIniWrite(costKept(), g_costOwn)) {
         logf("cost: mw4hook.ini cannot be read or its copy not be written (error %lu): no measuring", GetLastError());
         noteShow(L"No measuring - see mw4vr.log");
+        benchTell("failed=%s", "mw4hook.ini cannot be read or written");
         return;
     }
     g_costList.clear();
-    for (int i = 0; i < COST_TRIES; ++i) {
+    for (int i = 0; i < COST_TRIES && !bench; ++i) {
         std::string t = g_costOwn;
         if (!mcIniApply(t, g_costTry[i]))
             logf("cost: left out, mw4hook.ini does not have it: %s", g_costTry[i]);
@@ -139,28 +170,91 @@ static void costBegin() {
             g_costList.push_back(i);
     }
     recExitHook(); // (the game may end in the middle of it)
-    g_costOn = true, g_costAt = 0, g_costT = 0;
+    g_costOn = true, g_benchOn = bench, g_costAt = 0, g_costT = 0;
     g_costMs.clear(), g_costMean.clear();
+    if (bench) {
+        logf("bench: frame %u: the benchmark begins, about %.0f s; the headset shows %.1f pictures a second", g_frame,
+             MC_BENCHES * (COST_SETTLE + COST_TAKE), vrRate());
+        Beep(1000, 40);
+        if (!costSet()) costStop("mw4hook.ini cannot be written");
+        return;
+    }
     logf("cost: frame %u: the measuring run begins, %u changes, about %.0f s", g_frame, (unsigned)g_costList.size(),
          (double)(2 * g_costList.size() + 1) * (COST_SETTLE + COST_TAKE));
     noteShow(L"Measuring - please stand still", 2);
     Beep(1000, 40);
 }
 
-// the next stretch: its settings into the file. false: it cannot be written
-static bool costNext() {
-    ++g_costAt, g_costT = 0;
-    g_costMs.clear();
+// the stretch's settings into the file. false: they cannot be written
+static bool costSet() {
     std::string t = g_costOwn;
-    if (g_costAt % 2) {
+    wchar_t note[128];
+    if (g_benchOn) {
+        const McQuality &q = MC_QUALITY[MC_BENCH[g_costAt]];
+        if (!mcIniApply(t, q.set)) return false;
+        swprintf(note, 128, L"Benchmark %u of %u: %hs", (unsigned)(g_costAt + 1), (unsigned)MC_BENCHES, q.name);
+        noteShow(note, 1);
+    } else if (g_costAt % 2) {
         const char *what = g_costTry[g_costList[g_costAt / 2]];
         mcIniApply(t, what);
-        wchar_t note[128];
         swprintf(note, 128, L"Measuring %u of %u: %hs", (unsigned)(g_costAt / 2 + 1), (unsigned)g_costList.size(),
                  strlen(what) > 40 ? "all of it off" : what);
         noteShow(note, 1); // (gone before the frames count)
     }
     return hookIniWrite(hookIni(), t);
+}
+
+// every step has been measured twice: the best one that is fast enough is set
+static void benchDone() {
+    float fps[MC_QUALITIES] = {};
+    for (int q = 0; q < MC_QUALITIES; ++q) {
+        float ms = 0, first = 0;
+        for (int i = 0; i < MC_BENCHES; ++i) {
+            if (MC_BENCH[i] != q) continue;
+            if (!first) first = g_costMean[i];
+            ms += g_costMean[i] / 2;
+        }
+        fps[q] = ms > 0 ? 1000 / ms : 0;
+        logf("bench: %-6s %5.1f fps (%.2f ms; there %.2f, back %.2f)", MC_QUALITY[q].name, fps[q], ms, first,
+             2 * ms - first);
+    }
+    const float hz = vrRate(), target = mcBenchTarget(hz);
+    const int q = mcBenchPick(fps, target);
+    const bool reached = fps[q] >= target;
+    logf("bench: %s - wanted are %.0f fps%s", MC_QUALITY[q].name, target,
+         reached                 ? ""
+         : q == MC_QUALITIES - 1 ? ", which no step reaches: fewer pixels or a lower rate of the headset would help"
+                                 : ", which no step reaches, and a lower one is no faster: the processor is the limit");
+    char all[256];
+    snprintf(all, sizeof all, "%s\r\nfps=%.0f\r\ntarget=%.0f\r\nhz=%.0f\r\nreached=%d\r\nsteps=%.0f %.0f %.0f %.0f",
+             MC_QUALITY[q].name, fps[q], target, hz, reached, fps[0], fps[1], fps[2], fps[3]);
+    g_benchOn = false;
+    costStop("the benchmark is done"); // (the player's settings first: qualitySet keeps them)
+    if (!qualitySet(q)) {
+        benchTell("failed=%s", "mw4hook.ini cannot be written");
+        return;
+    }
+    wchar_t note[128];
+    swprintf(note, 128, reached ? L"Best quality: %hs - %.0f fps" : L"%hs: only %.0f fps - see mw4vr.log",
+             MC_QUALITY[q].name, fps[q]);
+    noteShow(note, 10);
+    Beep(1200, 150);
+    benchTell("step=%s", all);
+}
+
+// a game started for it: the benchmark begins when the battle has run for some seconds, once
+static bool benchDue(bool going, double ms) {
+    static double s;
+    static bool begun;
+    if (!benchAsked() || begun) return false;
+    s = going ? s + ms / 1000 : 0;
+    return begun = s > 8;
+}
+
+// behind another window the game runs slower, whatever its settings are
+static bool inFront() {
+    const HWND w = *(HWND *)GM_HWND;
+    return !w || GetForegroundWindow() == w;
 }
 
 void costFrame(bool battle, bool paused) {
@@ -173,14 +267,19 @@ void costFrame(bool battle, bool paused) {
                       (GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(VK_F8) & 0x8000);
     const bool hit = down && !was;
     was = down;
-    if (hit && g_costOn) {
+    static bool wasBench;
+    const bool downBench = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
+                           !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(VK_F7) & 0x8000);
+    const bool hitBench = (downBench && !wasBench) || benchDue(battle && !paused && inFront(), ms);
+    wasBench = downBench;
+    if ((hit || hitBench) && g_costOn) {
         costStop("ended by the key");
         noteShow(L"Measuring ended - your settings are back", 3);
         Beep(400, 40);
         return;
     }
-    if (hit && battle && !paused) {
-        costBegin();
+    if ((hit || hitBench) && battle && !paused) {
+        costBegin(hitBench);
         return;
     }
     if (!g_costOn) return;
@@ -188,7 +287,9 @@ void costFrame(bool battle, bool paused) {
         costStop("the battle is over");
         return;
     }
-    if (paused) { // (its frames are others: the stretch begins anew)
+    const bool behind = !inFront();
+    if (behind && !paused) noteShow(L"Measuring waits: the game's window is not in front", 1);
+    if (paused || behind) { // (its frames are others: the stretch begins anew)
         g_costT = 0;
         g_costMs.clear();
         return;
@@ -197,12 +298,20 @@ void costFrame(bool battle, bool paused) {
     if (g_costT > COST_SETTLE && ms > 0 && ms < 250) g_costMs.push_back((float)ms);
     if (g_costT < COST_SETTLE + COST_TAKE) return;
     g_costMean.push_back(mcMiddleMean(g_costMs));
-    costTell(); // (at once: the game may end before the run does)
-    if (g_costAt == 2 * g_costList.size()) {
+    if (!g_benchOn) costTell(); // (at once: the game may end before the run does)
+    if (g_benchOn && g_costMean.size() == MC_BENCHES) {
+        benchDone();
+        return;
+    }
+    if (!g_benchOn && g_costAt == 2 * g_costList.size()) {
         costStop("the measuring run is done");
         noteShow(L"Measuring done - your settings are back", 5);
         Beep(1200, 150);
-    } else if (!costNext()) {
+        return;
+    }
+    ++g_costAt, g_costT = 0;
+    g_costMs.clear();
+    if (!costSet()) {
         costStop("mw4hook.ini cannot be written");
         noteShow(L"No measuring - see mw4vr.log");
     }

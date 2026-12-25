@@ -59,7 +59,8 @@ dinput.dll             cures the game dying or hanging at start-up on PCs with c
                        (it leaves "other HID devices" out of the game's device list). Not needed if you
                        never had that trouble.
 mw4vr_start.cmd/.ps1   start the game without the administrator prompt
-mw4vr_settings.cmd     a window for the settings in mw4vr.ini (also: "Settings..." in the setup)
+mw4vr_settings.cmd     a window for the settings in mw4vr.ini and the quality (also: "Settings..." in the setup)
+mw4vr_benchmark.ps1    the benchmark that finds the best quality (started by the settings window and the setup)
 mw4vr_cockpit_map.ini  which MechWarrior 5 cockpit each mech gets (only with converted cockpits)
 mw4vr_mechs.ini        written by the mod: what it remembers for each mech
 mw4vr.log              written by the mod: what it did; send it along when you report a fault
@@ -102,6 +103,11 @@ Other
   Ctrl+F6                      the game's own frames a second in the picture on / off (show_fps in mw4vr.ini).
                                Virtual Desktop and the like count the mod's in-between pictures too and
                                always show the headset's full rate
+  Ctrl+F7                      benchmark: finds the best quality your computer is fast enough for and sets it.
+                               Stand still for about 50 seconds; again: end it early. Run it again after a
+                               change outside the game (resolution, refresh rate, a laptop's power plan).
+                               Also: "Find the best quality" in the settings window, "Benchmark..." in the
+                               setup - the game then starts into a battle by itself
   Ctrl+F8                      the renderer's quality, the next step: Max, High, Medium, Low and, if you had
                                set something else, your own settings. It stays for the next start. Slow
                                picture: try High first (no SSGI, the water's mirror image in half size)
@@ -401,7 +407,9 @@ dinput.dll             behebt Abstürze und Hänger beim Spielstart auf PCs mit 
                        (lässt "sonstige HID-Geräte" aus der Geräteliste des Spiels). Unnötig, wenn du
                        das Problem nie hattest.
 mw4vr_start.cmd/.ps1   startet das Spiel ohne Administrator-Abfrage
-mw4vr_settings.cmd     ein Fenster für die Einstellungen der mw4vr.ini (auch: "Settings..." im Setup)
+mw4vr_settings.cmd     ein Fenster für die Einstellungen der mw4vr.ini und die Qualität (auch: "Settings..." im
+                       Setup)
+mw4vr_benchmark.ps1    der Benchmark für die beste Qualität (gestartet vom Einstellungsfenster und vom Setup)
 mw4vr_cockpit_map.ini  welches MechWarrior-5-Cockpit jeder Mech bekommt (nur mit umgewandelten Cockpits)
 mw4vr_mechs.ini        schreibt der Mod: was er sich je Mech merkt
 mw4vr.log              schreibt der Mod: was er getan hat; bei Fehlermeldungen mitschicken
@@ -445,6 +453,12 @@ Sonstiges
   Strg+F6                      die echten Bilder pro Sekunde des Spiels im Bild an / aus (show_fps in
                                mw4vr.ini). Virtual Desktop und andere zählen die Zwischenbilder der Mod mit
                                und zeigen immer die volle Rate des Headsets
+  Strg+F7                      Benchmark: findet die beste Qualität, für die dein Rechner schnell genug ist,
+                               und stellt sie ein. Etwa 50 Sekunden still stehen; nochmal: vorzeitig beenden.
+                               Nach Änderungen außerhalb des Spiels wiederholen (Auflösung, Bildrate,
+                               Energieplan des Laptops). Auch: "Find the best quality" im
+                               Einstellungsfenster, "Benchmark..." im Setup - das Spiel startet dann von
+                               selbst in ein Gefecht
   Strg+F8                      Qualität des Renderers, die nächste Stufe: Max, High, Medium, Low und, falls du
                                etwas anderes eingestellt hattest, deine eigenen Einstellungen. Bleibt für
                                den nächsten Start. Bild zu langsam: zuerst High versuchen (ohne SSGI, die

@@ -12,12 +12,13 @@ static std::string qualityOwn() {
     return narrow(b);
 }
 
-static void qualityNext() {
+// step q; -1: the one after the present one. false: not done (told in the picture and in the log)
+static bool qualityTo(int q) {
     std::string text;
     if (!hookIniRead(hookIni(), &text)) {
         logf("quality: mw4hook.ini cannot be read (error %lu)", GetLastError());
         noteShow(L"Quality: mw4hook.ini cannot be read", 3);
-        return;
+        return false;
     }
     const int was = mcQualityOf(text);
     std::string own = qualityOwn();
@@ -26,25 +27,27 @@ static void qualityNext() {
         if (own.empty()) {
             logf("quality: mw4hook.ini lacks one of the settings: %s", MC_QUALITY[0].set);
             noteShow(L"Quality: this mw4hook.ini lacks a setting - see mw4vr.log", 3);
-            return;
+            return false;
         }
         WritePrivateProfileStringW(L"quality", L"own", std::wstring(own.begin(), own.end()).c_str(),
                                    (g_dir + L"mw4vr.ini").c_str());
     }
-    const int q = mcQualityNext(was, !own.empty());
+    if (q < 0) q = mcQualityNext(was, !own.empty());
     const char *name = q == MC_QUALITIES ? "your own settings" : MC_QUALITY[q].name;
     const char *set = q == MC_QUALITIES ? own.c_str() : MC_QUALITY[q].set;
     if (!mcIniApply(text, set) || !hookIniWrite(hookIni(), text)) {
         logf("quality: mw4hook.ini cannot be changed (error %lu): %s", GetLastError(), set);
         noteShow(L"Quality: mw4hook.ini cannot be changed - see mw4vr.log", 3);
-        return;
+        return false;
     }
     logf("quality: frame %u: %s - %s", g_frame, name, set);
     wchar_t note[64];
     swprintf(note, 64, L"Quality: %hs", name);
     noteShow(note, 3);
-    Beep(800, 40);
+    return true;
 }
+
+bool qualitySet(int q) { return qualityTo(q); }
 
 void qualityKey(bool battle) {
     static bool was;
@@ -55,6 +58,6 @@ void qualityKey(bool battle) {
     if (!hit || !battle) return;
     if (costRuns()) // (it writes the same settings)
         Beep(400, 40);
-    else
-        qualityNext();
+    else if (qualityTo(-1))
+        Beep(800, 40);
 }

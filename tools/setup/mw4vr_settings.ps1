@@ -14,6 +14,13 @@ if (-not $Ini) { $Ini = Join-Path $PSScriptRoot 'mw4vr.ini' }
 # page | key ("section|key" outside [vr]) | name | S = also among the simple settings, A = advanced |
 # check, choice or text | what it does, in a sentence or two (the file's comment is behind the row's "i")
 $script:Layout = @(@'
+Quality|quality|step|Quality|S|choice|How much the renderer draws. Slow picture: try High first. Works at once in a running game. In a battle: Ctrl+F8.
+Quality|own|ssgi|Own: indirect light|S|check|SSGI: light thrown back by the ground and walls. Costs the most.
+Quality|own|water_reflection|Own: water reflection|S|text|How strongly water mirrors the world, 0 to 1. 0 = not at all: much faster beside water.
+Quality|own|water_reflection_scale|Own: reflection size|S|text|Size of the mirror image, 0.5 or 1. 0.5 = nearly as good and much faster.
+Quality|own|ssao|Own: shade in corners|S|check|SSAO: darker corners and edges.
+Quality|own|clutter|Own: grass and trees|S|check|MW4Engine's grass, stones, shrubs and additional trees. The game's own trees stay.
+Quality|own|clutter_density|Own: how dense|S|text|1 = as MW4Engine has it, 0.5 = half as many.
 Picture|render_height|Render height|S|text|Picture height in pixels. auto = what the headset asks for. Lower = faster and less sharp. Needs a restart.
 Picture|edge_aa|Smooth edges|S|check|Staircase edges in the picture are smoothed: they crawl less as the head moves. Small writing gets a little softer.
 Picture|temporal_aa|Calm leaves and grass|S|check|Each picture is mixed with the ones before: leaves, grass and thin things flicker less, the picture gets a little softer.
@@ -80,6 +87,13 @@ Troubleshooting|debug|level|Full log|A|check|Writes everything into mw4vr.log an
 '@ -split '\r?\n' | Where-Object { $_.Trim() })
 # keys with a few values to choose from: value -> what it means
 $script:Choices = @{
+    'quality|step' = [ordered]@{
+        'Max' = 'Max - everything'
+        'High' = 'High - no indirect light, smaller water reflection'
+        'Medium' = 'Medium - also no shade in corners, half the grass'
+        'Low' = 'Low - no water reflection, no grass'
+        'Own' = 'Own - the values below'
+    }
     'world_turn' = [ordered]@{
         '1' = '1 - on'
         '0' = '0 - off: every frame as the game has it'
@@ -106,6 +120,89 @@ $script:Hidden = @(
     'replay_right', 'hud_extra_width', 'zoom_scale', 'mw5_reversed_depth', 'cam_planes', 'cam_keep', 'cam_local'
     'mech_reproject'
 )
+
+# The quality's steps, as mod/src/core.h has them (MC_QUALITY; tests/test_settings.py compares the two). They are
+# settings of MW4Engine's mw4hook.ini; the player's own values are kept in mw4vr.ini, [quality] own.
+$script:Quality = [ordered]@{
+    'Max' = 'ssgi=1 water_reflection=1.0 water_reflection_scale=1.0 ssao=1 clutter=1 clutter_density=1.0'
+    'High' = 'ssgi=0 water_reflection=1.0 water_reflection_scale=0.5 ssao=1 clutter=1 clutter_density=1.0'
+    'Medium' = 'ssgi=0 water_reflection=1.0 water_reflection_scale=0.5 ssao=0 clutter=1 clutter_density=0.5'
+    'Low' = 'ssgi=0 water_reflection=0 water_reflection_scale=0.5 ssao=0 clutter=0 clutter_density=0.5'
+}
+# "key=value key=value" -> a table in that order
+function ConvertFrom-QualityText([string]$Text) {
+    $t = [ordered]@{}
+    foreach ($p in ($Text -split '\s+')) { if ($p -match '^(\w+)=(\S*)$') { $t[$Matches[1]] = $Matches[2] } }
+    return $t
+}
+function Test-Number([string]$Text) {
+    $x = 0.0
+    return [double]::TryParse($Text, [Globalization.NumberStyles]'AllowDecimalPoint', [Globalization.CultureInfo]::InvariantCulture, [ref]$x)
+}
+function ConvertTo-Number([string]$Text) { if (Test-Number $Text) { return [double]::Parse($Text, [Globalization.CultureInfo]::InvariantCulture) } return -1.0 }
+# (a file's bytes as they are, whatever its encoding: only the values change)
+$script:Bytes = [Text.Encoding]::GetEncoding(28591)
+$script:QualityLine = '(?m)^([ \t]*{0}[ \t]*=[ \t]*)([^\r\n]*?)([ \t]*\r?)$'
+# Step (Max ... Low, or Own) and Own (a table of the values) from mw4hook.ini and mw4vr.ini; $null: mw4hook.ini is
+# not there or lacks one of the settings
+function Read-Quality([string]$Hook, [string]$Path) {
+    if (-not (Test-Path $Hook)) { return $null }
+    $text = [IO.File]::ReadAllText($Hook, $script:Bytes)
+    $now = [ordered]@{}
+    foreach ($k in (ConvertFrom-QualityText $script:Quality['Max']).Keys) {
+        $m = [regex]::Match($text, ($script:QualityLine -f $k))
+        if (-not $m.Success) { return $null }
+        $now[$k] = $m.Groups[2].Value
+    }
+    $step = 'Own'
+    foreach ($q in $script:Quality.Keys) {
+        $want = ConvertFrom-QualityText $script:Quality[$q]
+        if (-not @($want.Keys | Where-Object { (ConvertTo-Number $want[$_]) -ne (ConvertTo-Number $now[$_]) }).Count) { $step = $q; break }
+    }
+    $own = $now
+    if ($step -ne 'Own') {
+        $kept = @(Read-SettingList $Path | ForEach-Object { $_ } | Where-Object { $_.Section -eq 'quality' -and $_.Key -eq 'own' })[0]
+        if ($kept) { $t = ConvertFrom-QualityText $kept.Value; foreach ($k in @($now.Keys)) { if ($t.Contains($k)) { $own[$k] = $t[$k] } } }
+    }
+    return [pscustomobject]@{ Step = $step; Own = $own }
+}
+# The step into mw4hook.ini and the own values into mw4vr.ini. An own value that is no number: an error, nothing is
+# written.
+function Save-Quality([string]$Hook, [string]$Path, [string]$Step, $Own) {
+    foreach ($k in $Own.Keys) { if (-not (Test-Number $Own[$k])) { throw "$k must be a number (with a point), not '$($Own[$k])'" } }
+    $line = @($Own.Keys | ForEach-Object { "$_=$($Own[$_])" }) -join ' '
+    $set = if ($Step -eq 'Own') { $Own } else { ConvertFrom-QualityText $script:Quality[$Step] }
+    $text = [IO.File]::ReadAllText($Hook, $script:Bytes)
+    $new = $text
+    foreach ($k in $set.Keys) {
+        $value = $set[$k]
+        $new = (New-Object regex ($script:QualityLine -f $k)).Replace($new, { param($m) $m.Groups[1].Value + $value + $m.Groups[3].Value }.GetNewClosure(), 1)
+    }
+    # (first the player's own values: once the step is written over them they are nowhere else)
+    $ini = [IO.File]::ReadAllText($Path, $script:Bytes)
+    $sec = New-Object regex '(?im)^[ \t]*\[quality\][^\r\n]*(\r?\n|$)'
+    $m = $sec.Match($ini)
+    if (-not $m.Success) { $ini = $ini.TrimEnd() + "`r`n`r`n[quality]`r`nown=$line`r`n" }
+    else {
+        $rest = $ini.Substring($m.Index + $m.Length)
+        $end = [regex]::Match($rest, '(?m)^[ \t]*\['); $n = if ($end.Success) { $end.Index } else { $rest.Length }
+        $part = $rest.Substring(0, $n); $key = New-Object regex '(?im)^[ \t]*own[ \t]*=[^\r\n]*'
+        $part = if ($key.IsMatch($part)) { $key.Replace($part, "own=$line", 1) } else { "own=$line`r`n" + $part }
+        $ini = $ini.Substring(0, $m.Index) + "[quality]`r`n" + $part + $rest.Substring($n)
+    }
+    [IO.File]::WriteAllText($Path, $ini, $script:Bytes)
+    if ($new -ne $text) { [IO.File]::WriteAllText($Hook, $new, $script:Bytes) }
+}
+# the same as rows of the window: entries as Read-SettingList makes them
+function Get-QualityEntry($Quality) {
+    if (-not $Quality) { return }
+    [pscustomobject]@{ Section = 'quality'; Group = 'Quality'; Key = 'step'; Value = $Quality.Step; Note = '' }
+    foreach ($k in $Quality.Own.Keys) {
+        $v = $Quality.Own[$k]
+        if ($k -in 'ssgi', 'ssao', 'clutter') { $v = if ((ConvertTo-Number $v) -eq 0) { '0' } else { '1' } }
+        [pscustomobject]@{ Section = 'own'; Group = 'Quality'; Key = $k; Value = $v; Note = '' }
+    }
+}
 
 # The file's keys in their order: Section, Group (the "; --- heading ---" above them), Key, Value and Note (the
 # comment lines above the key, a line each; keys that follow one another without a comment share the first one's).
@@ -159,6 +256,7 @@ function Get-SettingView($Entries, [switch]$Advanced) {
             $id = Get-SettingId $e
             if ($known.ContainsKey($id) -or $byId[$id] -ne $e) { continue }
             if ($e.Section -eq 'vr' -and $script:Hidden -contains $id) { continue }
+            if ($id -eq 'quality|own') { continue } # (the page "Quality" has it, a value a row)
             $kind = if ($e.Value -in '0', '1') { 'check' } else { 'text' }
             $view.Add([pscustomobject]@{ Page = 'Other'; Label = $e.Key; Kind = $kind; Simple = $false; Short = ''; Entry = $e })
         }
@@ -238,6 +336,8 @@ if (-not (Test-Path $Ini)) {
 }
 $defaultsFile = "$Ini.default" # (the setup puts the package's file there)
 $script:Entries = Read-SettingList $Ini
+$hookIni = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Ini))) 'mw4hook.ini'
+foreach ($e in @(Get-QualityEntry (Read-Quality $hookIni $Ini))) { $script:Entries.Add($e) }
 $script:Defaults = @{}
 if (Test-Path $defaultsFile) {
     # the package's file: the values "Defaults" goes back to, and its comments - a player's file from an older
@@ -543,8 +643,40 @@ function Show-SettingList {
         $pg.Y += [Math]::Max((Z 46), $note.PreferredHeight + (Z 14))
         $script:Rows.Add([pscustomobject]@{ Entry = $e; Id = $id; Kind = $v.Kind; Control = $c; Page = $pg.Page })
     }
+    if ($script:Pages.Contains('Quality')) {
+        $pg = $script:Pages['Quality']
+        $b = New-FlatButton 'Find the best quality ...'
+        $b.ForeColor = $hue.Hud; $b.SetBounds((Z 14), $pg.Y + (Z 4), (Z 342), (Z 32))
+        $b.Enabled = Test-Path $script:Bench
+        $b.Add_Click({ Start-Benchmark })
+        $l = New-Object Windows.Forms.Label
+        $l.Text = 'A benchmark of about two minutes: the game starts into a battle, and the best quality your computer is fast enough for is set. In a battle: Ctrl+F7.'
+        $l.ForeColor = $hue.Text; $l.MaximumSize = New-Object Drawing.Size($noteW, 0); $l.AutoSize = $true
+        $l.Location = New-Object Drawing.Point((Z 398), $pg.Y)
+        $pg.Page.Controls.AddRange(@($b, $l))
+    }
     Select-SettingPage $was
     $f.ResumeLayout()
+}
+
+# the benchmark's window, a program of its own (what it finds shows here when this window is in front again)
+$script:Bench = Join-Path $PSScriptRoot 'mw4vr_benchmark.ps1'
+function Start-Benchmark {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $script:Bench + '"'), '-Game', ('"' + (Split-Path -Parent $hookIni) + '"'))
+    Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList $a
+}
+# the quality may have been changed meanwhile, by the benchmark or by Ctrl+F8 in the game
+function Update-Quality {
+    $changed = $false
+    try { $now = @(Get-QualityEntry (Read-Quality $hookIni $Ini)) } catch { return } # (being written just now)
+    foreach ($n in $now) {
+        $e = @($script:Entries | Where-Object { $_.Section -eq $n.Section -and $_.Key -eq $n.Key })[0]
+        if ($e -and $e.Value -ne $n.Value) {
+            if (-not $changed) { Update-PendingList }
+            $e.Value = $n.Value; $changed = $true
+        }
+    }
+    if ($changed) { Show-SettingList }
 }
 
 function Get-RowValue($Row) {
@@ -581,13 +713,21 @@ $bSave.Add_Click({
     $ch = Get-ChangeList
     if (-not $ch.Count) { $status.Text = 'Nothing has changed.'; return }
     try {
-        $n = Save-SettingList $Ini $ch
+        $qc = @($ch.Keys | Where-Object { $_ -eq 'quality|step' -or $_ -like 'own|*' })
+        if ($qc.Count) { # (these are not lines of mw4vr.ini)
+            $q = Read-Quality $hookIni $Ini
+            foreach ($k in $qc) { if ($k -like 'own|*') { $q.Own[($k -split '\|')[1]] = $ch[$k] } else { $q.Step = $ch[$k] } }
+            Save-Quality $hookIni $Ini $q.Step $q.Own
+            foreach ($k in $qc) { $ch.Remove($k) }
+        }
+        $n = (Save-SettingList $Ini $ch) + $qc.Count
         foreach ($e in $script:Entries) { $id = Get-SettingId $e; if ($script:Pending.ContainsKey($id)) { $e.Value = $script:Pending[$id] } }
         $script:Pending.Clear()
         $status.Text = "Saved: $n setting(s) changed. (The file as it first was: mw4vr.ini.before_settings)"
     } catch { $status.Text = "NOT saved: $($_.Exception.Message)" }
 })
 $bDef.Add_Click({
+    if ($script:Current -eq 'Quality') { $status.Text = 'This page has no defaults: choose a step, or let the benchmark find it.'; return }
     $n = 0
     foreach ($r in $script:Rows) {
         if ($r.Page -ne $script:Pages[$script:Current].Page) { continue }
@@ -651,6 +791,7 @@ $f.Add_ResizeEnd({
     if ($body.Width -ne $script:RowsWidth) { Update-PendingList; Show-SettingList }
 })
 $bClose.Add_Click({ $f.Close() })
+$f.Add_Activated({ if ($script:Rows.Count) { Update-Quality } })
 $f.Add_FormClosing({
     param($s, $ev)
     [void]$s # (the form itself: not needed)
