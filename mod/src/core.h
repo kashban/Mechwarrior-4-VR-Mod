@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1725,6 +1726,53 @@ static inline bool mcIniApply(std::string &text, const char *list, const std::st
     text = out;
     return true;
 }
+// The settings of `list` with the values the text has: "key=value key=value". "": one of them is missing
+static inline std::string mcIniValues(const std::string &text, const char *list) {
+    std::string out;
+    const std::string l = list;
+    for (size_t at = 0; at < l.size();) {
+        const std::string key = l.substr(at, l.find('=', at) - at);
+        size_t a, b;
+        if (!mcIniFind(text, key, &a, &b)) return "";
+        out += (at ? " " : "") + key + "=" + text.substr(a, b - a);
+        const size_t end = l.find(' ', at);
+        at = end == std::string::npos ? l.size() : end + 1;
+    }
+    return out;
+}
+// Does the text have the settings of `list`? As numbers: 1 is 1.0
+static inline bool mcIniSame(const std::string &text, const char *list) {
+    const std::string l = list, have = mcIniValues(text, list);
+    size_t a{}, b{};
+    for (;;) {
+        a = l.find('=', a), b = have.find('=', b);
+        if (a == std::string::npos || b == std::string::npos) return a == b;
+        if (strtod(l.c_str() + ++a, nullptr) != strtod(have.c_str() + ++b, nullptr)) return false;
+    }
+}
+
+// ---- the quality's steps (quality.cpp) ----
+// By what each setting costs (docs/PERFORMANCE.md): what costs next to nothing - shadows, bloom, the waves - is in
+// none of them. Every step names the same settings.
+struct McQuality {
+    const char *name, *set;
+};
+enum { MC_QUALITIES = 4 };
+static const McQuality MC_QUALITY[MC_QUALITIES] = {
+    {"Max", "ssgi=1 water_reflection=1.0 water_reflection_scale=1.0 ssao=1 clutter=1 clutter_density=1.0"},
+    {"High", "ssgi=0 water_reflection=1.0 water_reflection_scale=0.5 ssao=1 clutter=1 clutter_density=1.0"},
+    {"Medium", "ssgi=0 water_reflection=1.0 water_reflection_scale=0.5 ssao=0 clutter=1 clutter_density=0.5"},
+    {"Low", "ssgi=0 water_reflection=0 water_reflection_scale=0.5 ssao=0 clutter=0 clutter_density=0.5"},
+};
+// the step the text's settings are; MC_QUALITIES: none of them, the player's own
+static inline int mcQualityOf(const std::string &text) {
+    int q = 0;
+    while (q < MC_QUALITIES && !mcIniSame(text, MC_QUALITY[q].set)) ++q;
+    return q;
+}
+// the step after q: Max, High, Medium, Low, the player's own if there are any, Max
+static inline int mcQualityNext(int q, bool own) { return (q + 1) % (own ? MC_QUALITIES + 1 : MC_QUALITIES); }
+
 // The mean of the middle four fifths: a single jerk (a file read, a mech that falls) does not count. 0: no values
 static inline float mcMiddleMean(std::vector<float> v) {
     if (v.empty()) return 0;

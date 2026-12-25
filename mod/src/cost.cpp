@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------------------------
-// What each of the renderer's settings costs on this computer: Ctrl+F8 in a battle begins the measuring run (and
+// What each of the renderer's settings costs on this computer: Ctrl+Shift+F8 in a battle begins the measuring run (and
 // ends it early). mw4hook reads most of mw4hook.ini again when the file is saved; the run writes one change after
 // another into it, each between two stretches with the player's own settings, and compares the frames' lengths:
 //   own - change 1 - own - change 2 - own - ...
@@ -45,10 +45,10 @@ static std::vector<float> g_costMean; // the stretches' results
 
 bool costRuns() { return g_costOn; }
 
-static std::wstring costIni() { return g_dir + L"mw4hook.ini"; }
+std::wstring hookIni() { return g_dir + L"mw4hook.ini"; }
 static std::wstring costKept() { return g_dir + L"mw4hook.ini.measuring"; }
 
-static bool costRead(const std::wstring &path, std::string *out) {
+bool hookIniRead(const std::wstring &path, std::string *out) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -63,7 +63,7 @@ static bool costRead(const std::wstring &path, std::string *out) {
     return ok;
 }
 // (by way of a file beside it: mw4hook never reads half a file)
-static bool costWrite(const std::wstring &path, const std::string &text) {
+bool hookIniWrite(const std::wstring &path, const std::string &text) {
     const std::wstring part = path + L".part";
     HANDLE f = CreateFileW(part.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -81,16 +81,16 @@ static bool costWrite(const std::wstring &path, const std::string &text) {
 // every setting a run touches gets its value from `own`; what else was changed in the file stays
 static bool costPutBack(const std::string &own) {
     std::string now;
-    if (!costRead(costIni(), &now)) return false;
+    if (!hookIniRead(hookIni(), &now)) return false;
     const std::string was = now;
     for (const char *t : g_costTry) mcIniApply(now, t, &own);
-    return now == was || costWrite(costIni(), now);
+    return now == was || hookIniWrite(hookIni(), now);
 }
 
 void costRepair() {
-    logf("cost: Ctrl+F8 in a battle measures what the renderer's settings cost");
+    logf("cost: Ctrl+Shift+F8 in a battle measures what the renderer's settings cost");
     std::string own;
-    if (!costRead(costKept(), &own)) return;
+    if (!hookIniRead(costKept(), &own)) return;
     if (costPutBack(own)) {
         DeleteFileW(costKept().c_str());
         logf("cost: the last measuring run did not end - mw4hook.ini's settings are the ones from before it again");
@@ -123,7 +123,7 @@ void costStop(const char *why) {
 }
 
 static void costBegin() {
-    if (!costRead(costIni(), &g_costOwn) || !costWrite(costKept(), g_costOwn)) {
+    if (!hookIniRead(hookIni(), &g_costOwn) || !hookIniWrite(costKept(), g_costOwn)) {
         logf("cost: mw4hook.ini cannot be read or its copy not be written (error %lu): no measuring", GetLastError());
         noteShow(L"No measuring - see mw4vr.log");
         return;
@@ -160,7 +160,7 @@ static bool costNext() {
                  strlen(what) > 40 ? "all of it off" : what);
         noteShow(note, 1); // (gone before the frames count)
     }
-    return costWrite(costIni(), t);
+    return hookIniWrite(hookIni(), t);
 }
 
 void costFrame(bool battle, bool paused) {
@@ -170,7 +170,7 @@ void costFrame(bool battle, bool paused) {
     const double ms = last ? (double)(now - last) * 1000.0 / (double)perfFreq() : 0;
     last = now;
     const bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
-                      (GetAsyncKeyState(VK_F8) & 0x8000);
+                      (GetAsyncKeyState(VK_SHIFT) & 0x8000) && (GetAsyncKeyState(VK_F8) & 0x8000);
     const bool hit = down && !was;
     was = down;
     if (hit && g_costOn) {

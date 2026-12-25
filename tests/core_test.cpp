@@ -3571,6 +3571,35 @@ static void testIniSet() {
     CHECK(mcIniApply(n, "") && n == t);
 }
 
+static void testQuality() {
+    g_test = "quality";
+    const std::string t = "ssgi=1\r\nssao = 1.0\r\nx=0.50\r\n";
+    CHECK(mcIniValues(t, "ssao=9 x=9") == "ssao=1.0 x=0.50" && mcIniValues(t, "x=") == "x=0.50");
+    CHECK(mcIniValues(t, "ssao=9 y=9 x=1").empty() && mcIniValues(t, "").empty());
+    CHECK(mcIniValues(t, "ssgi=1 ssao=1 x=1") == "ssgi=1 ssao=1.0 x=0.50");
+    CHECK(mcIniSame(t, "ssgi=1 ssao=1 x=0.5") && mcIniSame(t, "x=.5"));
+    CHECK(!mcIniSame(t, "ssgi=0 ssao=1 x=0.5") && !mcIniSame(t, "ssgi=1 ssao=1 x=0.6") && !mcIniSame(t, "y=0"));
+    std::string ini = "clutter=1\nclutter_density=1.0\nssao=1\nssgi=0\nwater_reflection=1.0\nwater_reflection_scale=1.0\n";
+    CHECK(mcQualityOf(ini) == MC_QUALITIES && mcQualityOf("") == MC_QUALITIES); // (the player's own)
+    // (the table of docs/PERFORMANCE.md: SSGI, the water's mirror image, SSAO, the ground clutter)
+    static const char *const want[MC_QUALITIES][6] = {{"1", "1.0", "1.0", "1", "1", "1.0"},
+                                                      {"0", "1.0", "0.5", "1", "1", "1.0"},
+                                                      {"0", "1.0", "0.5", "0", "1", "0.5"},
+                                                      {"0", "0", "0.5", "0", "0", "0.5"}};
+    static const char *const keys[6] = {"ssgi", "water_reflection", "water_reflection_scale",
+                                        "ssao", "clutter",          "clutter_density"};
+    for (int q = 0; q < MC_QUALITIES; ++q) {
+        std::string l;
+        for (int k = 0; k < 6; ++k) l += std::string(k ? " " : "") + keys[k] + "=" + want[q][k];
+        CHECK(l == MC_QUALITY[q].set);
+    }
+    for (int q = 0; q < MC_QUALITIES; ++q) {
+        CHECK(mcIniApply(ini, MC_QUALITY[q].set) && mcQualityOf(ini) == q);
+        CHECK(mcQualityNext(q, true) == q + 1 && mcQualityNext(q, false) == (q == 3 ? 0 : q + 1));
+    }
+    CHECK(mcQualityNext(MC_QUALITIES, true) == 0);
+}
+
 static void testMiddleMean() {
     g_test = "middleMean";
     CHECK(mcMiddleMean({}) == 0);
@@ -3603,7 +3632,7 @@ int main() {
     testOrigOf();
     testPaceEdges(), testQuatFromMAll(), testTurnEdges(), testListEdges();
     testSoundAt();
-    testIniSet(), testMiddleMean();
+    testIniSet(), testQuality(), testMiddleMean();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
