@@ -544,7 +544,7 @@ static LRESULT CALLBACK behindProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (told++ < 3) logf("focus: the game is not told that it left the foreground (message %04x, run_behind)", m);
         return 0;
     }
-    if (m == WM_CLOSE || m == WM_DESTROY) vrShutdown();
+    if (m == WM_CLOSE || m == WM_DESTROY) costStop("the game ends"), vrShutdown();
     if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
         static int seen[2];
         if (g_menuMode && seen[g_mechSeated ? 1 : 0]++ < 8) {
@@ -877,6 +877,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
         logf("MW4VR v13.7 (debug level %d) loaded into %s", g_dbg, narrow(exe).c_str());
         if (!loadReal()) logf("ERROR: the system d3d11.dll could not be loaded");
+        costRepair();
         rpReadIni();
         labReadIni();
     }

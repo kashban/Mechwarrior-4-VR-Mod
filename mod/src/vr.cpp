@@ -2632,6 +2632,7 @@ static void turnPublish(const XrCompositionLayerBaseHeader *const *layers, uint3
 // interface alike.
 static void vrKeys() {
     aaKeys(); // (the filters' own: Ctrl+F2 .. F4, aa.cpp)
+    fpsKey(); // (Ctrl+F6, note.cpp)
     { // Ctrl+Home: the game camera becomes the head's current pose
         static bool was;
         // (with Alt: a monitor's picture is turned, mw5.cpp)
@@ -2921,6 +2922,7 @@ void vrOnPresent(IDXGISwapChain *swap, int eye) {
             // (not under a paused battle's menu: it lies where the cross-hair is, and would be taken apart with it)
             g_crossShown = !g_fadeMenu && vrCrossImage(ctx, g_vr.hudImg[idx].texture, g_hudTex, hb.right, hb.bottom);
             noteDraw(ctx, g_vr.hudImg[idx].texture, min(g_hudW, g_vr.w), hb.bottom); // a note of ours (note.cpp)
+            fpsDraw(ctx, g_vr.hudImg[idx].texture, min(g_hudW, g_vr.w), hb.bottom);
             if (g_holdA > 0) { // the black sheet's pixels (the HUD is not shown from this image meanwhile)
                 uint32_t px[HOLD_PX * HOLD_PX];
                 for (uint32_t &p : px) p = (uint32_t)(g_holdA * 255.0f + 0.5f) << 24;
@@ -3806,6 +3808,7 @@ static bool vrApiPut(ApiScreen &s, ID3D11DeviceContext *ctx, ID3D11Texture2D *sr
     }
     if (ok && hud) { // a note of ours (note.cpp) and the page of keys (help.cpp) are written into the HUD's image
         noteDraw(ctx, s.img[idx].texture, s.w, s.h);
+        if (hud) fpsDraw(ctx, s.img[idx].texture, s.w, s.h);
         helpDraw(ctx, s.img[idx].texture, s.w, s.h, g_vr.hudLeft, g_vr.hudRight, g_vr.hudTop, g_vr.hudBottom);
     }
     if (ok) { // for a video (rec.cpp, while a picture is due); its red light in the headset alone

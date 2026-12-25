@@ -308,7 +308,37 @@ A video makes a frame 0.3 to 0.4 ms longer (about 4 %), 0.1 ms of it the mod's o
 rest is the graphics card's (the picture drawn once more, the encoder). No picture was left out in any run.
 Not measured: a video at `render_height=3840`, and one on a graphics card that is the limit already.
 
+## The quality's steps
+
+`Ctrl+F8` in a battle goes through them (`mod/src/quality.cpp`, `MC_QUALITY` in `core.h`). What each setting costs was
+measured on 2026-12-25 on a laptop (GeForce RTX 4070 Laptop, 2112 x 2304 pixels an eye, the graphics card the limit),
+Styk - Reinforcement, the mech standing, from 21.3 ms a frame (47 a second) without SSGI:
+
+| Setting | ms a frame |
+|---|---|
+| `ssgi=1` | +5.9 |
+| `water_reflection=0` / `water_reflection_scale=0.5` | -4.2 / -3.6 |
+| `clutter=0` / `clutter_density=0.5` | -3.1 / -0.9 |
+| `ssao=0` | -3.1 |
+| `spot_shadows=0`, `bloom=0`, `water_sim=0`, `terrain_rtin_density=40`, `sun_shadows=0` | next to nothing |
+| all of it off | -9.6 (88 a second) |
+
+| | Max | High | Medium | Low |
+|---|---|---|---|---|
+| SSGI | on | off | off | off |
+| The water's mirror image | whole | half size | half size | off |
+| SSAO | on | on | off | off |
+| Ground clutter and trees | all | all | half as dense | off |
+
 ## Measuring
+
+What the renderer's settings cost on a computer: `Ctrl+Shift+F8` in a battle, the mech standing still. For about three
+and a half minutes the mod (`mod/src/cost.cpp`) writes one change after another into `mw4hook.ini` - which mw4hook
+reads again while it runs -, each between two stretches with the player's own settings, and compares the frames'
+lengths. The table is in `mw4vr.log` (`cost:`); the settings are as they were afterwards. The key again ends it early.
+Below the frame rate's own limit (`fps_limit`, a headset the game waits for) nothing can be seen to cost anything.
+
+Everything else is measured with the test runner:
 
 ```
 powershell -File tools\e2e\run.ps1 -Game <the game's folder> -Pilot <pilot> -Runtime active -Perf -Map 33 -Seconds 35 -Keys "8:W:25"

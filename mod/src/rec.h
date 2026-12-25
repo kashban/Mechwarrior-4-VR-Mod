@@ -21,6 +21,7 @@ void recScreen(XrSwapchain sc);
 void recFrame(ID3D11DeviceContext *ctx, const XrCompositionLayerBaseHeader *const *layers, uint32_t n);
 // while a video runs: a red light into the HUD layer's image (w x h used of it) - in the headset, not in the video
 void recLight(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, UINT w, UINT h);
+void recExitHook(); // from now on a video or a measuring run is ended in good order when the game ends
 
 #endif // MW4VR_REC_H
 

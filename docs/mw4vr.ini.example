@@ -264,6 +264,10 @@ mw5_screen_gain=1.0
 ; dark red on the monitors (an enemy's weapon list) is shown up to this many times brighter; 1 = as it is
 mw5_screen_red_boost=6
 
+; show_fps=1 = the game's own frames a second stand in the picture above the cross-hair (Ctrl+F6 changes it). What
+; Virtual Desktop shows counts the mod's in-between pictures too.
+show_fps=0
+
 ; Ctrl+F1 in a battle shows the keys as a page in the headset.
 ;
 ; - help_pause=1: the game waits while it is up

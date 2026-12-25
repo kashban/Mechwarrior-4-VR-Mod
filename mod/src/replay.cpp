@@ -1249,6 +1249,7 @@ void rpFrameDone(double presentMs) {
     g_rpOwn = 0;
     if (g_rpMode != RP_AUTO || g_rpBroken || g_camBothFrame + 1 != g_frame || frame <= 0 || frame > 250) return;
     rpAutoMission();
+    if (costRuns() && !g_rpAuto.trying) return; // (a measuring run compares frames: the way stays)
     int r = mcAutoStep(g_rpAuto, frame, presentMs, g_rpPassMs);
     static unsigned told;
     if (r == MC_AUTO_NONE || told++ > 60) return;

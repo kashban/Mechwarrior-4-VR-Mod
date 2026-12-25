@@ -99,6 +99,15 @@ Other
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
+  Ctrl+F6                      the game's own frames a second in the picture on / off (show_fps in mw4vr.ini).
+                               Virtual Desktop and the like count the mod's in-between pictures too and
+                               always show the headset's full rate
+  Ctrl+F8                      the renderer's quality, the next step: Max, High, Medium, Low and, if you had
+                               set something else, your own settings. It stays for the next start. Slow
+                               picture: try High first (no SSGI, the water's mirror image in half size)
+  Ctrl+Shift+F8                measure what the renderer's settings cost on your computer: stand still for about
+                               3 minutes, the table is in mw4vr.log ("cost:"); again: end it early.
+                               Your settings are put back afterwards
 
 Videos
   Ctrl+F5 begins a video of what the headset shows, Ctrl+F5 again ends it: both eyes side by side
@@ -433,6 +442,16 @@ Sonstiges
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
+  Strg+F6                      die echten Bilder pro Sekunde des Spiels im Bild an / aus (show_fps in
+                               mw4vr.ini). Virtual Desktop und andere zählen die Zwischenbilder der Mod mit
+                               und zeigen immer die volle Rate des Headsets
+  Strg+F8                      Qualität des Renderers, die nächste Stufe: Max, High, Medium, Low und, falls du
+                               etwas anderes eingestellt hattest, deine eigenen Einstellungen. Bleibt für
+                               den nächsten Start. Bild zu langsam: zuerst High versuchen (ohne SSGI, die
+                               Spiegelung im Wasser in halber Größe)
+  Strg+Umschalt+F8             messen, was die Einstellungen des Renderers auf deinem Rechner kosten: etwa
+                               3 Minuten still stehen, die Tabelle steht in mw4vr.log ("cost:"); nochmal:
+                               vorzeitig beenden. Deine Einstellungen sind danach wieder wie vorher
 
 Videos
   Strg+F5 beginnt ein Video dessen, was das Headset zeigt, Strg+F5 beendet es: beide Augen nebeneinander
