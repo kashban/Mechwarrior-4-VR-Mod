@@ -310,7 +310,7 @@ Not measured: a video at `render_height=3840`, and one on a graphics card that i
 
 ## Measuring
 
-What the renderer's settings cost on a computer: `Ctrl+Alt+F5` in a battle, the mech standing still. For about three
+What the renderer's settings cost on a computer: `Ctrl+F8` in a battle, the mech standing still. For about three
 and a half minutes the mod (`mod/src/cost.cpp`) writes one change after another into `mw4hook.ini` - which mw4hook
 reads again while it runs -, each between two stretches with the player's own settings, and compares the frames'
 lengths. The table is in `mw4vr.log` (`cost:`); the settings are as they were afterwards. The key again ends it early.

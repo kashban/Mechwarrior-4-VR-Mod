@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------------------------
-// What each of the renderer's settings costs on this computer: Ctrl+Alt+F5 in a battle begins the measuring run (and
+// What each of the renderer's settings costs on this computer: Ctrl+F8 in a battle begins the measuring run (and
 // ends it early). mw4hook reads most of mw4hook.ini again when the file is saved; the run writes one change after
 // another into it, each between two stretches with the player's own settings, and compares the frames' lengths:
 //   own - change 1 - own - change 2 - own - ...
@@ -87,6 +87,7 @@ static bool costPutBack(const std::string &own) {
 }
 
 void costRepair() {
+    logf("cost: Ctrl+F8 in a battle measures what the renderer's settings cost");
     std::string own;
     if (!costRead(costKept(), &own)) return;
     if (costPutBack(own)) {
@@ -165,8 +166,8 @@ void costFrame(bool battle, bool paused) {
     const LONGLONG now = perfNow();
     const double ms = last ? (double)(now - last) * 1000.0 / (double)perfFreq() : 0;
     last = now;
-    const bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_MENU) & 0x8000) &&
-                      (GetAsyncKeyState(VK_F5) & 0x8000);
+    const bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
+                      (GetAsyncKeyState(VK_F8) & 0x8000);
     const bool hit = down && !was;
     was = down;
     if (hit && g_costOn) {

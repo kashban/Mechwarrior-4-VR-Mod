@@ -99,7 +99,7 @@ Other
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
-  Ctrl+Alt+F5                  measure what the renderer's settings cost on your computer: stand still for about
+  Ctrl+F8                      measure what the renderer's settings cost on your computer: stand still for about
                                3 minutes, the table is in mw4vr.log ("cost:"); again: end it early.
                                Your settings are put back afterwards
 
@@ -436,7 +436,7 @@ Sonstiges
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
-  Strg+Alt+F5                  messen, was die Einstellungen des Renderers auf deinem Rechner kosten: etwa
+  Strg+F8                      messen, was die Einstellungen des Renderers auf deinem Rechner kosten: etwa
                                3 Minuten still stehen, die Tabelle steht in mw4vr.log ("cost:"); nochmal:
                                vorzeitig beenden. Deine Einstellungen sind danach wieder wie vorher
 
