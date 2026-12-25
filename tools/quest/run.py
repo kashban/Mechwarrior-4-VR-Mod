@@ -12,6 +12,7 @@ emulator's among them; "container=<number>" another container). The battle is st
 by code", the keys come from a test plan (mod/src/e2e.cpp). The headset is told that it is worn while the runs go
 on, and the settings' files come back at the end. A run whose pictures stop for a minute counts as frozen; its log
 is kept (with jerk_log=1 every thread's place stands in it).
+With another device or an emulator on the same PC: name the headset in the variable ANDROID_SERIAL first.
 """
 
 import argparse

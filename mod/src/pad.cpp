@@ -578,7 +578,16 @@ void padFrame() {
         return;
     }
     static bool hinted;
-    if (!hinted && g_mechSeated && !g_menuMode) hinted = true, noteShow(L"Controllers: hold X and Y for the help", 8);
+    static int seatFrames;
+    // (a second in the seat: a battle's very first frame has the cockpit too, before the flight around the mech)
+    static DWORD seatAt;
+    if (!g_mechSeated || g_mechSeat.outside || g_menuMode)
+        seatAt = 0;
+    else if (!seatAt)
+        seatAt = GetTickCount() | 1;
+    else if (!hinted && g_frame - g_vrEyesFrame <= 2 && GetTickCount() - seatAt > 1000 && ++seatFrames > 30)
+        hinted = true, noteShow(L"Help: hold X and Y", 8);
+    if (!seatAt) seatFrames = 0;
     static bool seen;
     if (!seen && (fabsf(ls.x) > 0.5f || fabsf(ls.y) > 0.5f || fabsf(rs.x) > 0.5f || fabsf(rs.y) > 0.5f ||
                   fl(s.trig[L]) > 0.5f || fl(s.trig[R]) > 0.5f)) {

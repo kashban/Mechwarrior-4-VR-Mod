@@ -1390,10 +1390,21 @@ static bool labBmp(const std::wstring &path, UINT &w, UINT &h, std::vector<uint8
 // The screens that are known: mw4vr_menu\<name>_sig.ppm is a screen's look, <name>_<stage>.pgm are its depth maps.
 static void labScreens() {
     g_screensRead = true;
+    const DWORD t0 = GetTickCount();
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((g_dir + L"mw4vr_menu\\*_sig.ppm").c_str(), &fd);
+    HANDLE h = FindFirstFileW((g_dir + L"mw4vr_menu\\*_sig*.p?m").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return;
+    // (all that are there, read once: under Wine each asking for a file that is not there searches the whole folder)
+    std::vector<std::wstring> there;
+    auto isThere = [&](const std::wstring &name) {
+        for (const std::wstring &t : there)
+            if (!_wcsicmp(t.c_str(), name.c_str())) return true;
+        return false;
+    };
     do {
+        there.push_back(fd.cFileName);
+        const size_t len = wcslen(fd.cFileName);
+        if (len <= 8 || _wcsicmp(fd.cFileName + len - 8, L"_sig.ppm")) continue;
         LabScreen s;
         s.name = fd.cFileName;
         s.name.resize(s.name.size() - 8); // "_sig.ppm"
@@ -1408,28 +1419,31 @@ static void labScreens() {
     for (LabScreen &s : g_screens) {
         std::vector<uint8_t> whole, use;
         UINT w = 0, ht = 0;
-        const bool pic = labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
+        const bool pic = isThere(s.name + L"_siga.ppm") &&
+                         labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
                          w == LAB_SIG_W && ht == LAB_SIG_H;
         // <name>_sigm.pgm says which cells of a look count - black: this one does not. It belongs to the whole
         // picture's look where the screen has one (a film shows in that picture, another of its pictures every
         // frame), and to the backdrop's look else: a screen whose backdrop holds a picture that changes - a planet
         // seen from its orbit, an arena's poster and the adverts beside it - is one screen with any of them.
-        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, use, nullptr, nullptr) ||
+        if (!isThere(s.name + L"_sigm.pgm") ||
+            !labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, use, nullptr, nullptr) ||
             w != LAB_SIG_W || ht != LAB_SIG_H)
             use.clear();
         if (!pic)
             s.part = use;
         else if (g_apiMode)
             s.whole = whole, s.use = use;
-        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigt.pgm", '5', w, ht, s.title, nullptr, nullptr) ||
+        if (!isThere(s.name + L"_sigt.pgm") ||
+            !labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigt.pgm", '5', w, ht, s.title, nullptr, nullptr) ||
             w != LAB_TIT_W || ht != LAB_TIT_H)
             s.title.clear();
     }
     unsigned titled = 0;
     for (const LabScreen &s : g_screens) titled += s.title.empty() ? 0 : 1;
     logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm), %u of them by their title as well "
-         "(<name>_sigt.pgm)",
-         (unsigned)g_screens.size(), titled);
+         "(<name>_sigt.pgm), %lu ms",
+         (unsigned)g_screens.size(), titled, GetTickCount() - t0);
 }
 
 // how far two looks are apart: the mean of their bytes' differences

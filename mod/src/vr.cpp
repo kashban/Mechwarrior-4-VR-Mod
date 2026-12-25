@@ -3425,11 +3425,12 @@ bool vrApiInit(ID3D11Device *dev, ID3D11DeviceContext *ctx) {
     const int enabled = GetPrivateProfileIntW(L"vr", L"enabled", 0, ini.c_str());
     if (!enabled) return false;
     g_dev = dev, g_imm = ctx;
+    fastUnstickStart();
     if (!g_compile) { // (on the mod's own way the shaders' hook finds it; a cockpit of ours needs it here as well)
         wchar_t sys[MAX_PATH];
         GetSystemDirectoryW(sys, MAX_PATH);
         wcscat_s(sys, L"\\d3dcompiler_47.dll");
-        if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+        if (HMODULE m = LoadLibraryW(sys)) g_compile = fastCompiler(m);
     }
     if (enabled == 3) logf("vr: [vr] enabled=3 - a headset is looked for; without one the game is played on the monitor");
     if (enabled == 2) { // on the monitor: the settings a cockpit of ours goes by, and no headset's runtime
@@ -3594,6 +3595,9 @@ bool vrMenusInEyes() {
     }
     return on && !s_turnOn && g_vr.tracking;
 }
+static XrCompositionLayerQuad s_flatQ[2]; // the last menu's or loading's screens, and their frame
+static uint32_t s_flatN;
+static unsigned s_flatFrame = 0x80000000u;
 static XrView s_menuView[2];
 static unsigned s_menuViewFrame = ~0u;
 // where the menus' screens stand: ahead of where the head looked, level, when the menus began (after each battle anew)
@@ -4650,6 +4654,12 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
         // so both screens are there when the picture comes up)
         if (end.hud && end.p00 > 0 && end.p11 > 0 && g_apiWanted && g_vr.haveRef)
             vrApiPut(g_apiHudSc, ctx, hud, "the HUD", g_vr.tracking && g_vr.hudLayer && !g_helpOn ? 2 : 1);
+        // ([vr] menus_in_eyes: the loading's last picture stays till the battle's comes - ten seconds of black else,
+        // where the first battle's cockpit is made ready)
+        if (vrMenusInEyes() && g_frame - s_flatFrame <= 2) {
+            s_flatFrame = g_frame;
+            for (uint32_t k = 0; k < s_flatN; ++k) layers[nl++] = (const XrCompositionLayerBaseHeader *)&s_flatQ[k];
+        }
     } else if (!end.stereo && end.flat && g_apiWanted && vrApiPut(g_apiFlat, ctx, end.flat, "menus")) {
         if (end.flatR && vrApiPut(g_apiFlatR, ctx, end.flatR, "menus, the right eye")) {
             // [vr] menu_3d: a picture for each eye, each on the screen its relief was made for - screen_width wide,
@@ -4672,6 +4682,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
             layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[0];
         }
         recScreen(g_apiFlat.sc);
+        s_flatN = min(nl, 2u), s_flatFrame = g_frame;
+        for (uint32_t k = 0; k < s_flatN; ++k) s_flatQ[k] = hq[k];
     }
     // [vr] layers_in_eyes=1: a runtime that shows one screen beside the eyes' pictures and no more (WinlatorXR's, on
     // the headset itself) gets the eyes' pictures alone - the frame's screens are drawn into them here (rec.cpp),

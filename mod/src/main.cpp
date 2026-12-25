@@ -536,6 +536,11 @@ void mouseInstall() {
 // own window is in front - the two together would be a still picture. So the three messages that tell the
 // game it left the foreground are kept from it: its window procedure is wrapped, once.
 static WNDPROC g_behindPrev;
+static HWND frontWindow() { // the runtime's window, where VR is on all the time ([vr] menus_in_eyes); null: it is not
+    static const bool want = GetPrivateProfileIntW(L"vr", L"vr_window_front", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    HWND v = want && vrMenusInEyes() ? FindWindowW(L"OpenXR Simulator", nullptr) : nullptr;
+    return v && IsWindowVisible(v) ? v : nullptr;
+}
 static volatile LONG g_behindKeyAsked; // how often the game or mw4hook asked for a mouse button's state in a menu
 static bool g_behindUni;
 static LRESULT CALLBACK behindProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
@@ -544,6 +549,8 @@ static LRESULT CALLBACK behindProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         if (told++ < 3) logf("focus: the game is not told that it left the foreground (message %04x, run_behind)", m);
         return 0;
     }
+    // (the game sizes its window anew for a battle and for its menus, and came to the front with it)
+    if (m == WM_WINDOWPOSCHANGING && lp && frontWindow()) ((WINDOWPOS *)lp)->flags |= SWP_NOACTIVATE | SWP_NOZORDER;
     if (m == WM_CLOSE || m == WM_DESTROY) costStop("the game ends"), vrShutdown();
     if (m == WM_LBUTTONDOWN || m == WM_LBUTTONUP) {
         static int seen[2];
@@ -625,18 +632,38 @@ static int behindImports(HMODULE m) {
 // five times a mission at most. Not before the headset got the eyes' pictures for 30 frames on end behind the game's
 // window: at a mission's end the game takes the front itself for its menu, with the last pictures just gone. Taken
 // from it there the menu's cursor could not be moved any more.
-// With [vr] menus_in_eyes there is VR all the time: the window is put in front at once, whenever the game's is.
+// With [vr] menus_in_eyes there is VR all the time: whenever the game's window comes to the front the runtime's is put
+// back there, by a thread - while a mission is loaded the game draws no picture for ten seconds.
+static DWORD WINAPI frontThread(void *) {
+    unsigned n = 0;
+    for (;; Sleep(20)) {
+        HWND w = *(HWND *)GM_HWND;
+        if (!w || GetForegroundWindow() != w) continue;
+        HWND v = frontWindow();
+        if (!v) continue;
+        BringWindowToTop(v);
+        SetForegroundWindow(v);
+        if (++n <= 20)
+            logf("focus: frame %u: the game's window came to the front - the headset's is put back (%u)", g_frame, n);
+        Sleep(80);
+    }
+}
 static void vrWindowFront(HWND w) {
     static int want = -1, tries, steady;
     static DWORD last;
     if (want < 0) want = GetPrivateProfileIntW(L"vr", L"vr_window_front", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
     if (!want || !w) return;
+    if (vrMenusInEyes()) {
+        static HANDLE thread;
+        if (!thread) thread = CreateThread(nullptr, 0, frontThread, nullptr, 0, nullptr);
+        if (thread) return;
+    }
     // (a mission's film is drawn for both eyes as well: what counts is that the headset got the eyes' pictures)
     const unsigned ago = g_frame - g_vrEyesFrame;
     if (ago > 60) tries = 0;
     steady = ago <= 1 && GetForegroundWindow() == w ? steady + 1 : 0;
     const DWORD now = GetTickCount();
-    if (vrMenusInEyes() ? !steady || now - last < 200 : steady < 30 || tries >= 5 || now - last < 1000) return;
+    if (steady < 30 || tries >= 5 || now - last < 1000) return;
     HWND v = FindWindowW(L"OpenXR Simulator", nullptr);
     if (!v || !IsWindowVisible(v)) return;
     last = now, ++tries;

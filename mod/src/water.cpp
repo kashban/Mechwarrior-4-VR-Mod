@@ -223,7 +223,7 @@ static HRESULT STDMETHODCALLTYPE H_WaterPixelShader(ID3D11Device *d, const void 
         const UINT len = GetSystemDirectoryW(sys, MAX_PATH);
         if (len && len < MAX_PATH - 32) {
             wcscat_s(sys, L"\\d3dcompiler_47.dll");
-            if (HMODULE m = LoadLibraryW(sys)) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+            if (HMODULE m = LoadLibraryW(sys)) g_compile = fastCompiler(m);
         }
     }
     ID3DBlob *b = nullptr, *err = nullptr;

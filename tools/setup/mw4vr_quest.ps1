@@ -70,7 +70,7 @@ function Read-DeviceList([string]$Text) {
 # $Path: below the game's folder, with /. What the game and the mods read is copied, not what they and their player have
 # written or collected. TexturesHD: with it the headset works four minutes at every battle's start.
 function Test-QuestFile([string]$Path) {
-    if ($Path -match '^(mw4vr_videos|mw4vr_shots|screenshots|EditorDocs|eBooks|Content/TexturesHD|mw4vr_menu/[^/]+)/') { return $false }
+    if ($Path -match '^(mw4vr_videos|mw4vr_shots|mw4vr_cache|screenshots|EditorDocs|eBooks|Content/TexturesHD|mw4vr_menu/[^/]+)/') { return $false }
     if ($Path -match '^mw4vr_menu/[0-9a-f]{16}_s\d\.bmp$') { return $false } # (a screen's dump)
     if ($Path -match '\.(log|dmp|mp4|bak|new|old|orig|default)$' -and $Path -notmatch '^(Content|RESOURCE)/') { return $false }
     if ($Path -match '\.(before_\w+|bak\d*)$') { return $false }
