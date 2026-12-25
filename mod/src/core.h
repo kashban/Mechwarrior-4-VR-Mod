@@ -1536,6 +1536,61 @@ static inline void mcEyeClip(const float *p, const float *pos, const float *q, c
     out[1] = (2 * v[1] - (tn[2] + tn[3]) * out[2]) / (tn[2] - tn[3]);
 }
 
+// Where a ray meets a screen: from p along -z of the turn q (x y z w; a controller's aim), onto a screen w x h about at,
+// turned by sq (it is seen from its +z). uv: the place on it, 0 .. 1 from the left and from the top, beyond that beside
+// it. false: the ray does not go there.
+static inline bool mcRayScreen(const float *p, const float *q, const float *at, const float *sq, float w, float h,
+                               float *uv) {
+    const float ahead[3] = {0, 0, -1}, from[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+    const float back[4] = {-sq[0], -sq[1], -sq[2], sq[3]};
+    float d[3], o[3], v[3];
+    mcQuatTurn(q, ahead, d), mcQuatTurn(back, d, v), mcQuatTurn(back, from, o);
+    if (!(o[2] > 0.01f) || !(v[2] < -0.05f) || !(w > 0) || !(h > 0)) return false;
+    const float t = -o[2] / v[2];
+    uv[0] = 0.5f + (o[0] + t * v[0]) / w, uv[1] = 0.5f - (o[1] + t * v[1]) / h;
+    return true;
+}
+// A menu's pointer led by a controller's ray and by a stick. The ray's place is calmed (a hand is never still); the
+// stick takes the pointer over until the ray has moved on by MC_POINT_BACK; and while the trigger is pulled the pointer
+// stays, so the pull does not move it off what is to be pressed - moved on by MC_POINT_DRAG it is dragged.
+struct McPoint {
+    bool have = false, stick = false, held = false, drag = false;
+    float ray[2] = {}, from[2] = {}; // the calmed place; where the stick or the trigger took over
+};
+static const float MC_POINT_BACK = 0.04f, MC_POINT_DRAG = 0.03f;
+// hit: the ray's place this frame (null: none), at: the pointer, moved here; true: the ray leads it
+static inline bool mcPointStep(McPoint &s, const float *hit, bool stick, bool pull, float *at) {
+    if (!hit) {
+        s.have = s.held = s.drag = false; // (whether the stick has it stays)
+        return false;
+    }
+    auto far_ = [&](float d) {
+        const float x = s.ray[0] - s.from[0], y = s.ray[1] - s.from[1];
+        return x * x + y * y > d * d;
+    };
+    if (!s.have) {
+        s.have = true, s.ray[0] = hit[0], s.ray[1] = hit[1];
+        if (s.stick) s.from[0] = hit[0], s.from[1] = hit[1];
+    } else {
+        const float x = hit[0] - s.ray[0], y = hit[1] - s.ray[1];
+        const float k = fminf(fmaxf(sqrtf(x * x + y * y) / 0.03f, 0.15f), 1.0f);
+        s.ray[0] += k * x, s.ray[1] += k * y;
+    }
+    if (stick) s.stick = true, s.from[0] = s.ray[0], s.from[1] = s.ray[1];
+    if (s.stick) {
+        if (!far_(MC_POINT_BACK)) return false;
+        s.stick = false;
+    }
+    if (pull && !s.held) s.drag = false, s.from[0] = s.ray[0], s.from[1] = s.ray[1];
+    s.held = pull;
+    if (pull && !s.drag) {
+        if (!far_(MC_POINT_DRAG)) return true;
+        s.drag = true;
+    }
+    at[0] = fminf(fmaxf(s.ray[0], 0.0f), 0.999f), at[1] = fminf(fmaxf(s.ray[1], 0.0f), 0.999f);
+    return true;
+}
+
 // ---- frame pacing (vr.cpp) ----
 // How many of the headset's display periods a frame stood: the time between its display time and the next
 // submitted frame's, in periods (rounded; the runtime's times jitter by a little). 0: no time between them.

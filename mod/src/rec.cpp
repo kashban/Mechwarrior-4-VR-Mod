@@ -771,7 +771,7 @@ bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *cons
         for (int i = 0; i < nd; ++i) {
             const int e = draw[i].eye;
             UINT w = ed[e].Width, h = ed[e].Height;
-            insetUsed(&w, &h);
+            if (!empty) insetUsed(&w, &h); // (a menu alone: the whole image)
             const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
             ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv[e], nullptr);
             ORIG(RecPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);

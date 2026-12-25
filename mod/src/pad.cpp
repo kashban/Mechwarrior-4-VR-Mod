@@ -132,6 +132,9 @@ struct Pad {
     MW4InputState in = {};      // ... what it was told last
     bool told = false;          // ... and it holds something of ours
     float px = 0.5f, py = 0.5f; // a menu's pointer, parts of the game's picture
+    bool pointRay = false;      // [controllers] menu_point: the right controller points at a menu
+    XrSpace aim = XR_NULL_HANDLE;
+    McPoint point;
     unsigned mouseDown = 0;
     DWORD minHold = 150;       // a press lasts at least this long (ms): the game looks once a frame, see set
     DWORD downAt[B_COUNT] = {};
@@ -164,6 +167,7 @@ void readIni() {
     // own shows VR exactly then; while the game's window is in front it shows the flat screen and makes pointer and
     // keys of the controllers itself - both at once would be every click twice.
     s.onlyBehind = GetPrivateProfileIntW(L"controllers", L"only_behind", 0, ini.c_str()) != 0;
+    s.pointRay = GetPrivateProfileIntW(L"controllers", L"menu_point", 0, ini.c_str()) != 0;
     for (int i = 0; i < B_COUNT; ++i) {
         GetPrivateProfileStringW(L"controllers", kBtn[i].key, kBtn[i].def, b, 64, ini.c_str());
         int t = parseTarget(b);
@@ -439,6 +443,11 @@ void padInit() {
         logf("controllers: only %u of 13 actions could be made - the controllers stay off", (unsigned)bind.size());
         return;
     }
+    XrAction aim = XR_NULL_HANDLE;
+    if (s.pointRay) {
+        aim = make(XR_ACTION_TYPE_POSE_INPUT, "right_aim", &hands[R], 1);
+        add(aim, "/user/hand/right/input/aim/pose");
+    }
     XrInteractionProfileSuggestedBinding sb = {XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     sb.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
     sb.countSuggestedBindings = (uint32_t)bind.size();
@@ -455,6 +464,14 @@ void padInit() {
     if (XR_FAILED(r)) {
         logf("controllers: xrAttachSessionActionSets failed (%d)", (int)r);
         return;
+    }
+    PFN_xrCreateActionSpace space = nullptr;
+    if (aim && get(space, "xrCreateActionSpace")) {
+        XrActionSpaceCreateInfo ci = {XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        ci.action = aim, ci.subactionPath = hands[R], ci.poseInActionSpace.orientation.w = 1;
+        r = space(g_vr.session, &ci, &s.aim);
+        if (XR_FAILED(r)) s.aim = XR_NULL_HANDLE;
+        logf(s.aim ? "controllers: the right one points at the menus" : "controllers: no aim to point with (%d)", (int)r);
     }
     HMODULE d = GetModuleHandleW(L"dinput.dll");
     s.feed = d ? (void(WINAPI *)(long, long, unsigned, unsigned))GetProcAddress(d, "MW4VR_MouseFeed") : nullptr;
@@ -488,6 +505,7 @@ bool padPoint(float x, float y) {
     float was[2];
     if (!padPointer(&was[0], &was[1])) return false;
     s.px = fminf(fmaxf(x, 0.0f), 0.999f), s.py = fminf(fmaxf(y, 0.0f), 0.999f);
+    s.point.stick = true, s.point.from[0] = s.point.ray[0], s.point.from[1] = s.point.ray[1]; // (as the stick would)
     return true;
 }
 
@@ -724,6 +742,19 @@ void padFrame() {
             if (w && GetClientRect(w, &rc) && rc.right > 0 && rc.bottom > 0) {
                 s.px = fminf(fmaxf(s.px + (float)mx * 0.667f / (float)rc.right, 0.0f), 0.999f);
                 s.py = fminf(fmaxf(s.py + (float)my * 0.667f / (float)rc.bottom, 0.0f), 0.999f);
+            }
+            if (s.aim) {
+                float hit[2], at[2] = {s.px, s.py};
+                const bool there = vrMenuPoint(s.aim, &hit[0], &hit[1]);
+                // (and a moment longer: the game takes the click a frame or two after it was let go)
+                static DWORD pulled;
+                if ((s.mouseDown & 1) || fl(s.trig[R]) > 0.15f) pulled = now | 1;
+                const bool pull = pulled && now - pulled < 150;
+                if (mcPointStep(s.point, there ? hit : nullptr, mx || my, pull, at)) {
+                    static bool said;
+                    if (!said) said = true, logf("controllers: the right one's aim moves the menu's pointer (%.2f, %.2f)", at[0], at[1]);
+                    s.px = at[0], s.py = at[1];
+                }
             }
             mx = my = 0;
         } else if (g_menuMode && (mx || my) && w && GetClientRect(w, &rc) && ClientToScreen(w, &o) && GetCursorPos(&c)) {

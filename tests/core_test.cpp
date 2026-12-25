@@ -1085,6 +1085,52 @@ static void testGlassScale() {
         u.room = 3, u.since = 59.5f, u.hold = 0;
         CHECK(second(u, 10, 1) && u.step == 0 && u.pause == 5);
     }
+    { // a controller's ray onto a menu's screen
+        const float still[4] = {0, 0, 0, 1}, at[3] = {0, 0, -2.5f}, hand[3] = {0.2f, -0.3f, -0.4f};
+        float uv[2] = {};
+        CHECK(mcRayScreen(hand, still, at, still, 4, 3, uv) && nearly(uv[0], 0.55f) && nearly(uv[1], 0.6f));
+        // turned to the left by atan(0.5), 2.1 m off: 1.05 m further left
+        const float a = 0.5f * atanf(0.5f), left[4] = {0, sinf(a), 0, cosf(a)};
+        CHECK(mcRayScreen(hand, left, at, still, 4, 3, uv) && nearly(uv[0], 0.55f - 1.05f / 4) && nearly(uv[1], 0.6f));
+        const float up[4] = {sinf(a), 0, 0, cosf(a)};
+        CHECK(mcRayScreen(hand, up, at, still, 4, 3, uv) && nearly(uv[0], 0.55f) && nearly(uv[1], 0.6f - 1.05f / 3));
+        const float back[4] = {0, 1, 0, 0}, side[4] = {0, sinf(0.7853982f), 0, cosf(0.7853982f)};
+        CHECK(!mcRayScreen(hand, back, at, still, 4, 3, uv) && !mcRayScreen(hand, side, at, still, 4, 3, uv));
+        const float behind[3] = {0, 0, -3};
+        CHECK(!mcRayScreen(behind, still, at, still, 4, 3, uv) && !mcRayScreen(hand, still, at, still, 0, 3, uv));
+        CHECK(!mcRayScreen(hand, still, at, still, 4, 0, uv));
+        // a screen on the left, turned to who stands in the middle: straight at it is its middle
+        const float wall[3] = {-2, 0.5f, 0}, eye[3] = {0, 0.5f, 0};
+        CHECK(mcRayScreen(eye, side, wall, side, 4, 3, uv) && nearly(uv[0], 0.5f) && nearly(uv[1], 0.5f));
+    }
+    { // the menu's pointer between ray and stick
+        McPoint p;
+        float at[2] = {0.5f, 0.5f};
+        float hit[2] = {0.3f, 0.4f};
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.3f) && nearly(at[1], 0.4f));
+        hit[0] = 0.303f; // a trembling hand: a part of the way
+        CHECK(mcPointStep(p, hit, false, false, at) && at[0] > 0.3003f && at[0] < 0.301f);
+        hit[0] = 0.6f; // a real move: at once
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.6f));
+        hit[0] = 0.62f; // the trigger pulled: it stays
+        for (int i = 0; i < 40; ++i) CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.6f));
+        hit[0] = 0.7f; // ... and is dragged from there on
+        CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.7f));
+        hit[0] = 0.71f;
+        for (int i = 0; i < 60; ++i) mcPointStep(p, hit, false, true, at);
+        CHECK(fabsf(at[0] - 0.71f) < 0.001f);
+        CHECK(mcPointStep(p, hit, false, false, at));
+        at[0] = 0.2f; // the stick has it, until the hand moves on
+        CHECK(!mcPointStep(p, hit, true, false, at) && at[0] == 0.2f);
+        hit[0] = 0.73f;
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.2f);
+        CHECK(!mcPointStep(p, nullptr, false, false, at) && at[0] == 0.2f);
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.2f); // (back on the screen: still the stick's)
+        hit[0] = 0.8f;
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.8f));
+        hit[0] = 1.1f, hit[1] = -0.1f; // beside the screen: at its edge
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.999f) && at[1] == 0);
+    }
     { // a stick's throw as an aim's speed
         float x, y;
         mcStickAim(0.575f, -1, 0.15f, 0, &x, &y); // each axis squared, past the dead zone

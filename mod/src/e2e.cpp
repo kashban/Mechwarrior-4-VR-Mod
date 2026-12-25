@@ -158,8 +158,9 @@ static void e2eInit() {
         g_e2eShots.push_back(t);
         p = end;
     }
-    GetPrivateProfileStringW(L"e2e", L"keys", L"", b, 512, plan);
-    for (const wchar_t *p = b; *p;) {
+    std::vector<wchar_t> keys(16384); // (a pointer led along a way is many places)
+    GetPrivateProfileStringW(L"e2e", L"keys", L"", keys.data(), (DWORD)keys.size(), plan);
+    for (const wchar_t *p = keys.data(); *p;) {
         while (*p == L' ') ++p;
         wchar_t *end;
         E2eKey k = {};

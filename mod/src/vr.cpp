@@ -3631,6 +3631,41 @@ static XrPosef vrMenuRef() {
     return g_vr.haveRef ? g_vr.ref : XrPosef{{0, 0, 0, 1}, {0, 0, 0}};
 }
 
+// the screen a menu was shown on last, for a controller to point at: between the eyes
+static XrCompositionLayerQuad s_pointQ;
+static unsigned s_pointFrame = 0x80000000u;
+static void vrPointKeep(const XrCompositionLayerQuad *q, uint32_t eyes) {
+    s_pointQ = q[0], s_pointFrame = g_frame;
+    if (eyes < 2) return;
+    const XrVector3f &a = q[0].pose.position, &b = q[1].pose.position;
+    s_pointQ.pose.position = {(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2};
+}
+bool vrMenuPoint(XrSpace hand, float *x, float *y) {
+    static PFN_xrLocateSpace locate;
+    if (!locate) {
+        PFN_xrVoidFunction f = nullptr;
+        if (!g_vr.gipa || XR_FAILED(g_vr.gipa(g_vr.instance, "xrLocateSpace", &f)) || !f) return false;
+        locate = (PFN_xrLocateSpace)f;
+    }
+    if (g_frame - s_pointFrame > 3) return false;
+    XrSpaceLocation at = {XR_TYPE_SPACE_LOCATION};
+    if (!g_apiFs.predictedDisplayTime || XR_FAILED(locate(hand, g_vr.space, g_apiFs.predictedDisplayTime, &at))) return false;
+    const XrSpaceLocationFlags need = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    static int was = -1, told; // (a controller laid aside has no place)
+    const int placed = (at.locationFlags & need) == need;
+    if (placed != was && told++ < 6)
+        logf("controllers: the right one's aim %s", placed ? "has a place" : "has no place - the stick moves the pointer");
+    was = placed;
+    if (!placed) return false;
+    float uv[2];
+    if (!mcRayScreen(&at.pose.position.x, &at.pose.orientation.x, &s_pointQ.pose.position.x, &s_pointQ.pose.orientation.x,
+                     s_pointQ.size.width, s_pointQ.size.height, uv))
+        return false;
+    if (uv[0] < -0.15f || uv[0] > 1.15f || uv[1] < -0.15f || uv[1] > 1.15f) return false; // (well beside it: not meant)
+    *x = uv[0], *y = uv[1];
+    return true;
+}
+
 int vrApiBegin(MW4Eye *eyes, bool camera) {
     {
         static DWORD lastIni; // the settings are read again now and then, as on the mod's own way
@@ -4495,8 +4530,8 @@ static bool vrMenuEyes(ID3D11DeviceContext *ctx, const XrCompositionLayerBaseHea
     static XrCompositionLayerProjectionView pv[2];
     static XrCompositionLayerProjection proj;
     proj = {XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-    UINT useW = g_vr.eyeW, useH = g_vr.eyeH;
-    insetUsed(&useW, &useH);
+    // (at the images' whole size: what a quality step saves there is for the battle, a menu has no need of it)
+    const UINT useW = g_vr.eyeW, useH = g_vr.eyeH;
     for (int e = 0; e < 2; ++e) {
         pv[e] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         pv[e].pose = s_menuView[e].pose;
@@ -4620,6 +4655,8 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
                 wideProbe(ctx, end.hud);
                 const bool crossNow = g_crossShown && g_crossSc != XR_NULL_HANDLE && !(g_fadeA > 0);
                 const uint32_t n = vrApiHud(hq, VR_LAYERS - nl - (crossNow ? 1 : 0), end);
+                if (end.paused && n == 1 && hq[0].subImage.imageRect.extent.width + 2 >= (int32_t)g_apiHudSc.w)
+                    vrPointKeep(hq, 1);
                 for (uint32_t k = 0; k < n; ++k) layers[nl++] = (const XrCompositionLayerBaseHeader *)&hq[k];
                 if (crossNow) {
                     const float far_ = g_vr.hudDistance > 0.1f ? g_vr.hudDistance : 200.0f;
@@ -4684,6 +4721,7 @@ void vrApiEnd(ID3D11DeviceContext *ctx, const ApiEnd &end) {
         recScreen(g_apiFlat.sc);
         s_flatN = min(nl, 2u), s_flatFrame = g_frame;
         for (uint32_t k = 0; k < s_flatN; ++k) s_flatQ[k] = hq[k];
+        vrPointKeep(hq, s_flatN);
     }
     // [vr] layers_in_eyes=1: a runtime that shows one screen beside the eyes' pictures and no more (WinlatorXR's, on
     // the headset itself) gets the eyes' pictures alone - the frame's screens are drawn into them here (rec.cpp),
