@@ -10,9 +10,11 @@ extern ID3D11Texture2D *g_maskZ[2];
 // What moves, carried on (mw4hook's interface, vr.cpp's thread): for each eye a picture half as large as the
 // mask, 16 bit floats. Where a thing has moved by its own - the renderer's motion of the pixel is not what the
 // camera's own step makes of a point that stands at its depth - xy is that difference, in parts of the picture
-// (y down) for the one frame, and w is 1; else all of it is 0. The cockpit and the arms are 0.
+// (y down) for the one frame, z how far the thing is (the mask's value) and w is 1; else all of it is 0. The cockpit
+// and the arms are 0.
 extern ID3D11Texture2D *g_maskMv[2];
 extern unsigned g_maskMvFrame[2]; // the frame it was made in
+extern bool g_maskMvSlow; // it also tells what moves too slowly to be carried on ([vr] world_move=2, to look at)
 extern bool g_maskCarry;          // vr.cpp has textures to hand it to the thread in: it is made
 // the distance the cockpit ends at for the mask where the game's own cockpit is drawn, in the world's units
 float maskRange();

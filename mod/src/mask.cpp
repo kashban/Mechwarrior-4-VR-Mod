@@ -95,6 +95,7 @@ cbuffer V : register(b2) {
     float4 lim;              // x: how far apart in pixels counts as moved; y: the same for what is carried on;
                              // z: and how far in the world, metres a frame; w: from where it is carried on in full
     row_major float4x4 toWorld; // this frame's clip space -> the world
+    float4 show;             // x above 0.5: what moves too slowly to be carried on is told as well
 };
 float4 ps_move(float4 p : SV_Position) : SV_Target {
     float d = zt.Load(int3(p.xy * k.zw, 0));
@@ -110,11 +111,12 @@ float4 ps_move(float4 p : SV_Position) : SV_Target {
 // The same for the thread, which carries what moves on by its own way (mask.h, g_maskMv): into a picture half as
 // large, the way itself. p: the half picture's pixel - the four of the mask's it covers meet at twice its place.
 Texture2D<float> mk : register(t2); // the eye's mask, as made above
-// one pixel of the eye's picture (q: its middle): its own way and a 1, or nothing
+// one pixel of the eye's picture (q: its middle): its own way, its distance (the mask's value) and a 1, or nothing
 float4 mv1(float2 q) {
     float2 uv = q * mv.zw;
     if (uv.x < 0 || uv.y < 0 || uv.x > 1 || uv.y > 1) return float4(0, 0, 0, 0);
-    if (mk.Load(int3(q, 0)) > 0.95) return float4(0, 0, 0, 0); // the cockpit, an arm
+    float near = mk.Load(int3(q, 0));
+    if (near > 0.95) return float4(0, 0, 0, 0); // the cockpit, an arm
     float d = zt.Load(int3(q * k.zw, 0));
     if ((k.y > 0.5 ? d : 1 - d) < 0.000001) return float4(0, 0, 0, 0); // the sky
     float4 c = mul(back, float4(uv.x * 2 - 1, 1 - uv.y * 2, d, 1));
@@ -133,31 +135,35 @@ float4 mv1(float2 q) {
         float3 g = a.xyz / a.w - b.xyz / b.w;
         // (not carried on; how fast it is against the limit goes along, for [vr] world_move=2 to show)
         float sp = length(g);
-        if (sp < lim.z) return float4(0, 0, sp / lim.z, 0);
+        if (sp < lim.z) return float4(0, 0, show.x > 0.5 ? sp / lim.z : 0, 0);
         // From there up to lim.w more and more of its way, and all of it above. With one limit and nothing in
         // between, a mech that turns had a hole about the place it turns on - there it stands in the world -,
         // and at the hole's rim what was carried on went two to four pixels a frame beside what was not: the
         // part's edge flickered ([vr] world_move=2 showed the hole as rings, 2026-12-03).
         own *= smoothstep(lim.z, lim.w, sp);
     }
-    return float4(own, 0, 1);
+    return float4(own, near, 1);
 }
 // A pixel of the half picture moves if any of its four does, or one within two pixels of them: the mean way of those. (With
 // one of the four asked alone, a moving thing's rim fell through where that one was the ground behind it - and
 // the thread left the rim where it was drawn while the thing went on: a thin line beside the mech, every frame
 // carried on. The ground's pixel next to a thing goes with it now, which does not show.)
+// z: how far the thing is, the nearest of them (the mask's value). The ground's pixel beside a thing tells the
+// ground's distance, and looked for by that one the thing is not found where it is: with the camera circling the
+// mech at 27 pictures a second its thin antennas stood many times over, its rims twice (recording of 2026-12-24).
 float4 ps_mv(float4 p : SV_Position) : SV_Target {
     float2 b = floor(p.xy) * 2;
     float4 s = float4(0, 0, 0, 0);
-    float slow = 0; // the fastest of what moves here below the limit, as a share of the limit
+    float slow = 0, near = 0; // slow: the fastest of what moves here below the limit, as a share of the limit
     for (int y = -2; y <= 3; ++y)
         for (int x = -2; x <= 3; ++x) {
             float4 m = mv1(b + float2(x, y) + 0.5);
-            slow = max(slow, m.z);
+            if (m.w > 0.5) near = max(near, m.z);
+            else slow = max(slow, m.z);
             s += float4(m.xy, 0, m.w);
         }
     if (s.w < 0.5) return float4(0, 0, slow, 0);
-    return float4(s.xy / s.w, 0, 1);
+    return float4(s.xy / s.w, near, 1);
 }
 float4 ps_arm(VA i) : SV_Target {
     float v = i.a.y >= 1 ? 1 : i.a.y + i.a.z * min(1, 1 / max(i.a.x, 1));
@@ -171,6 +177,7 @@ ID3D11Texture2D *g_maskZ[2];
 unsigned g_maskFrame[2] = {~0u, ~0u};
 ID3D11Texture2D *g_maskMv[2];
 unsigned g_maskMvFrame[2] = {~0u, ~0u};
+bool g_maskMvSlow;
 bool g_maskCarry;
 
 static ID3D11VertexShader *g_mkVS;
@@ -684,7 +691,7 @@ static bool mkMoveCreate() {
         code->Release();
     }
     D3D11_BUFFER_DESC cd = {};
-    cd.ByteWidth = 160, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.ByteWidth = 176, cd.Usage = D3D11_USAGE_DYNAMIC, cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     return ok && SUCCEEDED(ORIG(PFN_CreateBuffer, g_dev, VT_Dev_CreateBuffer)(g_dev, &cd, nullptr, &g_mkMoveCB));
 }
@@ -936,7 +943,8 @@ static void mkWrite(ID3D11DeviceContext *c, int e, bool twin, UINT W, UINT H, fl
         ID3D11RenderTargetView *hrt = g_maskMv[e] ? (ID3D11RenderTargetView *)mkView(g_maskMv[e], false) : nullptr;
         D3D11_MAPPED_SUBRESOURCE cm;
         if (hrt && mkSrv[e] && SUCCEEDED(ORIG(PFN_Map, c, VT_Ctx_Map)(c, g_mkMoveCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &cm))) {
-            float v[40] = {};
+            float v[44] = {};
+            v[40] = g_maskMvSlow ? 1.0f : 0.0f;
             memcpy(v, mv->back, sizeof mv->back);
             memcpy(v + 24, mv->world, sizeof mv->world);
             v[22] = MK_CARRY_MPS * mv->dt, v[23] = MK_CARRY_FULL_MPS * mv->dt;

@@ -630,6 +630,7 @@ static bool vrInitSized(UINT width, UINT height) {
     s_tWalk = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_walk", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tMove = g_maskOn && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s_tMoveShow = s_tMove && GetPrivateProfileIntW(L"vr", L"world_move", 1, (g_dir + L"mw4vr.ini").c_str()) == 2;
+    g_maskMvSlow = s_tMoveShow;
     s_tOutside = (float)GetPrivateProfileIntW(L"vr", L"world_outside", 70, (g_dir + L"mw4vr.ini").c_str());
     if (!(s_tOutside >= 0 && s_tOutside <= 2000)) s_tOutside = 70;
     g_maskOutRange = s_tOutside; // (mask.cpp: from outside the mech, what is nearer stays)
@@ -1780,7 +1781,8 @@ cbuffer C : register(b0) {
                        // mcMarkRows); h2.w above 0.5: there is a picture of it
 };
 Texture2D<float4> bx : register(t3); // the box on a target (mark_hlsl.h, ps_patch)
-Texture2D mvt : register(t2); // what moves: xy its own way in a frame (parts of the picture, y down), w 1 - else 0
+Texture2D mvt : register(t2); // what moves: xy its own way in a frame (parts of the picture, y down), z its distance
+                              // (the mask's value), w 1 - else 0
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     V o;
@@ -1802,6 +1804,12 @@ float4 moves(float2 uv) {
     mvt.GetDimensions(w, h);
     return mvt.Load(int3(min(uv * float2(w, h), float2(w - 1, h - 1)), 0));
 }
+// How far the moving thing at a place is (the mask's value; e: what moves tells there). What moves reaches a little
+// over the thing's rim, onto the ground behind it: there the thing's own distance, not the ground's.
+float thing(float2 uv, float4 e) {
+    float a = mask(uv);
+    return a < 0.7 * e.z ? e.z : a;
+}
 // A moving thing's own way about a place of it: the mean of what moves near by (a smaller copy), not the one
 // pixel's - the renderer tells each pixel's way a little differently, and with every pixel going its own way the
 // thing's picture came out soft.
@@ -1813,14 +1821,14 @@ float2 ownWay(float2 uv, float4 e) {
     uint w, h;
     mvt.GetDimensions(w, h);
     float2 px = 2 / float2(w, h);
-    float a = mask(uv);
+    float a = thing(uv, e);
     float3 s = float3(e.xy, 1);
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x) {
             if (x == 0 && y == 0) continue;
             float2 p = saturate(uv + float2(x, y) * px);
             float4 m = moves(p);
-            if (m.w > 0.5 && abs(mask(p) - a) < 0.04 * a) s += float3(m.xy, 1);
+            if (m.w > 0.5 && abs(thing(p, m) - a) < 0.04 * a) s += float3(m.xy, 1);
         }
     return s.xy / s.z;
 }
@@ -1922,7 +1930,7 @@ void scene(V i, out float4 o) {
         if (e.w < 0.5) {
             float4 c = mvt.SampleLevel(sm, uv, mo.z);
             if (c.w > 0.004) {
-                float2 s2 = back(i.uv - c.xy / c.w * mo.y, mask(uv));
+                float2 s2 = back(i.uv - c.xy / c.w * mo.y, c.z / c.w);
                 float4 e2 = moves(s2);
                 if (e2.w > 0.5) s = s2, e = e2;
             }
@@ -1932,7 +1940,7 @@ void scene(V i, out float4 o) {
             // leaves the thing: it has gone on from here, and the picture found beside it stands in (as for an
             // arm).
             for (int n = 0; n < 3; ++n) {
-                float2 s2 = back(i.uv - ownWay(s, e) * mo.y, mask(s));
+                float2 s2 = back(i.uv - ownWay(s, e) * mo.y, thing(s, e));
                 s = s2;
                 e = moves(s);
                 if (e.w < 0.5) break;
