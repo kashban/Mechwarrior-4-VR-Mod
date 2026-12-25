@@ -26,7 +26,8 @@ import time
 
 INI, HOOK = 'mw4vr.ini', 'mw4hook.ini'
 APP = 'com.winlator.cmod'
-KEPT = ('mw4vr.log', 'mw4vr_perf.csv', 'mw4vr_e2e.csv', 'mw4hook.log', 'mw4hook_stats.txt', 'options.ini')
+BENCH = 'mw4vr_bench.txt'
+KEPT = ('mw4vr.log', 'mw4vr_perf.csv', 'mw4vr_e2e.csv', 'mw4hook.log', 'mw4hook_stats.txt', 'options.ini', BENCH)
 PARTS = ('us', 'eye0', 'eye1', 'ours', 'wait', 'endf')
 
 
@@ -57,7 +58,8 @@ def wake():
 
 
 def changed(data, values):
-    """an .ini's bytes with other values; a key that is not there goes into [vr], 'input.key' into [input]"""
+    """an .ini's bytes with other values; a key that is not there goes into [vr], 'input.key' into [input] - of the
+    sections [quality] alone is made where it is missing"""
     for name, value in values.items():
         section, _, key = name.rpartition('.')
         line = f'{key}={value}'.encode()
@@ -71,6 +73,8 @@ def changed(data, values):
         data, n = re.subn(rb'(?m)^' + re.escape(key.encode()) + rb'=[^\r\n]*', instead, data, count=1)
         if not n:
             data, n = re.subn(rb'(?m)^\[' + (section or 'vr').encode() + rb'\](\r?\n)', below, data, count=1)
+        if not n and section == 'quality':
+            data, n = data.rstrip() + b'\r\n\r\n[quality]\r\n' + line + b'\r\n', 1
         if not n:
             raise ValueError(f'no place for {key}')
     return data
@@ -213,7 +217,8 @@ def one_battle(q, args, plan, out):
         f'pilot={args.pilot};mech={args.mech};map={args.map};diff={args.diff};lance={args.lance};mates={args.mates}'
         + args.more
     )
-    q.push(f'env MW4VR_E2E=D:\\MW4\\mw4vr_plan.ini\nenv MW4HOOK_IA={battle}\nstart\n'.encode(), 'mw4run_do.txt')
+    more = 'env MW4VR_BENCH=1\n' if args.bench else ''
+    q.push(f'{more}env MW4VR_E2E=D:\\MW4\\mw4vr_plan.ini\nenv MW4HOOK_IA={battle}\nstart\n'.encode(), 'mw4run_do.txt')
     if not q.wait_for(('running',), 20):
         return 'ended'
     began = moved = time.monotonic()
@@ -230,6 +235,9 @@ def one_battle(q, args, plan, out):
             size, moved = now, time.monotonic()
         elif time.monotonic() - moved > 60:
             why = 'frozen'
+            break
+        if args.bench and 'steps=' in q.sh(f'cat {BENCH} 2>/dev/null', check=False):
+            why = 'done'
             break
         cells = last.split(',')
         if len(cells) > 3 and re.fullmatch(r'-?[\d.]+', cells[2]) and float(cells[2]) >= args.seconds:
@@ -263,6 +271,9 @@ def main():
     p.add_argument(
         '--stay-awake', action='store_true', help='another series follows: the headset is not let go to sleep'
     )
+    p.add_argument(
+        '--bench', action='store_true', help='the benchmark (mod/src/cost.cpp) once the battle runs; the mech stands'
+    )
     p.add_argument('--container', type=int, default=3)
     p.add_argument('--timeout', type=float, default=420)
     p.add_argument('--folder', default='/sdcard/Download/MW4')
@@ -270,6 +281,8 @@ def main():
     args = p.parse_args()
     sets = [parse_set(s) for s in args.sets or ['now:']]
     spans = [(n, float(a), float(b)) for n, a, b in (s.split(':') for s in args.phase or [f'all:5:{args.seconds}'])]
+    if args.bench:
+        args.keys, args.seconds = '', max(args.seconds, 150)
     plan = f'[e2e]\nstill=1\nperf=1\nkeys={args.keys}\nshots={args.shots}\naxes={args.axes}\n'
     q = Headset(args.folder)
     if q.state()[0] == 'running' and q.sh('pidof MW4Mercs.exe', check=False).strip():
@@ -296,6 +309,11 @@ def main():
             why = one_run(q, args, plan, out) if q.helper() else 'no helper'
             bad += why != 'done'
             print(f'== {name}: {why}', flush=True)
+            path = os.path.join(out, BENCH)
+            if args.bench and os.path.exists(path):
+                q.pull(INI, out)  # (what the benchmark set)
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    print('   ' + ' '.join(f.read().split()), flush=True)
             path = os.path.join(out, 'mw4vr_perf.csv')
             if os.path.exists(path):
                 with open(path, encoding='utf-8', errors='replace') as f:

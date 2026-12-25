@@ -129,6 +129,7 @@ void vrAfterBuildK();
 
 extern unsigned g_vrEyesFrame; // the last frame the headset got the eyes' pictures of (mw4hook's interface)
 
+void vrIniAgain(); // mw4vr.ini was written by the mod: read again with the next frame
 float vrRate(); // the pictures a second the headset shows; 0: no headset yet
 
 #endif // MW4VR_VR_H

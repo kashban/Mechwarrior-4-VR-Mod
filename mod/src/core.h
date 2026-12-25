@@ -1764,10 +1764,19 @@ static const McQuality MC_QUALITY[MC_QUALITIES] = {
     {"Medium", "ssgi=0 water_reflection=1.0 water_reflection_scale=0.5 ssao=0 clutter=1 clutter_density=0.5"},
     {"Low", "ssgi=0 water_reflection=0 water_reflection_scale=0.5 ssao=0 clutter=0 clutter_density=0.5"},
 };
+// A headset of its own ([quality] steps=quest in mw4vr.ini): there all of the above is off for good, and what counts is
+// the size of the eyes' pictures (inset.cpp) - these are settings of mw4vr.ini. The dearer steps let the middle become
+// smaller only at a lower rate, or not at all: who chooses them wants them.
+static const McQuality MC_QUALITY_QUEST[MC_QUALITIES] = {
+    {"Max", "inset_wide=650 inset_height=1120 inset_auto=0"},
+    {"High", "inset_wide=500 inset_height=960 inset_auto=30"},
+    {"Medium", "inset_wide=500 inset_height=800 inset_auto=36"},
+    {"Low", "inset_wide=400 inset_height=640 inset_auto=36"},
+};
 // the step the text's settings are; MC_QUALITIES: none of them, the player's own
-static inline int mcQualityOf(const std::string &text) {
+static inline int mcQualityOf(const std::string &text, const McQuality *steps = MC_QUALITY) {
     int q = 0;
-    while (q < MC_QUALITIES && !mcIniSame(text, MC_QUALITY[q].set)) ++q;
+    while (q < MC_QUALITIES && !mcIniSame(text, steps[q].set)) ++q;
     return q;
 }
 // the step after q: Max, High, Medium, Low, the player's own if there are any, Max
@@ -1777,8 +1786,12 @@ static inline int mcQualityNext(int q, bool own) { return (q + 1) % (own ? MC_QU
 static const int MC_BENCH[] = {0, 1, 2, 3, 3, 2, 1, 0};
 enum { MC_BENCHES = sizeof MC_BENCH / sizeof MC_BENCH[0] };
 // The frames a second a step has to reach: half the headset's rate - the pictures between are the mod's or the
-// runtime's - and 15 per cent more, for a battle heavier than the one measured. Without a headset (0): 60
-static inline float mcBenchTarget(float hz) { return hz > 0 ? hz * 0.575f : 60; }
+// runtime's - and 15 per cent more, for a battle heavier than the one measured. Without a headset (0): 60.
+// wanted ([quality] fps): this many, whatever the headset's rate is; 0: as above
+static inline float mcBenchTarget(float hz, int wanted = 0) {
+    if (wanted > 0) return (float)wanted;
+    return hz > 0 ? hz * 0.575f : 60;
+}
 // The first step that reaches the target. Where none does, the first that is as good as the fastest one, less 5 per
 // cent: with the processor as the limit all are equally fast, and a lower quality would be given away for nothing.
 static inline int mcBenchPick(const float *fps, float target) {

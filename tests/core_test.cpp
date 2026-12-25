@@ -3598,6 +3598,17 @@ static void testQuality() {
         CHECK(mcQualityNext(q, true) == q + 1 && mcQualityNext(q, false) == (q == 3 ? 0 : q + 1));
     }
     CHECK(mcQualityNext(MC_QUALITIES, true) == 0);
+    // the steps for a headset of its own: sizes of the eyes' pictures, settings of mw4vr.ini
+    static const char *const quest[MC_QUALITIES] = {
+        "inset_wide=650 inset_height=1120 inset_auto=0", "inset_wide=500 inset_height=960 inset_auto=30",
+        "inset_wide=500 inset_height=800 inset_auto=36", "inset_wide=400 inset_height=640 inset_auto=36"};
+    std::string own = "[vr]\ninset_wide=500\ninset_height=700\ninset_auto=36\n[quality]\nown=inset_wide=1 inset_auto=2\n";
+    CHECK(mcQualityOf(own, MC_QUALITY_QUEST) == MC_QUALITIES);
+    for (int q = 0; q < MC_QUALITIES; ++q) {
+        CHECK(std::string(MC_QUALITY_QUEST[q].set) == quest[q] && !strcmp(MC_QUALITY_QUEST[q].name, MC_QUALITY[q].name));
+        CHECK(mcIniApply(own, MC_QUALITY_QUEST[q].set) && mcQualityOf(own, MC_QUALITY_QUEST) == q);
+    }
+    CHECK(own.find("\nown=inset_wide=1 inset_auto=2\n") != std::string::npos); // (the kept values are no settings)
 }
 
 static void testBench() {
@@ -3610,6 +3621,7 @@ static void testBench() {
     NEAR(mcBenchTarget(120), 69);
     NEAR(mcBenchTarget(1), 0.575f);
     CHECK(mcBenchTarget(0) == 60);
+    CHECK(mcBenchTarget(72, 36) == 36 && mcBenchTarget(0, 1) == 1 && mcBenchTarget(0, -5) == 60);
     const float fps[] = {39.7f, 59.3f, 65.3f, 71.3f}; // (a laptop's)
     CHECK(mcBenchPick(fps, 30) == 0 && mcBenchPick(fps, 39.7f) == 0 && mcBenchPick(fps, 51.75f) == 1);
     CHECK(mcBenchPick(fps, 60) == 2 && mcBenchPick(fps, 69) == 3 && mcBenchPick(fps, 80) == 3);

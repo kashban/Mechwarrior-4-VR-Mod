@@ -13,3 +13,5 @@ bool padPress(int vk, bool down);
 unsigned padMouseDown(); // the mouse buttons the controllers hold (bits 0..2: left, right, middle)
 // 0x8000 while the controllers' HUD mode holds this key down for the mod's own HUD keys (mw5.cpp), else 0
 short padHudKey(int vk);
+// down on the keyboard, or by the HUD mode's buttons
+inline bool padKeyDown(int vk) { return ((GetAsyncKeyState(vk) | padHudKey(vk)) & 0x8000) != 0; }

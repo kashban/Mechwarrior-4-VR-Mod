@@ -263,6 +263,10 @@ void insetPace(float waitMs) {
     const float ms = was && frame + 1 == g_frame ? (float)((double)(now - was) * 1000.0 / (double)perfFreq()) : 0;
     was = now, frame = g_frame;
     if (!g_inOn || g_inWant <= 0 || !g_inFineH || !ms) return;
+    if (costRuns()) { // (a measuring run compares whole sizes)
+        if (g_inAuto.step) g_inAuto.step = 0, g_inResized = true;
+        return;
+    }
     const int old = g_inAuto.step;
     if (!mcInsetPace(g_inAuto, ms, waitMs, g_inWant)) return;
     static unsigned told;

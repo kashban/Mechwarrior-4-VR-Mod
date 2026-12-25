@@ -371,6 +371,9 @@ static bool vrLoadRuntime() {
     return true;
 }
 
+static bool g_vrIniAgain;
+void vrIniAgain() { g_vrIniAgain = true; }
+
 // [vr] ini_watch=1 (0 as the mod comes): the settings are read again only when one of their files was written. Read
 // anew every two seconds, as without it, they cost a headset on its own (Wine on an emulated processor) 45 ms each
 // time - a jerk every two seconds. true: to be read now
@@ -3585,9 +3588,11 @@ int vrApiBegin(MW4Eye *eyes, bool camera) {
         static bool lastMw5;
         DWORD now = GetTickCount();
         const bool other = lastMech != g_mechCur || lastMw5 != g_mechMw5;
-        if (now - lastIni > 2000 || other) {
+        const bool again = g_vrIniAgain;
+        g_vrIniAgain = false;
+        if (now - lastIni > 2000 || other || again) {
             lastIni = now, lastMech = g_mechCur, lastMw5 = g_mechMw5;
-            if (vrIniDue() || other) vrReadIni(), insetRead(), hostRenewRead(), padRead();
+            if (vrIniDue() || other || again) vrReadIni(), insetRead(), hostRenewRead(), padRead();
         }
     }
     if (g_vr.ok) vrKeys();

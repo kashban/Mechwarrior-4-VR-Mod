@@ -88,7 +88,7 @@ it needs is behind switches that are off as the mod comes, and `defaults/quest/m
 what is set there, each switch with a line on why. The processor is emulated and the headset's own app draws on the
 same graphics chip, so most of these switches spend less of either: the eyes drawn at 800 lines with a sharper middle
 (`inset`), the frame handed to the chip in pieces (`gpu_split`), a clock that does not call the system
-(`fast_clock`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
+(`fast_clock`), quality steps of its own (`steps=quest`, `PERFORMANCE.md`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
 picture over between two of the game's while the mech turns, the world turned on by half a step; `host_renew` works
 round a runtime that loses one of its images now and then.
 

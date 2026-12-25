@@ -537,9 +537,10 @@ void padFrame() {
     // The HUD mode (X and Y together: on / off): the controllers work the mod's own HUD keys instead of the game's.
     // A: the next part (radar, target, damage, lance list, weapons, top strip) is chosen and framed. Right trigger:
     // the chosen part goes onto the monitor or the glass looked at. B: it leaves its monitor for the glass. Right
-    // stick: its place; left stick up / down: its size, left / right: nearer / farther.
+    // stick: its place; left stick up / down: its size, left / right: nearer / farther. Left trigger: the quality's
+    // next step (Ctrl+F8), left grip: the benchmark (Ctrl+F7), the left stick pressed: the frame rate (Ctrl+F6).
     {
-        static bool wasXY, was[4];
+        static bool wasXY, was[6];
         static int part = 5; // (weapons)
         static DWORD nextRep;
         const bool xy = bo(s.btn[L][0]) && bo(s.btn[L][1]);
@@ -559,11 +560,19 @@ void padFrame() {
                 g_hudKey[VK_CONTROL] = g_hudKey[VK_MENU] = g_hudKey[vk] = t + 120;
                 g_hudKey[VK_SHIFT] = shift ? t + 120 : 0;
             };
-            const bool now[4] = {bo(s.btn[R][0]), fl(s.trig[R]) > s.press, bo(s.btn[R][1]), false};
+            const bool now[6] = {bo(s.btn[R][0]),         fl(s.trig[R]) > s.press, bo(s.btn[R][1]),
+                                 fl(s.trig[L]) > s.press, fl(s.grip[L]) > s.press, bo(s.click[L])};
+            auto ctrl = [&](int vk) {
+                g_hudKey[VK_CONTROL] = g_hudKey[vk] = t + 120;
+                g_hudKey[VK_MENU] = g_hudKey[VK_SHIFT] = 0;
+            };
             if (!xy) {
                 if (now[0] && !was[0]) part = part % 6 + 1, chord(true, '0' + part);
                 if (now[1] && !was[1]) chord(false, '0' + part);
                 if (now[2] && !was[2]) chord(true, '9');
+                if (now[3] && !was[3]) ctrl(VK_F8);
+                if (now[4] && !was[4]) ctrl(VK_F7);
+                if (now[5] && !was[5]) ctrl(VK_F6);
                 if (t >= nextRep) { // (the keys count once a press: a held stick presses again and again)
                     int vk = 0;
                     if (rs.y > s.press) vk = VK_UP;
@@ -577,7 +586,7 @@ void padFrame() {
                     if (vk) chord(true, vk), g_hudKey[vk] = t + 60, nextRep = t + 180;
                 }
             }
-            for (int i = 0; i < 4; ++i) was[i] = now[i];
+            for (int i = 0; i < 6; ++i) was[i] = now[i];
             if (s.host) hostTell(0, 0, false);
             else if (s.feed) s.feed(0, 0, s.mouseDown, 7);
             return;
