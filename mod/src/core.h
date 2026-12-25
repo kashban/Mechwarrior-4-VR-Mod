@@ -421,6 +421,7 @@ static inline unsigned mcWideWidth(unsigned w, float k) {
 
 enum { MC_RECTS = 32, MC_SPANS = 8, MC_CAMS = 4 };
 enum { MC_NEAR = 0, MC_FAR = 1, MC_NEAR_OPAQUE = 2, MC_FAR_OPAQUE = 3, MC_FAR_UP = 4, MC_FADE = 5, MC_FAR_SMALL = 6 };
+enum { MC_FAR_AIMED = 7 }; // a far part where a glance of the game's looks (mcTurnedRects)
 enum {
     MC_SHOWN = 15
 }; // as many parts every runtime shows beside the world's layer (a runtime may show more: mcHudRects' shown)
@@ -956,6 +957,55 @@ static inline void mcHudRects(const McHud &h, McRects &q, int shown = MC_SHOWN) 
     mcHudRectsStep(h, q, wide, true, true);
     if (q.n > shown) mcHudRectsStep(h, q, wide, false, true);
     if (q.n > shown) mcHudRectsStep(h, q, wide, false, false);
+}
+
+// The list as it is shown with a glance of the game's taken out of the eyes (vr.cpp, vrApiHud): the far middle lies
+// where the game's camera looks (mcAimed), what is read rather than aimed with stays ahead - so a far part that
+// reaches out of the middle (mid; no glance: empty) is cut in up to five. band (v from..to): the hint's band is left
+// whole and ahead. Never more than `room` parts: the runtime shows no more, and what was over fell off the list's
+// end - the parts on the glass, the compass among them, gone for as long as a glance's remainder was left after a
+// hit (recording of 2026-12-24). Where there are too many, parts are left whole and go with the glance, first the
+// one that saves the most; then the smallest far parts are left out, then the others from the first on: those on the
+// glass last. Returned: how many are left out.
+static inline float mcArea(const float *r) { return (r[2] - r[0]) * (r[3] - r[1]); }
+static inline bool mcAimed(float kind) { return kind >= MC_FAR_OPAQUE && kind < MC_GLASS; }
+static inline void mcTurnedWith(const McRects &in, const float *mid, const float *band, unsigned whole, McRects &q) {
+    q.n = 0;
+    for (int i = 0; i < in.n; ++i) {
+        const float *r = in.rc[i];
+        if (r[4] != MC_FAR || (r[1] == band[0] && r[3] == band[1])) {
+            mcAdd(q, r[0], r[1], r[2], r[3], r[4]);
+        } else if (whole >> i & 1u) {
+            mcAdd(q, r[0], r[1], r[2], r[3], MC_FAR_AIMED);
+        } else { // (outside the middle: whole, and nothing of it is aimed)
+            mcAddCut(q, mid, r[0], r[1], r[2], r[3], MC_FAR);
+            mcAdd(q, fmaxf(r[0], mid[0]), fmaxf(r[1], mid[1]), fminf(r[2], mid[2]), fminf(r[3], mid[3]), MC_FAR_AIMED);
+        }
+    }
+}
+static inline int mcTurnedRects(const McRects &in, const float *mid, const float *band, int room, McRects &q) {
+    unsigned whole = 0;
+    mcTurnedWith(in, mid, band, whole, q);
+    while (q.n > room) { // one part more left whole
+        unsigned next = whole;
+        int least = q.n;
+        for (unsigned part = 1; part; part <<= 1) {
+            mcTurnedWith(in, mid, band, whole | part, q);
+            if (q.n < least) next = whole | part, least = q.n;
+        }
+        mcTurnedWith(in, mid, band, next, q);
+        if (next == whole) break;
+        whole = next;
+    }
+    int lost = 0;
+    for (; q.n > room; ++lost) {
+        int out = 0;
+        for (int i = 1; i < q.n; ++i)
+            if (q.rc[i][4] == MC_FAR && (q.rc[out][4] != MC_FAR || mcArea(q.rc[i]) < mcArea(q.rc[out]))) out = i;
+        --q.n;
+        for (int i = out; i < q.n; ++i) memcpy(q.rc[i], q.rc[i + 1], sizeof q.rc[i]);
+    }
+    return lost;
 }
 
 // ---- where a part on the glass lies (vr.cpp, mw5.cpp) ----

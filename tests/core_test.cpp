@@ -503,6 +503,99 @@ static void testHudCross() {
     CHECK(q.n == 15 && q.rc[8][4] == MC_FAR_SMALL);
 }
 
+// the list is these parts, in this order
+static bool sameRects(const McRects &q, const float (*want)[5], int n) {
+    bool same = q.n == n;
+    for (int i = 0; same && i < n; ++i)
+        for (int k = 0; k < 5; ++k) same = same && nearly(q.rc[i][k], want[i][k], 1e-5f);
+    return same;
+}
+// A glance taken out of the eyes: the far middle is cut out of the far parts - within the layers there are
+static void testHudTurned() {
+    g_test = "hud turned";
+    const float none[4] = {0, 0, 0, 0}, mid[4] = {0.25f, 0.12f, 0.72f, 0.78f}, noBand[2] = {-1, -1};
+    const float parts[][5] = {
+        {0, 0, 0.5f, 0.12f, MC_FAR},          // the top strip: not in the middle
+        {0, 0.12f, 1, 0.5f, MC_FAR},          // right across: left, middle, right
+        {0.25f, 0.5f, 0.9f, 0.9f, MC_FAR},    // reaches out below and to the right
+        {0.4f, 0.6f, 0.6f, 0.7f, MC_FAR_UP},  // the torso mark
+        {0.3f, 0.02f, 0.7f, 0.1f, MC_GLASS},  // the compass, on the glass
+        {0.3f, 0.8f, 0.4f, 0.98f, MC_GLASS + 1},
+    };
+    McRects in, q;
+    in.n = 0;
+    for (const auto &p : parts) mcAdd(in, p[0], p[1], p[2], p[3], p[4]);
+    // (behind the lists' ends: small far parts of a frame before)
+    for (int i = 6; i < MC_RECTS; ++i)
+        in.rc[i][0] = 0.8f, in.rc[i][1] = 0.02f, in.rc[i][2] = 0.81f, in.rc[i][3] = 0.03f, in.rc[i][4] = MC_FAR;
+    memcpy(q.rc, in.rc, sizeof q.rc);
+    CHECK(mcTurnedRects(in, none, noBand, 6, q) == 0 && sameRects(q, parts, 6)); // no glance: as it was
+    // room for all the pieces
+    const float all[][5] = {
+        {0, 0, 0.5f, 0.12f, MC_FAR},
+        {0, 0.12f, 0.25f, 0.5f, MC_FAR},
+        {0.72f, 0.12f, 1, 0.5f, MC_FAR},
+        {0.25f, 0.12f, 0.72f, 0.5f, MC_FAR_AIMED},
+        {0.25f, 0.78f, 0.9f, 0.9f, MC_FAR},
+        {0.72f, 0.5f, 0.9f, 0.78f, MC_FAR},
+        {0.25f, 0.5f, 0.72f, 0.78f, MC_FAR_AIMED},
+        {0.4f, 0.6f, 0.6f, 0.7f, MC_FAR_UP},
+        {0.3f, 0.02f, 0.7f, 0.1f, MC_GLASS},
+        {0.3f, 0.8f, 0.4f, 0.98f, MC_GLASS + 1},
+    };
+    CHECK(mcTurnedRects(in, mid, noBand, 10, q) == 0 && sameRects(q, all, 10));
+    // one too many: a part is left whole and goes with the glance
+    float one[8][5];
+    memcpy(one, parts, 2 * sizeof one[0]);
+    one[1][4] = MC_FAR_AIMED;
+    memcpy(one[2], all[4], 6 * sizeof one[0]);
+    CHECK(mcTurnedRects(in, mid, noBand, 9, q) == 0 && sameRects(q, one, 8));
+    CHECK(mcTurnedRects(in, mid, noBand, 8, q) == 0 && sameRects(q, one, 8));
+    float two[6][5]; // both
+    memcpy(two, parts, sizeof two);
+    two[1][4] = two[2][4] = MC_FAR_AIMED;
+    CHECK(mcTurnedRects(in, mid, noBand, 7, q) == 0 && sameRects(q, two, 6));
+    CHECK(mcTurnedRects(in, mid, noBand, 6, q) == 0 && sameRects(q, two, 6));
+    // still too many: the far part goes, then the others from the first on; the glass keeps its place longest
+    CHECK(mcTurnedRects(in, mid, noBand, 5, q) == 1 && sameRects(q, two + 1, 5));
+    CHECK(memcmp(q.rc[5], two[5], sizeof two[5]) == 0); // (nothing behind the list is moved)
+    CHECK(mcTurnedRects(in, mid, noBand, 2, q) == 4 && sameRects(q, two + 4, 2));
+    CHECK(mcTurnedRects(in, mid, noBand, 0, q) == 6 && q.n == 0);
+    // without a glance: the smallest far part first
+    float left[4][5]; // (the top strip, then the one below the middle)
+    memcpy(left[0], parts[1], sizeof parts[0]);
+    memcpy(left[1], parts[3], 3 * sizeof parts[0]);
+    memcpy(q.rc, in.rc, sizeof q.rc);
+    CHECK(mcTurnedRects(in, none, noBand, 4, q) == 2 && sameRects(q, left, 4));
+    McRects big;
+    big.n = 0;
+    mcAdd(big, 0, 0.1f, 0.1f, 0.4f, MC_FAR);    // 0.03: narrow, but not the smallest
+    mcAdd(big, 0.2f, 0.1f, 0.4f, 0.2f, MC_FAR); // 0.02
+    mcAdd(big, 0.5f, 0.1f, 1, 0.15f, MC_FAR);   // 0.025: flat
+    CHECK(mcTurnedRects(big, none, noBand, 2, q) == 1 && nearly(q.rc[0][2], 0.1f, 1e-6f) && nearly(q.rc[1][2], 1, 1e-6f));
+    CHECK(mcTurnedRects(big, none, noBand, 1, q) == 2 && nearly(q.rc[0][2], 0.1f, 1e-6f));
+    big.n = 0; // two of a size: the first of them
+    mcAdd(big, 0, 0, 0.25f, 0.25f, MC_FAR);
+    mcAdd(big, 0.5f, 0, 0.75f, 0.25f, MC_FAR);
+    CHECK(mcTurnedRects(big, none, noBand, 1, q) == 1 && nearly(q.rc[0][0], 0.5f, 1e-6f));
+    // the one that saves the most first - here the list's first: right across the whole middle, five pieces
+    big.n = 0;
+    mcAdd(big, 0, 0, 1, 1, MC_FAR);
+    mcAdd(big, 0.25f, 0.2f, 0.8f, 0.3f, MC_FAR); // two pieces
+    mcAdd(big, 0.25f, 0.4f, 0.8f, 0.5f, MC_FAR);
+    CHECK(mcTurnedRects(big, mid, noBand, 8, q) == 0 && q.n == 5);
+    CHECK(q.rc[0][4] == MC_FAR_AIMED && nearly(q.rc[0][2], 1, 1e-6f) && nearly(q.rc[0][3], 1, 1e-6f));
+    // the hint's band stays whole and ahead - by both its rows
+    const float band[2] = {0.12f, 0.5f}, half[2] = {0.12f, 0.4f}, other[2] = {0.2f, 0.5f};
+    CHECK(mcTurnedRects(in, mid, band, 14, q) == 0 && q.n == 8 && q.rc[1][4] == MC_FAR && nearly(q.rc[1][2], 1, 1e-6f));
+    CHECK(mcTurnedRects(in, mid, half, 14, q) == 0 && q.n == 10);
+    CHECK(mcTurnedRects(in, mid, other, 14, q) == 0 && q.n == 10);
+    // which parts go with a glance, and which stay
+    CHECK(!mcAimed(MC_NEAR) && !mcAimed(MC_FAR) && !mcAimed(MC_NEAR_OPAQUE) && !mcAimed(MC_GLASS) &&
+          !mcAimed(MC_GLASS_OPAQUE));
+    CHECK(mcAimed(MC_FAR_OPAQUE) && mcAimed(MC_FAR_UP) && mcAimed(MC_FAR_SMALL) && mcAimed(MC_FAR_AIMED));
+}
+
 static void testHudZoom() {
     g_test = "hud zoom";
     McHud h = hud();
@@ -3462,7 +3555,7 @@ int main() {
     testFrustum(), testFrustumSameView(), testFrustumTangent(), testFrustumNear(), testFrustumLayout();
     testWide();
     testAdd(), testMeet(), testAddCut(), testMoveOut(), testMark(), testSpans(), testLeftAlt(), testRightAlt();
-    testHudPlain(), testHudZoom(), testHudZoomEdges(), testHudScreens(), testHudScreensZoom();
+    testHudPlain(), testHudTurned(), testHudZoom(), testHudZoomEdges(), testHudScreens(), testHudScreensZoom();
     testSeat();
     testSheet();
     testCockpitFile();
