@@ -67,6 +67,11 @@ Add-Type -Namespace E2e -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+public static int FrontPid() {
+    uint of;
+    GetWindowThreadProcessId(GetForegroundWindow(), out of);
+    return (int)of;
+}
 public delegate bool Each(IntPtr h, IntPtr p);
 [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
 [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -173,12 +178,17 @@ try {
     $p = Start-Process -FilePath $exe -WorkingDirectory $Game -PassThru
     $why = "no end after $TimeoutSec s"
     $fronted = 0
+    $others = @() # whose windows were in front of the game's
     while ($true) {
         Start-Sleep -Seconds 1
         $p.Refresh()
         if ($p.HasExited) { $why = "the game ended by itself (code $('{0:x8}' -f $p.ExitCode))"; break }
         $window = if ($Runtime -eq 'simulator') { [E2e.Win]::Game($p.Id, [IntPtr]::Zero) } else { $p.MainWindowHandle }
-        if ([E2e.Win]::Front($window)) { $fronted++ }
+        $before = [E2e.Win]::FrontPid()
+        if ([E2e.Win]::Front($window)) {
+            $fronted++
+            $others += (Get-Process -Id $before -ErrorAction SilentlyContinue).ProcessName
+        }
         $t = -1.0
         if (Test-Path $csv) {
             # the newest whole line's third field: seconds since the camera sat down
@@ -200,7 +210,7 @@ try {
         if (((Get-Date) - $started).TotalSeconds -ge $TimeoutSec) { break }
     }
     Say "the run: $why after $([int]((Get-Date) - $started).TotalSeconds) s"
-    if ($fronted) { Say "the game's window was behind another $fronted time(s) and was brought to the front" }
+    if ($fronted) { Say "the game's window was behind another $fronted time(s) ($(($others | Where-Object { $_ } | Sort-Object -Unique) -join ', ')) and was brought to the front" }
     [void](Stop-All @('MW4Mercs') 90)
 
     foreach ($f in $csv, $perfCsv, (Join-Path $Game 'mw4vr_perf_samples.txt'), $log, (Join-Path $Game 'mw4hook.log')) { if (Test-Path $f) { Copy-Item $f $out } }
