@@ -111,7 +111,9 @@ void eyeOnPresent() {
     static bool keyWas;
     // (diagnosis, [debug] level=1 only: without it a slip beside Ctrl+F11 switched the eyes off - one flat picture,
     // no HUD layer, no menu)
-    bool key = g_dbg && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_F7) & 0x8000);
+    // (with Shift: Ctrl+F7 is the benchmark, cost.cpp)
+    bool key = g_dbg && (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
+               (GetAsyncKeyState(VK_F7) & 0x8000);
     if (key && !keyWas) {
         g_eyeMode = (g_eyeMode + 1) & 3;
         static const char *names[] = {"off", "right eye", "left eye", "alternating"};

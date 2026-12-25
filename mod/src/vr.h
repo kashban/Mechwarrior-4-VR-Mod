@@ -129,4 +129,6 @@ void vrAfterBuildK();
 
 extern unsigned g_vrEyesFrame; // the last frame the headset got the eyes' pictures of (mw4hook's interface)
 
+float vrRate(); // the pictures a second the headset shows; 0: no headset yet
+
 #endif // MW4VR_VR_H

@@ -3489,6 +3489,7 @@ void vrApiCamera(const float *v) {
 bool vrApiCameraNow(float *m) { return s_apiBaseOk ? memcpy(m, s_apiBase, sizeof s_apiBase) != nullptr : false; }
 
 static XrFrameState g_apiFs;
+float vrRate() { return g_apiFs.predictedDisplayPeriod > 0 ? 1e9f / (float)g_apiFs.predictedDisplayPeriod : 0; }
 unsigned g_vrEyesFrame = 0x80000000u;
 static bool g_apiWanted;              // a picture is wanted: by the runtime, or by a test run
 static bool g_apiBegun, g_apiHeld[2]; // the frame is begun; an eye's image is acquired

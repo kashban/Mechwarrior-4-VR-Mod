@@ -201,7 +201,7 @@ function Install-Mod([string]$Game, [bool]$Dinput) {
     $now = Get-ModVersion (Join-Path $src 'd3d11.dll')
     Copy-Kept (Join-Path $src 'd3d11.dll') (Join-Path $Game 'd3d11.dll')
     if ($Dinput) { Copy-Kept (Join-Path $src 'dinput.dll') (Join-Path $Game 'dinput.dll') }
-    foreach ($f in 'mw4vr_cockpit_map.ini', 'mw4vr_start.cmd', 'mw4vr_start.ps1', 'mw4vr_readme.txt', 'mw4vr_settings.cmd', 'mw4vr_settings.ps1') {
+    foreach ($f in 'mw4vr_cockpit_map.ini', 'mw4vr_start.cmd', 'mw4vr_start.ps1', 'mw4vr_readme.txt', 'mw4vr_settings.cmd', 'mw4vr_settings.ps1', 'mw4vr_benchmark.ps1') {
         Copy-Kept (Join-Path $src $f) (Join-Path $Game $f)
     }
     $state = Read-State $Game
@@ -655,9 +655,11 @@ $bClose = New-Object Windows.Forms.Button
 $bClose.Text = 'Close'; $bClose.Location = New-Object Drawing.Point(586, $script:y); $bClose.Size = New-Object Drawing.Size(120, 30)
 $bSet = New-Object Windows.Forms.Button
 $bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $script:y); $bSet.Size = New-Object Drawing.Size(120, 30)
+$bBench = New-Object Windows.Forms.Button
+$bBench.Text = 'Benchmark...'; $bBench.Location = New-Object Drawing.Point(398, $script:y); $bBench.Size = New-Object Drawing.Size(120, 30)
 $bQuest = New-Object Windows.Forms.Button
 $bQuest.Text = 'Quest...'; $bQuest.Location = New-Object Drawing.Point(270, $script:y); $bQuest.Size = New-Object Drawing.Size(120, 30)
-$f.Controls.AddRange(@($bGo, $bSet, $bQuest, $bClose)); $script:y += 38
+$f.Controls.AddRange(@($bGo, $bSet, $bQuest, $bBench, $bClose)); $script:y += 38
 $log = New-Object Windows.Forms.TextBox
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
 $log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (836 - $script:y - 12))
@@ -699,12 +701,13 @@ $script:PyMods = $false
 $script:ModsDir = ''
 function Show-Game {
     $g = $tGame.Text.Trim()
-    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = $hue.Bad; $bSet.Enabled = $false; return }
+    if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = $hue.Bad; $bSet.Enabled = $false; $bBench.Enabled = $false; return }
     # an update? the button and the line say so
     $was = Get-ModVersion (Join-Path $g 'd3d11.dll')
     $now = Get-ModVersion (Join-Path $script:Pkg 'game\d3d11.dll')
     $bGo.Text = if ($was) { 'Update' } else { 'Install' }
     $bSet.Enabled = (Test-Path (Join-Path $g 'mw4vr.ini')) # (settings: once the mod's file is there)
+    $bBench.Enabled = (Test-Path (Join-Path $g 'mw4vr_benchmark.ps1')) # (once this version is installed)
     # (an installation that plays on the monitor stays one at an update)
     if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*[23]\s*$' -Quiet)) { $cMonitor.Checked = $true }
     if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*3\s*$' -Quiet)) { $cAuto.Checked = $true }
@@ -797,6 +800,14 @@ $bSet.Add_Click({
     # wish for the first window it shows, and that was the settings window; PowerShell's own hiding of the console
     # takes it instead.)
 })
+# the benchmark: finds the best quality this computer is fast enough for
+$bBench.Add_Click({
+    $g = $tGame.Text.Trim().TrimEnd('\')
+    $ps = Join-Path $g 'mw4vr_benchmark.ps1'
+    if (-not (Test-Path $ps)) { return }
+    Start-Process (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $ps + '"'), '-Game', ('"' + $g + '"'))
+})
 # the window that copies the game to a Quest, to play there without a PC
 $bQuest.Add_Click({
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $script:Pkg 'mw4vr_quest.ps1') + '"'))
@@ -880,6 +891,7 @@ $bGo.Add_Click({
     if (-not $cMw5.Checked) {
         Show-Finish
         Say 'Settings: the button beside "Update", or mw4vr_settings.cmd in the game''s folder.'
+        if ($cMod.Checked) { Say 'Benchmark: finds the best quality your computer is fast enough for (connect the headset first).' }
         $bGo.Enabled = $true
         Show-Game
         return

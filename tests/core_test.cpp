@@ -3600,6 +3600,24 @@ static void testQuality() {
     CHECK(mcQualityNext(MC_QUALITIES, true) == 0);
 }
 
+static void testBench() {
+    g_test = "bench";
+    // every step twice, the second time in the opposite order
+    static const int want[] = {0, 1, 2, 3, 3, 2, 1, 0};
+    CHECK(MC_BENCHES == 8);
+    for (int i = 0; i < 8; ++i) CHECK(MC_BENCH[i] == want[i]);
+    NEAR(mcBenchTarget(90), 51.75f);
+    NEAR(mcBenchTarget(120), 69);
+    NEAR(mcBenchTarget(1), 0.575f);
+    CHECK(mcBenchTarget(0) == 60);
+    const float fps[] = {39.7f, 59.3f, 65.3f, 71.3f}; // (a laptop's)
+    CHECK(mcBenchPick(fps, 30) == 0 && mcBenchPick(fps, 39.7f) == 0 && mcBenchPick(fps, 51.75f) == 1);
+    CHECK(mcBenchPick(fps, 60) == 2 && mcBenchPick(fps, 69) == 3 && mcBenchPick(fps, 80) == 3);
+    // the target out of reach: what is as good as the fastest
+    const float same[] = {41.2f, 41.2f, 41.3f, 41.6f}, near5[] = {93, 95, 100, 98}, none[] = {0, 0, 0, 0};
+    CHECK(mcBenchPick(same, 52) == 0 && mcBenchPick(near5, 200) == 1 && mcBenchPick(none, 52) == 0);
+}
+
 static void testMiddleMean() {
     g_test = "middleMean";
     CHECK(mcMiddleMean({}) == 0);
@@ -3632,7 +3650,7 @@ int main() {
     testOrigOf();
     testPaceEdges(), testQuatFromMAll(), testTurnEdges(), testListEdges();
     testSoundAt();
-    testIniSet(), testQuality(), testMiddleMean();
+    testIniSet(), testQuality(), testBench(), testMiddleMean();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -56,6 +56,7 @@ static const HelpLine g_helpText[] = {
     {L"Ctrl+F2", L"calm leaves and grass on / off (with Shift: smooth edges)"},
     {L"Ctrl+F3 / F4", L"the calmed picture less / more sharpened (with Shift: softer / crisper)"},
     {L"Ctrl+F6", L"the game's own frames a second on / off"},
+    {L"Ctrl+F7", L"benchmark: finds and sets the best quality for this computer (stand still for 50 s)"},
     {L"Ctrl+F8", L"the renderer's quality: Max, High, Medium, Low, your own (with Shift: measure what it costs)"},
     {L"Ctrl+F12", L"a picture of both eyes into mw4vr_shots"},
     {L"Ctrl+F5", L"a video of both eyes with sound into mw4vr_videos: begin / end"},
