@@ -1,6 +1,6 @@
 # An end-to-end test of the mod in the game, without a headset on anybody's head:
 #   powershell -File tools\e2e\run.ps1 -Game <the game's folder> -Pilot <pilot> [-Mech 'Mad Cat'] [-Map <number>] [-Perf [-Samples]] [-Cockpit madcat]
-#       [-Runtime steamvr-null|simulator|active] [-Simulator <its 32-bit manifest>] [-Snaps '12 35'] [-Seconds 62] [-Yaw '7:0 10:45 14:45 17:0'] [-Shots '1 19.2 26 35 43 46'] [-KeepDll]
+#       [-Runtime simulator|steamvr-null|active] [-Simulator <its 32-bit manifest>] [-Snaps '12 35'] [-Seconds 62] [-Yaw '7:0 10:45 14:45 17:0'] [-Shots '1 19.2 26 35 43 46'] [-KeepDll]
 #       [-Keys '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.412 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1']
 #       [-Walk 23:31] [-Fire 19:22] [-Outside 33:38] [-Menu 42:44] [-Options 44:48.5] [-Off 55.2:58.2]      (what the keys are to do, for the judge; the
 #       view key steps through four views, three of them outside;
@@ -11,7 +11,7 @@
 #   1. puts mod\build\d3d11.dll into the game's folder (the one that was there comes back at the end);
 #   2. -Runtime steamvr-null: switches SteamVR to its "null" driver (no headset) and has the mod use SteamVR's
 #      32-bit OpenXR for this start alone (XR_RUNTIME_JSON) - SteamVR's settings come back at the end;
-#      -Runtime simulator: OpenXR-Simulator (github.com/elliotttate/OpenXR-Simulator, MIT; built for x86) for this start
+#      -Runtime simulator (what is taken without -Runtime): OpenXR-Simulator (github.com/elliotttate/OpenXR-Simulator, MIT; built for x86) for this start
 #      alone - no SteamVR, nothing of the machine is changed. -Simulator is the path of its openxr_simulator-32.json (or
 #      the environment variable MW4VR_SIMULATOR). It puts the picture together as a headset's runtime does, with the
 #      HUD's layers in it, which -Shots do not show: -Snaps takes such pictures (seconds of battle, to the second or so)
@@ -33,7 +33,7 @@ param(
     [string]$Mech = 'Mad Cat',
     [string]$Map = '',
     [string]$Cockpit = '',
-    [ValidateSet('steamvr-null', 'simulator', 'active')][string]$Runtime = 'steamvr-null',
+    [ValidateSet('simulator', 'steamvr-null', 'active')][string]$Runtime = 'simulator',
     [string]$Simulator = $env:MW4VR_SIMULATOR,
     [string]$Snaps = '',
     [int]$Seconds = 62,
@@ -110,7 +110,7 @@ if (-not (Test-Path $exe)) { Say "no MW4Mercs.exe in $Game"; exit 2 }
 if (-not (Test-Path $new)) { Say 'no mod\build\d3d11.dll - build the mod first (mod\build.bat)'; exit 2 }
 if (Get-Process MW4Mercs -ErrorAction SilentlyContinue) { Say 'the game is running - nothing done'; exit 2 }
 if ($Snaps -and $Runtime -ne 'simulator') { Say '-Snaps needs -Runtime simulator'; exit 2 }
-if ($Runtime -eq 'simulator' -and -not ($Simulator -and (Test-Path $Simulator))) { Say 'the simulator was not found: -Simulator <its openxr_simulator-32.json>'; exit 2 }
+if ($Runtime -eq 'simulator' -and -not ($Simulator -and (Test-Path $Simulator))) { Say 'the simulator was not found: -Simulator <its openxr_simulator-32.json>, or -Runtime steamvr-null for SteamVR'; exit 2 }
 New-Item -ItemType Directory $out -Force | Out-Null
 $snapsLeft = @($Snaps -split '\s+' | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
 $simDir = Join-Path $out 'simulator'
