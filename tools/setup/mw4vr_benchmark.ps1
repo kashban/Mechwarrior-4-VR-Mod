@@ -5,11 +5,11 @@
 # The battle is started by MW4Engine DX11 ("instant action by code") with one of the player's pilots; that pilot's
 # files and the game's options are put back afterwards.
 #   -Game <folder>: another game folder than this script's
-#   -Map, -Mech: the battle: a map's number in MW4Engine's instant action (16: Styk - Reinforcement, open land with
-#      trees), a mech's name
+#   -Map, -Mech: the battle: a map's number in MW4Engine's instant action (1: Eaton - Governor's Mansion, where the mech
+#      stands free, a house, trees and grass before it), a mech's name
 #   -Run: no window, at once; the result as text (for tests)
 #   -NoGui: only the functions (for tests)
-param([string]$Game = '', [string]$Map = '16', [string]$Mech = 'Mad Cat', [switch]$Run, [switch]$NoGui)
+param([string]$Game = '', [string]$Map = '1', [string]$Mech = 'Mad Cat', [switch]$Run, [switch]$NoGui)
 $ErrorActionPreference = 'Stop'
 if (-not $Game) { $Game = $PSScriptRoot }
 
