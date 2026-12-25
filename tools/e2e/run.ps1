@@ -21,6 +21,7 @@
 #      waits until the battle has run -Seconds, ends the game. While it waits it keeps the game's window in front:
 #      behind another window (SteamVR's own come up as it starts) the game stands still and takes no key;
 #   4. judges the run (tools\e2e\judge.py) and keeps everything in mod\build\e2e\<time>.
+#   5. deletes the pictures of all but the newest five runs (tools\e2e\tidy.ps1).
 #   -Perf: a performance run instead - the mod records every frame's time and its parts (mod\src\perf.cpp),
 #      tools\e2e\perf.py prints where the time goes; nothing is judged. -Samples: also where the render thread
 #      is, about every millisecond (mw4vr_perf_samples.txt; the run is a little slower for it). -Map takes the number of an instant
@@ -252,5 +253,6 @@ try {
         else { Say "THE GAME DID NOT END: d3d11.dll was NOT put back - it is kept as $dllKept" }
     }
     Say "everything of this run: $out"
+    try { & (Join-Path $PSScriptRoot 'tidy.ps1') } catch { Say "old runs' pictures were not tidied: $_" }
 }
 exit $code
