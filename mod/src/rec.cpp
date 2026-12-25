@@ -653,7 +653,7 @@ static DXGI_FORMAT recTargetFormat(DXGI_FORMAT f) {
     }
 }
 bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *const *layers, uint32_t n,
-                const XrCompositionLayerProjection *proj, ID3D11Texture2D *const *eye) {
+                const XrCompositionLayerProjection *proj, ID3D11Texture2D *const *eye, bool empty) {
     if (!c || !proj || proj->viewCount != 2 || !eye[0] || !eye[1]) return false;
     if (g_recGfx == 0) {
         g_recGfx = recGfxCreate() ? 1 : -1;
@@ -696,7 +696,7 @@ bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *cons
             draw[nd++] = {tex, e, blend};
         }
     }
-    if (!nd) return true;
+    if (!nd && !empty) return true;
     ID3D11RenderTargetView *rtv[2] = {};
     D3D11_TEXTURE2D_DESC ed[2];
     for (int e = 0; e < 2; ++e) {
@@ -710,6 +710,8 @@ bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *cons
             return false;
         }
     }
+    const float black[4] = {0, 0, 0, 1};
+    for (int e = 0; empty && e < 2; ++e) c->ClearRenderTargetView(rtv[e], black);
 
     // what is bound now
     ID3D11RenderTargetView *oRT[8] = {};
@@ -769,7 +771,7 @@ bool recCompose(ID3D11DeviceContext *c, const XrCompositionLayerBaseHeader *cons
         for (int i = 0; i < nd; ++i) {
             const int e = draw[i].eye;
             UINT w = ed[e].Width, h = ed[e].Height;
-            insetUsed(&w, &h);
+            if (!empty) insetUsed(&w, &h); // (a menu alone: the whole image)
             const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
             ORIG(PFN_OMSet, c, VT_Ctx_OMSetRenderTargets)(c, 1, &rtv[e], nullptr);
             ORIG(RecPFN_Viewports, c, VT_Ctx_RSSetViewports)(c, 1, &vp);

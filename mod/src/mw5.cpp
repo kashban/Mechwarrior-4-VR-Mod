@@ -722,10 +722,46 @@ static float m5Ray(const M5Grid &g, const float *o, const float *d, float reach)
     }
     return best;
 }
+// The shade reckoned is kept ([vr] cache, fast.h): ten seconds for a large cockpit on a headset's own processor, black
+// ones, as a mission begins.
+static const float M5S_NONE = -1; // a vertex without a usable normal: left as it is
+static uint64_t m5ShadeSum(const std::vector<float *> &at) {
+    CacheSum sum;
+    sum.word((uint32_t)M5S_RAYS), sum.word((uint32_t)(M5S_REACH * 10000)), sum.word((uint32_t)at.size());
+    for (const float *v : at) sum.add(v, 24);
+    sum.add(g_m5Tri.data(), g_m5Tri.size() * sizeof g_m5Tri[0]);
+    return sum.h;
+}
+static bool m5ShadeRead(uint64_t sum, std::vector<float> &open) {
+    std::vector<uint8_t> kept;
+    if (!cacheRead(sum, L"shade", kept) || kept.size() != open.size() * 4) return false;
+    memcpy(open.data(), kept.data(), kept.size());
+    for (const float v : open)
+        if (v != M5S_NONE && !(v >= 0.2f && v <= 1.0f)) return false;
+    return true;
+}
+static void m5ShadeOn(float *n, float open) { // the normal's length tells the shader how open its place is
+    if (open == M5S_NONE) return;
+    const float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (int a = 0; a < 3; ++a) n[a] = n[a] / nl * open;
+}
 // verts: every part's vertices as read (32 bytes each: place, normal, uv), in g_m5Pos's order
 static void mw5Shade(std::vector<std::vector<uint8_t>> &verts) {
     if (!(g_m5Shade > 0)) return;
     const DWORD t0 = GetTickCount();
+    std::vector<float *> at; // every vertex's place in its part
+    for (auto &v : verts)
+        for (size_t k = 0; k + 32 <= v.size(); k += 32) at.push_back((float *)(v.data() + k));
+    if (at.size() != g_m5Pos.size() / 3) return;
+    std::vector<float> opens(at.size(), M5S_NONE);
+    const uint64_t sum = cacheOn() ? m5ShadeSum(at) : 0;
+    if (cacheOn() && m5ShadeRead(sum, opens)) {
+        for (size_t i = 0; i < at.size(); ++i) m5ShadeOn(at[i] + 3, opens[i]);
+        logf("mw5: the corners' shade read from mw4vr_cache - %u vertices, %lu ms", (unsigned)at.size(),
+             GetTickCount() - t0);
+        return;
+    }
+    opens.assign(at.size(), M5S_NONE); // (a file that is not whole left its beginning)
     M5Grid g;
     bool built = false;
     try {
@@ -737,10 +773,6 @@ static void mw5Shade(std::vector<std::vector<uint8_t>> &verts) {
         logf("mw5: the corners' shade is not reckoned for this cockpit (its shape is too large for it)");
         return;
     }
-    std::vector<float *> at; // every vertex's place in its part
-    for (auto &v : verts)
-        for (size_t k = 0; k + 32 <= v.size(); k += 32) at.push_back((float *)(v.data() + k));
-    if (at.size() != g_m5Pos.size() / 3) return;
     // the rays about the normal: more of them near it (as the light falls)
     float ray[M5S_RAYS][3];
     for (int i = 0; i < M5S_RAYS; ++i) {
@@ -771,7 +803,8 @@ static void mw5Shade(std::vector<std::vector<uint8_t>> &verts) {
             }
             float open = 1 - shade / M5S_RAYS;
             if (open < 0.2f) open = 0.2f;
-            for (int a = 0; a < 3; ++a) n[a] = N[a] * open;
+            opens[i] = open;
+            m5ShadeOn(n, open);
         }
     };
     unsigned nt = std::thread::hardware_concurrency();
@@ -786,6 +819,7 @@ static void mw5Shade(std::vector<std::vector<uint8_t>> &verts) {
     }
     work(min(done, all), all);
     for (auto &x : th) x.join();
+    if (cacheOn()) cacheWrite(sum, L"shade", opens.data(), opens.size() * 4);
     logf("mw5: the corners' shade reckoned - %u vertices, %u triangles, %u threads, %lu ms", (unsigned)all,
          (unsigned)(g_m5Tri.size() / 3), (unsigned)th.size() + 1, GetTickCount() - t0);
 }

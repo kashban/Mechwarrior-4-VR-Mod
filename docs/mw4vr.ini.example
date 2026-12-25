@@ -313,6 +313,15 @@ mech_reproject=1
 ;   mw4hook_any_build=0 (1: use the parts that reach into mw4hook.dll although it is not the build this was
 ;   made for)
 
+[quality]
+; The quality's steps (Ctrl+F8 in a battle: the next one; Ctrl+F7: a benchmark finds the best).
+; own is written by the mod: your own settings, kept while a step is in use.
+; steps=quest: the steps for a headset of its own - inset_wide, inset_height and inset_auto of this file.
+; Empty: the steps for a PC, settings of mw4hook.ini.
+steps=
+; How many frames a second the benchmark looks for. 0 = half the headset's rate and 15 per cent more.
+fps=0
+
 [debug]
 ; - 0 = the log (mw4vr.log) alone and short
 ; - 1 = everything: all log lines, every shader (mw4vr_shaders.txt, mw4vr_shaders\), the audit, frame captures

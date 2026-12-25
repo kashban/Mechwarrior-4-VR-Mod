@@ -22,6 +22,14 @@ void helpClocks();
 void helpForgetKeys(bool tell = true);
 // mw4hook's own interface, at every frame's end: the game's clocks nearly stand still while the page is up
 void helpSlow(bool on);
+struct HelpText {     // a line of the page
+    std::wstring key; // empty: a heading
+    std::wstring what;
+};
+// the page on (the controllers' one instead of the keys': they opened it) or off
+void helpShow(bool on, bool pads);
+void helpNext();  // a button of the controllers: their second page, then off
+float helpWide(); // the page up is a board of its own (the controllers'): its width in metres, 3 m ahead; else 0
 // Ctrl+F1, once a frame: the page on / off (on only in a battle, where it can be seen); Esc closes it too
 void helpKey(bool battle);
 

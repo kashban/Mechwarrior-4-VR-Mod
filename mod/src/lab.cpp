@@ -59,8 +59,14 @@ static bool g_labWas; // there was a mech in the frame before
 static unsigned g_labTold;
 // [vr] menu_3d_keys (1 as it comes): where a screen has a key map its writing, its pointer and its mech are taken out of
 // the relief and stand in planes of their own. 0: they lie on the relief, as on the screens without one - a headset on
-// its own made 26 pictures a second of the main menu with it, fewer than the film in it has.
-static bool g_labKeys = true;
+// its own made 26 pictures a second of the main menu with it, fewer than the film in it has. 2: the light way for such a
+// headset, whose menus come as one finished picture - relief, writing and mech are taken apart once a frame and not for
+// each eye (labApart), the place a known writing's background comes from is looked up once for the screen (ps_away); and
+// an opened list is looked for in the whole picture too (labList).
+static int g_labKeys = 1;
+// [vr] menu_3d_whole=1, for tests on the PC: the menu's draws are left alone, its finished picture is taken (labApi) - as
+// on a headset of its own, where the hooks for the draws find no place
+static bool g_labWhole;
 static int g_labHead = 1;       // the eyes' own places count: what is behind the screen moves as the head does
 static UINT g_layW, g_layH, g_layWantW, g_layWantH;
 static DXGI_FORMAT g_layFmt, g_layView;
@@ -70,7 +76,7 @@ static unsigned g_layStageN[3];      // ... and how many of them went into each 
 static unsigned g_labOutFrame = ~0u; // the frame the eyes' finished pictures (out) are of
 static bool g_labInOut;              // inside the renderer's "output" label
 static ID3D11VertexShader *g_labVSRelief;
-static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront, *g_labPSPointer, *g_labPSStands;
+static ID3D11PixelShader *g_labPSRelief, *g_labPSBack, *g_labPSFront, *g_labPSPointer, *g_labPSStands, *g_labPSAway;
 static ID3D11Buffer *g_labPtrBuf;
 static ID3D11Buffer *g_labVsBuf;
 static ID3D11SamplerState *g_labLin;
@@ -89,7 +95,8 @@ void labReadIni() {
     GetPrivateProfileStringW(L"vr", L"menu_3d_layers", L"1.0", b, 64, ini.c_str());
     g_labLayers = (float)_wtof(b);
     g_labDump = GetPrivateProfileIntW(L"vr", L"menu_3d_dump", 0, ini.c_str());
-    g_labKeys = GetPrivateProfileIntW(L"vr", L"menu_3d_keys", 1, ini.c_str()) != 0;
+    g_labKeys = GetPrivateProfileIntW(L"vr", L"menu_3d_keys", 1, ini.c_str());
+    g_labWhole = GetPrivateProfileIntW(L"vr", L"menu_3d_whole", 0, ini.c_str()) != 0;
     GetPrivateProfileStringW(L"vr", L"menu_3d_tilt", L"0", b, 64, ini.c_str());
     g_labTilt = (float)_wtof(b);
     GetPrivateProfileStringW(L"vr", L"menu_3d_horizon", L"0.17", b, 64, ini.c_str());
@@ -109,7 +116,7 @@ void labReadIni() {
 // A menu is up, whose draws are taken apart here. With mw4hook's interface that is a menu's own screen alone: a
 // cutscene is no battle either, but the renderer draws it for both eyes itself - taken for a menu, its draws went
 // into the menu's pictures and the right eye's picture was left without them.
-bool labMenu() { return g_menuMode && (!g_apiMode || g_apiMenu); }
+bool labMenu() { return g_menuMode && (!g_apiMode || (g_apiMenu && !g_labWhole)); }
 
 void labCbData(ID3D11Resource *r, const void *p, UINT sz) {
     if (!g_labOn || !labMenu() || g_rpOwn || !p || !sz || sz > 4096) return;
@@ -643,7 +650,9 @@ cbuffer P : register(b2) {
     // x not 0: what stands in a known room - a mech - is shown in a plane of its own (ps_stands); y: its size
     // against the picture's, about the place it stands on, zw (of the picture's width and height)
     float4 stands;
+    float4 light; // x not 0: away tells where what is behind the known writing is
 };
+Texture2D<float2> away : register(t5); // (ps_away's, the key map's size)
 // (the key map's kinds are told apart by their values: taken between two of its places, the rim of a white part
 // would read as grey)
 float keyAt(float2 uv) {
@@ -694,7 +703,17 @@ float coverNear(float2 uv, float2 px) {
 float3 backOfLayer(float2 uv, float4 l) {
     float2 px = stepOf();
     float3 back = lessLayer(uv, l);
-    float least = coverNear(uv, px);
+    // (beside the pointer the place looked up may have the pointer on it)
+    bool known = light.x > 0.5 && (ptr.z <= ptr.x || any(uv < ptr.xy - 14.0 * px) || any(uv > ptr.zw + 14.0 * px));
+    float least = 0.0;
+    [branch] if (known) {
+        float w, h;
+        away.GetDimensions(w, h);
+        float2 at = uv + away.Load(int3(uv * float2(w, h), 0)) * px;
+        back = lessLayer(at, layer.SampleLevel(lin, at, 0));
+    } else {
+        least = coverNear(uv, px);
+    }
     if (least < 0.06) return back;
     for (int n = 0; n < 16; ++n) { // (two rings: a letter's stroke is some 5 pixels wide)
         float a = n * 0.3927;
@@ -704,6 +723,20 @@ float3 backOfLayer(float2 uv, float4 l) {
         if (t < least) least = t, back = lessLayer(at, layer.SampleLevel(lin, at, 0));
     }
     return back;
+}
+// ... once for a screen: how far away, in steps, the place is that backOfLayer takes (0: the place itself)
+float2 ps_away(V i) : SV_Target {
+    float2 px = stepOf();
+    float2 to = 0;
+    float least = coverNear(i.uv, px);
+    if (least < 0.06) return to;
+    for (int n = 0; n < 16; ++n) {
+        float a = n * 0.3927;
+        float2 o = float2(cos(a), sin(a)) * ((n & 1) ? 4.5 : 9.0);
+        float t = coverNear(i.uv + o * px, px);
+        if (t < least) least = t, to = o;
+    }
+    return to;
 }
 float3 backOfRoom(float2 uv, float3 c) {
     float2 px = stepOf();
@@ -993,8 +1026,8 @@ float4 ps_pointer(V i) : SV_Target {
 
 static bool labCreate() {
     if (!g_compile || !g_dev) return false;
-    ID3DBlob *code[8] = {}, *err[8] = {};
-    HRESULT hr[8];
+    ID3DBlob *code[9] = {}, *err[9] = {};
+    HRESULT hr[9];
     hr[0] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "vs", "vs_5_0", 1 << 15, 0, &code[0],
                       &err[0]);
     hr[1] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps", "ps_5_0", 1 << 15, 0, &code[1],
@@ -1011,8 +1044,10 @@ static bool labCreate() {
                       &code[6], &err[6]);
     hr[7] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_stands", "ps_5_0", 1 << 15, 0,
                       &code[7], &err[7]);
+    hr[8] = g_compile(g_labHlsl, sizeof(g_labHlsl) - 1, "lab", nullptr, nullptr, "ps_away", "ps_5_0", 1 << 15, 0,
+                      &code[8], &err[8]);
     bool ok = true;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 9; ++i) {
         if (FAILED(hr[i]) || !code[i]) {
             logf("lab: shader %d failed to compile (0x%08lx): %s", i, hr[i],
                  err[i] ? (const char *)err[i]->GetBufferPointer() : "");
@@ -1036,7 +1071,9 @@ static bool labCreate() {
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
                  g_dev, code[6]->GetBufferPointer(), code[6]->GetBufferSize(), nullptr, (void **)&g_labPSPointer)) &&
              SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
-                 g_dev, code[7]->GetBufferPointer(), code[7]->GetBufferSize(), nullptr, (void **)&g_labPSStands));
+                 g_dev, code[7]->GetBufferPointer(), code[7]->GetBufferSize(), nullptr, (void **)&g_labPSStands)) &&
+             SUCCEEDED(ORIG(PFN_CreateShader, g_dev, VT_Dev_CreatePixelShader)(
+                 g_dev, code[8]->GetBufferPointer(), code[8]->GetBufferSize(), nullptr, (void **)&g_labPSAway));
     for (ID3DBlob *b : code)
         if (b) b->Release();
     if (!ok) return false;
@@ -1150,6 +1187,18 @@ struct LabDepth {
     float farZ; // black is so many metres behind the screen
 };
 static LabDepth g_dep[LAB_STAGES];
+// what a whole picture is taken apart into, once a frame (menu_3d_keys=2): the relief's picture, what stands in the
+// room, the writing
+struct LabPart {
+    ID3D11Texture2D *tex = nullptr;
+    ID3D11RenderTargetView *rtv = nullptr;
+    ID3D11ShaderResourceView *srv = nullptr;
+};
+static LabPart g_part[3];
+static UINT g_partW, g_partH;
+static ID3D11Texture2D *g_awayTex; // where what is behind the known writing is (ps_away; menu_3d_keys=2)
+static ID3D11RenderTargetView *g_awayRtv; // (there until it is drawn)
+static ID3D11ShaderResourceView *g_awaySrv;
 static LabDepth g_key; // where writing is taken out of a whole picture (<name>_k.pgm; labApi); farZ: its plane
 static LabDepth g_keyLayer; // ... and the writing that is known, as a picture (<name>_w.bmp)
 static float g_depMech = 0.5f; // where the mech stands: a grey of stage 1's map
@@ -1390,10 +1439,21 @@ static bool labBmp(const std::wstring &path, UINT &w, UINT &h, std::vector<uint8
 // The screens that are known: mw4vr_menu\<name>_sig.ppm is a screen's look, <name>_<stage>.pgm are its depth maps.
 static void labScreens() {
     g_screensRead = true;
+    const DWORD t0 = GetTickCount();
     WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((g_dir + L"mw4vr_menu\\*_sig.ppm").c_str(), &fd);
+    HANDLE h = FindFirstFileW((g_dir + L"mw4vr_menu\\*_sig*.p?m").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return;
+    // (all that are there, read once: under Wine each asking for a file that is not there searches the whole folder)
+    std::vector<std::wstring> there;
+    auto isThere = [&](const std::wstring &name) {
+        for (const std::wstring &t : there)
+            if (!_wcsicmp(t.c_str(), name.c_str())) return true;
+        return false;
+    };
     do {
+        there.push_back(fd.cFileName);
+        const size_t len = wcslen(fd.cFileName);
+        if (len <= 8 || _wcsicmp(fd.cFileName + len - 8, L"_sig.ppm")) continue;
         LabScreen s;
         s.name = fd.cFileName;
         s.name.resize(s.name.size() - 8); // "_sig.ppm"
@@ -1408,28 +1468,31 @@ static void labScreens() {
     for (LabScreen &s : g_screens) {
         std::vector<uint8_t> whole, use;
         UINT w = 0, ht = 0;
-        const bool pic = labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
+        const bool pic = isThere(s.name + L"_siga.ppm") &&
+                         labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_siga.ppm", '6', w, ht, whole, nullptr, nullptr) &&
                          w == LAB_SIG_W && ht == LAB_SIG_H;
         // <name>_sigm.pgm says which cells of a look count - black: this one does not. It belongs to the whole
         // picture's look where the screen has one (a film shows in that picture, another of its pictures every
         // frame), and to the backdrop's look else: a screen whose backdrop holds a picture that changes - a planet
         // seen from its orbit, an arena's poster and the adverts beside it - is one screen with any of them.
-        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, use, nullptr, nullptr) ||
+        if (!isThere(s.name + L"_sigm.pgm") ||
+            !labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigm.pgm", '5', w, ht, use, nullptr, nullptr) ||
             w != LAB_SIG_W || ht != LAB_SIG_H)
             use.clear();
         if (!pic)
             s.part = use;
         else if (g_apiMode)
             s.whole = whole, s.use = use;
-        if (!labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigt.pgm", '5', w, ht, s.title, nullptr, nullptr) ||
+        if (!isThere(s.name + L"_sigt.pgm") ||
+            !labPnm(g_dir + L"mw4vr_menu\\" + s.name + L"_sigt.pgm", '5', w, ht, s.title, nullptr, nullptr) ||
             w != LAB_TIT_W || ht != LAB_TIT_H)
             s.title.clear();
     }
     unsigned titled = 0;
     for (const LabScreen &s : g_screens) titled += s.title.empty() ? 0 : 1;
     logf("lab: %u screens are known by their look (mw4vr_menu\\<name>_sig.ppm), %u of them by their title as well "
-         "(<name>_sigt.pgm)",
-         (unsigned)g_screens.size(), titled);
+         "(<name>_sigt.pgm), %lu ms",
+         (unsigned)g_screens.size(), titled, GetTickCount() - t0);
 }
 
 // how far two looks are apart: the mean of their bytes' differences
@@ -1566,7 +1629,7 @@ static void labList(ID3D11DeviceContext *c) {
     UINT lv = 0, w = g_layW, h = g_layH;
     while (w >= 2600) w = max(w / 2, 1u), h = max(h / 2, 1u), ++lv;
     int box[4] = {};
-    if (!g_labPic && w >= 200 && h >= 200) {
+    if ((!g_labPic || g_labKeys == 2) && w >= 200 && h >= 200) {
         if (!g_lsTex || g_lsW != w || g_lsH != h) {
             if (g_lsTex) g_lsTex->Release();
             g_lsTex = nullptr;
@@ -1716,6 +1779,10 @@ static void labDepth() {
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
     }
     if (!g_labKeys) g_apiStands = -1.0f;
+    if (g_awayRtv) g_awayRtv->Release();
+    if (g_awaySrv) g_awaySrv->Release();
+    if (g_awayTex) g_awayTex->Release();
+    g_awayRtv = nullptr, g_awaySrv = nullptr, g_awayTex = nullptr;
     for (int k = 0; k < 2; ++k) { // the key map and the picture of the writing (labApi)
         LabDepth &dp = k ? g_keyLayer : g_key;
         if (dp.srv) dp.srv->Release();
@@ -1736,6 +1803,17 @@ static void labDepth() {
         D3D11_SUBRESOURCE_DATA sd = {px.data(), w * (k ? 4 : 1), 0};
         if (SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &dp.tex)) && dp.tex)
             g_dev->CreateShaderResourceView(dp.tex, nullptr, &dp.srv);
+    }
+    if (g_labKeys == 2) {
+        D3D11_TEXTURE2D_DESC td = {};
+        if (g_key.have && g_keyLayer.have && g_key.tex) {
+            g_key.tex->GetDesc(&td);
+            td.Format = DXGI_FORMAT_R16G16_FLOAT, td.Usage = D3D11_USAGE_DEFAULT;
+            td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+            if (SUCCEEDED(g_dev->CreateTexture2D(&td, nullptr, &g_awayTex)) && g_awayTex &&
+                SUCCEEDED(g_dev->CreateShaderResourceView(g_awayTex, nullptr, &g_awaySrv)))
+                g_dev->CreateRenderTargetView(g_awayTex, nullptr, &g_awayRtv);
+        }
     }
     if (g_scr >= 0 && !found)
         logf("lab: screen %ls has no depth maps (mw4vr_menu\\%ls_<stage>.pgm) - it stays flat",
@@ -1795,6 +1873,11 @@ static float g_ptrOff[2], g_ptrRect[4];
 static float g_ptrFound[9][2]; // the last sure finds
 static unsigned g_ptrFoundN;
 static POINT g_ptrMouse;
+// The game's picture has the pointer where it was told a frame or two ago. While it moves, its picture is looked for
+// about each of the last places: cut out at the newest one, the hole stood beside the pointer as a second, clear one.
+static const int LAB_PTR_LAGS = 5;
+static POINT g_ptrLast[LAB_PTR_LAGS]; // the newest first
+static int g_ptrLag = 1;              // how many frames ago, as last found while it moved
 static void labPointer(ID3D11DeviceContext *c) {
     g_ptrRect[0] = g_ptrRect[1] = g_ptrRect[2] = g_ptrRect[3] = 0;
     if (!g_ptrRead) {
@@ -1816,8 +1899,20 @@ static void labPointer(ID3D11DeviceContext *c) {
     HWND w = *(HWND *)GM_HWND;
     RECT r;
     POINT p;
-    if (!w || !GetClientRect(w, &r) || r.right < 16 || r.bottom < 16 || !GetCursorPos(&p) || !ScreenToClient(w, &p))
+    if (!w || !GetClientRect(w, &r) || r.right < 16 || r.bottom < 16) return;
+    bool told = false; // (its place is told to the game as part of the picture: there is no way off it to be found)
+    float px, py; // (the headset's controllers move it through the renderer: the system's cursor stands still then)
+    if (padPointer(&px, &py)) // (parts of the picture, not of the window: that is wider than the picture)
+        p = {(LONG)(px * (float)g_layW), (LONG)(py * (float)g_layH)}, told = true, r = {0, 0, (LONG)g_layW, (LONG)g_layH};
+    else if (!GetCursorPos(&p) || !ScreenToClient(w, &p))
         return;
+    if (told && !g_ptrKnown) g_ptrKnown = true, g_ptrOff[0] = g_ptrOff[1] = 0;
+    memmove(g_ptrLast + 1, g_ptrLast, sizeof g_ptrLast - sizeof g_ptrLast[0]);
+    g_ptrLast[0] = p;
+    bool moves = false;
+    for (int i = 1; i < LAB_PTR_LAGS; ++i) moves = moves || g_ptrLast[i].x != p.x || g_ptrLast[i].y != p.y;
+    const POINT newest = p;
+    if (moves && g_ptrKnown) p = g_ptrLast[g_ptrLag];
     // (the picture in the window: as large as fits, in its middle)
     const float s = min((float)r.right / (float)g_layW, (float)r.bottom / (float)g_layH);
     const float k = (float)g_layH / 975.0f;
@@ -1842,11 +1937,16 @@ static void labPointer(ID3D11DeviceContext *c) {
         if (g_ptrStage && SUCCEEDED(c->Map(g_ptrStage, 0, D3D11_MAP_READ, 0, &mp))) {
             // how well the pointer's picture fits at a place: how much lighter the picture is where the pointer
             // covers than where it does not
-            const int R = wide ? 40 : 6;
+            const bool lags = moves && !wide;
+            const int R = wide ? 40 : lags ? 3 : 6;
             float best = -1.0f;
-            int bx = 0, by = 0;
-            for (int dy = -R; dy <= R; ++dy)
-                for (int dx = -R; dx <= R; ++dx) {
+            int bx = 0, by = 0, lag = g_ptrLag;
+            for (int i = 0; i < (lags ? LAB_PTR_LAGS : 1); ++i) {
+                const int cx = lags ? (int)lroundf((float)(g_ptrLast[i].x - p.x) / s) : 0;
+                const int cy = lags ? (int)lroundf((float)(g_ptrLast[i].y - p.y) / s) : 0;
+                if (i && lags && g_ptrLast[i].x == g_ptrLast[i - 1].x && g_ptrLast[i].y == g_ptrLast[i - 1].y) continue;
+                for (int at2 = 0; at2 < (2 * R + 1) * (2 * R + 1); ++at2) {
+                    const int dx = cx + at2 % (2 * R + 1) - R, dy = cy + at2 / (2 * R + 1) - R;
                     const int ax = x - x0 + dx, ay = y - y0 + dy;
                     if (ax < 0 || ay < 0 || ax + sw > N || ay + sh > N) continue;
                     float on = 0, off = 0, an = 0, bn = 0;
@@ -1863,10 +1963,11 @@ static void labPointer(ID3D11DeviceContext *c) {
                         }
                     }
                     const float fit = an > 1 && bn > 1 ? on / an - off / bn : -1.0f;
-                    if (fit > best) best = fit, bx = dx, by = dy;
+                    if (fit > best) best = fit, bx = dx, by = dy, lag = i;
                 }
+            }
             c->Unmap(g_ptrStage, 0);
-            const bool rest = p.x == g_ptrMouse.x && p.y == g_ptrMouse.y;
+            const bool rest = !moves && p.x == g_ptrMouse.x && p.y == g_ptrMouse.y;
             if (best > 0.33f && rest) { // a find: one more for the way off the mouse's place
                 float (&f)[2] = g_ptrFound[g_ptrFoundN++ % 9];
                 f[0] = g_ptrOff[0] + (float)bx, f[1] = g_ptrOff[1] + (float)by;
@@ -1890,11 +1991,10 @@ static void labPointer(ID3D11DeviceContext *c) {
                     g_ptrOff[0] += (float)bx, g_ptrOff[1] += (float)by, x += bx, y += by, bx = by = 0;
                 }
             }
-            // (while the mouse moves, the game's place for it is a frame's way off ours)
-            if (best > 0.40f && g_ptrKnown) x += bx, y += by;
+            if (best > 0.40f && g_ptrKnown) x += bx, y += by, g_ptrLag = lags ? lag : g_ptrLag;
         }
     }
-    g_ptrMouse = p;
+    g_ptrMouse = newest;
     if (!g_ptrKnown) return;
     g_ptrRect[0] = (float)x / (float)g_layW, g_ptrRect[1] = (float)y / (float)g_layH;
     g_ptrRect[2] = (float)(x + sw) / (float)g_layW, g_ptrRect[3] = (float)(y + sh) / (float)g_layH;
@@ -1986,6 +2086,53 @@ static bool labLayer(ID3D11DeviceContext *c, ID3D11RenderTargetView *rt, ID3D11R
     return true;
 }
 
+// menu_3d_keys=2: the whole picture taken apart, once for both eyes. The shaders look about each place many times, and
+// that for each eye's relief was more than a headset's own graphics can do in a frame.
+static bool labApart(ID3D11DeviceContext *c) {
+    if (g_partW != g_layW || g_partH != g_layH) {
+        for (LabPart &p : g_part) {
+            if (p.rtv) p.rtv->Release();
+            if (p.srv) p.srv->Release();
+            if (p.tex) p.tex->Release();
+            p = {};
+        }
+        g_partW = g_layW, g_partH = g_layH;
+        D3D11_TEXTURE2D_DESC td = {};
+        td.Width = g_layW, td.Height = g_layH, td.MipLevels = 1, td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM, td.SampleDesc.Count = 1;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        for (LabPart &p : g_part)
+            if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &p.tex)) || !p.tex ||
+                FAILED(g_dev->CreateShaderResourceView(p.tex, nullptr, &p.srv)) ||
+                FAILED(g_dev->CreateRenderTargetView(p.tex, nullptr, &p.rtv))) {
+                logf("lab: no pictures of %u x %u to take a menu apart into", g_layW, g_layH);
+                p.rtv = nullptr;
+            }
+    }
+    for (const LabPart &p : g_part)
+        if (!p.rtv) return false;
+    const FLOAT one[4] = {1, 1, 1, 1};
+    const D3D11_VIEWPORT vp = {0, 0, (float)g_layW, (float)g_layH, 0, 1};
+    ID3D11ShaderResourceView *sv[6] = {g_stage[1].srv, nullptr, g_key.srv, g_keyLayer.srv, g_ptr.srv, g_awaySrv};
+    ID3D11PixelShader *ps[3] = {g_labPSBack, g_labPSStands, g_labPSFront};
+    const bool want[3] = {true, g_key.have && g_apiStands >= 0.0f, g_key.have};
+    c->OMSetBlendState(nullptr, one, 0xffffffff);
+    c->OMSetDepthStencilState(g_labNoDepth, 0);
+    c->RSSetViewports(1, &vp);
+    c->VSSetShader(g_labVS, nullptr, 0);
+    for (int k = 0; k < 3; ++k) {
+        if (!want[k]) continue;
+        ID3D11ShaderResourceView *none[6] = {};
+        c->PSSetShaderResources(0, 6, none);
+        c->OMSetRenderTargets(1, &g_part[k].rtv, nullptr);
+        c->PSSetShaderResources(0, 6, sv);
+        c->PSSetShader(ps[k], nullptr, 0);
+        c->Draw(3, 0);
+    }
+    c->OMSetRenderTargets(0, nullptr, nullptr);
+    return true;
+}
+
 // each eye's picture, put together: the stages as reliefs, the mech between them
 static bool labCompose(ID3D11DeviceContext *c) {
     if (!g_labState) g_labState = labCreate() ? 1 : -1;
@@ -2011,7 +2158,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     ID3D11GeometryShader *oGS = nullptr;
     ID3D11HullShader *oHS = nullptr;
     ID3D11DomainShader *oDom = nullptr;
-    ID3D11ShaderResourceView *oSRV[5] = {}, *oVsSRV = nullptr, *oVsSRV2 = nullptr;
+    ID3D11ShaderResourceView *oSRV[6] = {}, *oVsSRV = nullptr, *oVsSRV2 = nullptr;
     ID3D11Buffer *oCb = nullptr, *oVsCb = nullptr, *oCb2 = nullptr;
     ID3D11SamplerState *oSam = nullptr, *oVsSam = nullptr;
     c->OMGetRenderTargets(8, oRT, &oDSV);
@@ -2026,7 +2173,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
     c->GSGetShader(&oGS, nullptr, nullptr);
     c->HSGetShader(&oHS, nullptr, nullptr);
     c->DSGetShader(&oDom, nullptr, nullptr);
-    c->PSGetShaderResources(0, 5, oSRV);
+    c->PSGetShaderResources(0, 6, oSRV);
     c->VSGetShaderResources(1, 1, &oVsSRV);
     c->VSGetShaderResources(2, 1, &oVsSRV2);
     c->PSGetConstantBuffers(0, 1, &oCb);
@@ -2058,14 +2205,33 @@ static bool labCompose(ID3D11DeviceContext *c) {
     if (g_labPic) { // (a whole picture: where its pointer is)
         labPointer(c);
         if (SUCCEEDED(c->Map(g_labPtrBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
-            const float cb[8] = {g_ptrRect[0], g_ptrRect[1], g_ptrRect[2], g_ptrRect[3],
-                                 g_apiStands >= 0.0f ? 1.0f : 0.0f, g_labSize, g_apiFoot[0], g_apiFoot[1]};
+            const float cb[12] = {g_ptrRect[0], g_ptrRect[1], g_ptrRect[2], g_ptrRect[3],
+                                  g_apiStands >= 0.0f ? 1.0f : 0.0f, g_labSize, g_apiFoot[0], g_apiFoot[1],
+                                  g_awaySrv ? 1.0f : 0.0f};
             memcpy(mp.pData, cb, sizeof cb);
             c->Unmap(g_labPtrBuf, 0);
         }
         c->PSSetConstantBuffers(2, 1, &g_labPtrBuf);
+        if (g_awayRtv) { // (once for the screen)
+            D3D11_TEXTURE2D_DESC ad;
+            g_awayTex->GetDesc(&ad);
+            D3D11_VIEWPORT vp = {0, 0, (float)ad.Width, (float)ad.Height, 0, 1};
+            ID3D11ShaderResourceView *sv[6] = {g_stage[1].srv, nullptr, g_key.srv, g_keyLayer.srv, g_ptr.srv, nullptr};
+            c->PSSetShaderResources(0, 6, sv);
+            c->OMSetRenderTargets(1, &g_awayRtv, nullptr);
+            c->OMSetBlendState(nullptr, one, 0xffffffff);
+            c->OMSetDepthStencilState(g_labNoDepth, 0);
+            c->RSSetViewports(1, &vp);
+            c->VSSetShader(g_labVS, nullptr, 0);
+            c->PSSetShader(g_labPSAway, nullptr, 0);
+            c->Draw(3, 0);
+            c->OMSetRenderTargets(0, nullptr, nullptr);
+            g_awayRtv->Release();
+            g_awayRtv = nullptr;
+        }
     }
     const bool pointed = g_labPic && g_ptrRect[2] > g_ptrRect[0];
+    const bool apart = g_labPic && g_labKeys == 2 && g_key.srv && g_keyLayer.srv && g_ptr.srv && labApart(c);
     for (int e = 0; e < 2; ++e) {
         ID3D11ShaderResourceView *none[2] = {};
         c->PSSetShaderResources(0, 2, none);
@@ -2077,7 +2243,8 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 const float farZ = g_dep[st].have ? g_dep[st].farZ * g_labLayers : 0.0f;
                 if (SUCCEEDED(c->Map(g_labVsBuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mp))) {
                     // (level under an opened list, and half a mesh cell around it: its rim stays whole)
-                    const bool level = st == 1 && !g_labPic && !g_lsMap.empty() && g_lsBox[2] > g_lsBox[0];
+                    const bool level = st == 1 && (!g_labPic || g_labKeys == 2) && !g_lsMap.empty() &&
+                                       g_lsBox[2] > g_lsBox[0];
                     const float hx = 0.5f / LAB_GX, hy = 0.5f / LAB_GY;
                     const float cb[12] = {(float)LAB_GX,            (float)LAB_GY, 2.0f * g_eyeX[e] / width,
                                          2.0f * g_eyeY[e] / height, g_eyeD[e],     farZ,
@@ -2097,13 +2264,13 @@ static bool labCompose(ID3D11DeviceContext *c) {
                 // relief ...)
                 const bool whole = g_labPic && st == 1 && g_key.srv && g_keyLayer.srv && g_ptr.srv;
                 c->VSSetShader(g_labVSRelief, nullptr, 0);
-                c->PSSetShader(whole ? g_labPSBack : g_labPSRelief, nullptr, 0);
+                c->PSSetShader(whole && !apart ? g_labPSBack : g_labPSRelief, nullptr, 0);
                 c->VSSetShaderResources(1, 1, &g_dep[st].srv);
                 c->PSSetShaderResources(0, 2, none);
-                c->PSSetShaderResources(0, 1, &g_stage[st].srv);
+                c->PSSetShaderResources(0, 1, whole && apart ? &g_part[0].srv : &g_stage[st].srv);
                 if (whole) {
-                    ID3D11ShaderResourceView *more[3] = {g_key.srv, g_keyLayer.srv, g_ptr.srv};
-                    c->PSSetShaderResources(2, 3, more);
+                    ID3D11ShaderResourceView *more[4] = {g_key.srv, g_keyLayer.srv, g_ptr.srv, g_awaySrv};
+                    c->PSSetShaderResources(2, 4, more);
                 }
                 c->Draw(LAB_GX * LAB_GY * 6, 0);
                 // (... and drawn over it, each all in one plane: what stands in a known room where the map's header
@@ -2122,7 +2289,12 @@ static bool labCompose(ID3D11DeviceContext *c) {
                     c->OMSetRenderTargets(1, &g_lab[e].layRtv, nullptr);
                     c->OMSetBlendState(g_labBlend, one, 0xffffffff);
                     c->OMSetDepthStencilState(g_labNoDepth, 0);
-                    c->PSSetShader(over < 0 ? g_labPSStands : over ? g_labPSPointer : g_labPSFront, nullptr, 0);
+                    c->PSSetShader(over > 0  ? g_labPSPointer
+                                   : apart   ? g_labPSRelief
+                                   : over < 0 ? g_labPSStands
+                                              : g_labPSFront,
+                                   nullptr, 0);
+                    if (apart) c->PSSetShaderResources(0, 1, over > 0 ? &g_stage[st].srv : &g_part[over + 2].srv);
                     c->Draw(LAB_GX * LAB_GY * 6, 0);
                 }
                 first = false;
@@ -2147,7 +2319,7 @@ static bool labCompose(ID3D11DeviceContext *c) {
         }
     }
 
-    c->PSSetShaderResources(0, 5, oSRV);
+    c->PSSetShaderResources(0, 6, oSRV);
     c->VSSetShaderResources(1, 1, &oVsSRV);
     c->VSSetShaderResources(2, 1, &oVsSRV2);
     c->PSSetConstantBuffers(0, 1, &oCb);

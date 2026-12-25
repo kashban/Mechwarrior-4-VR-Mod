@@ -7,7 +7,7 @@ void costFrame(bool battle, bool paused); // once a frame: the key, and the run
 void costStop(const char *why);           // the settings as they were (nothing happens without a run)
 bool costRuns();                          // a run is on: nothing else may try things out meanwhile
 
-// mw4hook.ini: its place, and a whole file read and written (true: done)
+// mw4hook.ini: its place, and a whole file read and written (true: done; mw4vr.ini's settings count at once)
 std::wstring hookIni();
 bool hookIniRead(const std::wstring &path, std::string *out);
 bool hookIniWrite(const std::wstring &path, const std::string &text);

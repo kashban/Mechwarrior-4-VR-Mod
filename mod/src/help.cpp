@@ -7,6 +7,7 @@
 // the time the page was up is taken off what they return ([vr] help_pause=0: the game goes on
 // behind the page; help_clock=0: the clocks are left alone).
 // helpPause() is called from onPresent.
+// Opened with the headset's controllers (pad.cpp) the page tells what their buttons do instead (padHelp).
 
 #include "mod.h"
 
@@ -62,10 +63,38 @@ static const HelpLine g_helpText[] = {
     {L"Ctrl+F5", L"a video of both eyes with sound into mw4vr_videos: begin / end"},
     {L"Ctrl+F1", L"this page"},
 };
-enum { HELP_LINES = sizeof g_helpText / sizeof g_helpText[0] };
+
+static bool g_helpPads; // the page is the controllers'
+static int g_helpPage;  // ... which of its two
+
+static std::vector<HelpText> helpLines() {
+    if (g_helpPads) return padHelp(g_helpPage);
+    std::vector<HelpText> v;
+    for (const HelpLine &t : g_helpText) v.push_back({t.key ? t.key : L"", t.what});
+    return v;
+}
+
+void helpShow(bool on, bool pads) {
+    if (on) g_helpPads = pads, g_helpPage = 0, g_helpW = g_helpH = 0; // (written anew)
+    g_helpOn = on;
+}
+
+void helpNext() {
+    if (g_helpPads && g_helpPage == 0)
+        g_helpPage = 1, g_helpW = g_helpH = 0;
+    else
+        g_helpOn = false;
+}
+
+// A headset of its own has a HUD picture of 800 lines, and the keys' page takes a third of it: too few for letters.
+// The controllers' page has the whole picture and is shown as a board (through the renderer's interface alone: the
+// mod's own way knows no such place).
+float helpWide() { return g_helpOn && g_helpPads && g_apiMode ? 3.0f : 0; }
+static const float HELP_WIDE = 0.96f;
 
 static void helpBuild(UINT w, UINT h) {
     g_helpW = g_helpH = 0;
+    const std::vector<HelpText> text = helpLines();
     BITMAPINFO bi = {};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = (LONG)w, bi.bmiHeader.biHeight = -(LONG)h; // top-down
@@ -77,7 +106,7 @@ static void helpBuild(UINT w, UINT h) {
         if (dc) DeleteDC(dc);
         return;
     }
-    int line = (int)h / (HELP_LINES + 2), size = line * 3 / 4;
+    int line = (int)h / ((int)text.size() + 2), size = line * 3 / 4;
     int left = (int)w / 28, mid = (int)w * 34 / 100, y = line;
     HGDIOBJ oldBm = SelectObject(dc, bm), oldFont = GetCurrentObject(dc, OBJ_FONT);
     HFONT font = nullptr, bold = nullptr;
@@ -88,13 +117,13 @@ static void helpBuild(UINT w, UINT h) {
             CreateFontW(-size, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
         if (!font || !bold) break;
         float over = 1;
-        for (int i = 0; i < HELP_LINES; ++i) {
-            const HelpLine &t = g_helpText[i];
+        for (const HelpText &t : text) {
+            const bool head = t.key.empty();
             SIZE s;
-            SelectObject(dc, t.key ? font : bold);
-            if (GetTextExtentPoint32W(dc, t.what, (int)wcslen(t.what), &s))
-                over = max(over, (float)s.cx / (float)((int)w - left - (t.key ? mid : left)));
-            if (t.key && GetTextExtentPoint32W(dc, t.key, (int)wcslen(t.key), &s))
+            SelectObject(dc, head ? bold : font);
+            if (GetTextExtentPoint32W(dc, t.what.c_str(), (int)t.what.size(), &s))
+                over = max(over, (float)s.cx / (float)((int)w - left - (head ? left : mid)));
+            if (!head && GetTextExtentPoint32W(dc, t.key.c_str(), (int)t.key.size(), &s))
                 // NOLINTNEXTLINE(bugprone-integer-division): whole pixels
                 over = max(over, (float)s.cx / (float)(mid - left - left / 2 - 6));
         }
@@ -110,22 +139,22 @@ static void helpBuild(UINT w, UINT h) {
     FillRect(dc, &all, back);
     DeleteObject(back);
     SetBkMode(dc, TRANSPARENT);
-    for (int i = 0; i < HELP_LINES; ++i, y += line) {
-        const HelpLine &t = g_helpText[i];
-        if (!t.key) {
+    for (size_t i = 0; i < text.size(); ++i, y += line) {
+        const HelpText &t = text[i];
+        if (t.key.empty()) {
             if (bold) SelectObject(dc, bold);
             SetTextColor(dc, i ? RGB(255, 220, 110) : RGB(255, 255, 255));
             RECT r = {left, y, (LONG)w - left, y + line};
-            DrawTextW(dc, t.what, -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            DrawTextW(dc, t.what.c_str(), -1, &r, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
             if (font) SelectObject(dc, font);
             continue;
         }
         SetTextColor(dc, RGB(150, 255, 150));
         RECT k = {left + left / 2, y, mid, y + line};
-        DrawTextW(dc, t.key, -1, &k, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        DrawTextW(dc, t.key.c_str(), -1, &k, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SetTextColor(dc, RGB(215, 235, 215));
         RECT d = {mid, y, (LONG)w - left, y + line};
-        DrawTextW(dc, t.what, -1, &d, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        DrawTextW(dc, t.what.c_str(), -1, &d, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
     GdiFlush();
     g_helpBits.resize((size_t)w * h);
@@ -142,6 +171,10 @@ static void helpBuild(UINT w, UINT h) {
 
 // the page's place in the HUD's picture (u0 v0 u1 v1, parts of it): about the middle of the far middle
 void helpRect(float L, float R, float T, float B, float *rc) {
+    if (helpWide() > 0) {
+        rc[0] = rc[1] = 0.5f - 0.5f * HELP_WIDE, rc[2] = rc[3] = 0.5f + 0.5f * HELP_WIDE;
+        return;
+    }
     const float part = g_helpSize / 100.0f, cu = 0.5f * (L + R), cv = 0.5f * (T + B);
     rc[0] = cu - 0.5f * (R - L) * part, rc[2] = cu + 0.5f * (R - L) * part;
     rc[1] = cv - 0.5f * (B - T) * part, rc[3] = cv + 0.5f * (B - T) * part;
@@ -150,7 +183,8 @@ void helpRect(float L, float R, float T, float B, float *rc) {
 // into the HUD layer's picture tex (w x h used of it), while the page is up: its far middle
 void helpDraw(ID3D11DeviceContext *ctx, ID3D11Texture2D *tex, UINT w, UINT h, float L, float R, float T, float B) {
     if (!g_helpOn || !ctx || !tex || w < 400 || h < 400) return;
-    float part = g_helpSize / 100.0f; // of the far middle's width and height
+    if (helpWide() > 0) L = T = 0, R = B = 1;
+    float part = helpWide() > 0 ? HELP_WIDE : g_helpSize / 100.0f; // of the far middle's width and height
     UINT bw = (UINT)((R - L) * w * part) & ~1u, bh = (UINT)((B - T) * h * part) & ~1u;
     if (bw < 300 || bh < 300) return;
     if (bw != g_helpW || bh != g_helpH) helpBuild(bw, bh);
@@ -344,7 +378,7 @@ void helpKey(bool battle) {
         if (g_helpOn)
             g_helpOn = false;
         else if (battle)
-            g_helpOn = true;
+            helpShow(true, false);
         if (g_helpOn || !battle) Beep(g_helpOn ? 1000 : 400, 40);
     }
     was = down;

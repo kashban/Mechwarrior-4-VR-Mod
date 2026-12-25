@@ -31,7 +31,7 @@ void onShader(char stage, const void *code, SIZE_T len, void *obj) {
         HMODULE m = LoadLibraryW(p);
         if (m) g_reflect = (PFN_D3DReflect)GetProcAddress(m, "D3DReflect");
         if (m) g_disasm = (PFN_D3DDisassemble)GetProcAddress(m, "D3DDisassemble");
-        if (m) g_compile = (PFN_D3DCompile)GetProcAddress(m, "D3DCompile");
+        if (m) g_compile = fastCompiler(m);
         if (g_dbg) CreateDirectoryW((g_dir + L"mw4vr_shaders").c_str(), nullptr);
         if (!g_reflect) logf("reflection unavailable (d3dcompiler_47.dll / D3DReflect missing)");
     }

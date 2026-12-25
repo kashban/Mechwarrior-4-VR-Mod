@@ -1085,6 +1085,52 @@ static void testGlassScale() {
         u.room = 3, u.since = 59.5f, u.hold = 0;
         CHECK(second(u, 10, 1) && u.step == 0 && u.pause == 5);
     }
+    { // a controller's ray onto a menu's screen
+        const float still[4] = {0, 0, 0, 1}, at[3] = {0, 0, -2.5f}, hand[3] = {0.2f, -0.3f, -0.4f};
+        float uv[2] = {};
+        CHECK(mcRayScreen(hand, still, at, still, 4, 3, uv) && nearly(uv[0], 0.55f) && nearly(uv[1], 0.6f));
+        // turned to the left by atan(0.5), 2.1 m off: 1.05 m further left
+        const float a = 0.5f * atanf(0.5f), left[4] = {0, sinf(a), 0, cosf(a)};
+        CHECK(mcRayScreen(hand, left, at, still, 4, 3, uv) && nearly(uv[0], 0.55f - 1.05f / 4) && nearly(uv[1], 0.6f));
+        const float up[4] = {sinf(a), 0, 0, cosf(a)};
+        CHECK(mcRayScreen(hand, up, at, still, 4, 3, uv) && nearly(uv[0], 0.55f) && nearly(uv[1], 0.6f - 1.05f / 3));
+        const float back[4] = {0, 1, 0, 0}, side[4] = {0, sinf(0.7853982f), 0, cosf(0.7853982f)};
+        CHECK(!mcRayScreen(hand, back, at, still, 4, 3, uv) && !mcRayScreen(hand, side, at, still, 4, 3, uv));
+        const float behind[3] = {0, 0, -3};
+        CHECK(!mcRayScreen(behind, still, at, still, 4, 3, uv) && !mcRayScreen(hand, still, at, still, 0, 3, uv));
+        CHECK(!mcRayScreen(hand, still, at, still, 4, 0, uv));
+        // a screen on the left, turned to who stands in the middle: straight at it is its middle
+        const float wall[3] = {-2, 0.5f, 0}, eye[3] = {0, 0.5f, 0};
+        CHECK(mcRayScreen(eye, side, wall, side, 4, 3, uv) && nearly(uv[0], 0.5f) && nearly(uv[1], 0.5f));
+    }
+    { // the menu's pointer between ray and stick
+        McPoint p;
+        float at[2] = {0.5f, 0.5f};
+        float hit[2] = {0.3f, 0.4f};
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.3f) && nearly(at[1], 0.4f));
+        hit[0] = 0.303f; // a trembling hand: a part of the way
+        CHECK(mcPointStep(p, hit, false, false, at) && at[0] > 0.3003f && at[0] < 0.301f);
+        hit[0] = 0.6f; // a real move: at once
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.6f));
+        hit[0] = 0.62f; // the trigger pulled: it stays
+        for (int i = 0; i < 40; ++i) CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.6f));
+        hit[0] = 0.7f; // ... and is dragged from there on
+        CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.7f));
+        hit[0] = 0.71f;
+        for (int i = 0; i < 60; ++i) mcPointStep(p, hit, false, true, at);
+        CHECK(fabsf(at[0] - 0.71f) < 0.001f);
+        CHECK(mcPointStep(p, hit, false, false, at));
+        at[0] = 0.2f; // the stick has it, until the hand moves on
+        CHECK(!mcPointStep(p, hit, true, false, at) && at[0] == 0.2f);
+        hit[0] = 0.73f;
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.2f);
+        CHECK(!mcPointStep(p, nullptr, false, false, at) && at[0] == 0.2f);
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.2f); // (back on the screen: still the stick's)
+        hit[0] = 0.8f;
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.8f));
+        hit[0] = 1.1f, hit[1] = -0.1f; // beside the screen: at its edge
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.999f) && at[1] == 0);
+    }
     { // a stick's throw as an aim's speed
         float x, y;
         mcStickAim(0.575f, -1, 0.15f, 0, &x, &y); // each axis squared, past the dead zone
@@ -3598,6 +3644,17 @@ static void testQuality() {
         CHECK(mcQualityNext(q, true) == q + 1 && mcQualityNext(q, false) == (q == 3 ? 0 : q + 1));
     }
     CHECK(mcQualityNext(MC_QUALITIES, true) == 0);
+    // the steps for a headset of its own: sizes of the eyes' pictures, settings of mw4vr.ini
+    static const char *const quest[MC_QUALITIES] = {
+        "inset_wide=650 inset_height=1120 inset_auto=0", "inset_wide=500 inset_height=960 inset_auto=30",
+        "inset_wide=500 inset_height=800 inset_auto=36", "inset_wide=400 inset_height=640 inset_auto=36"};
+    std::string own = "[vr]\ninset_wide=500\ninset_height=700\ninset_auto=36\n[quality]\nown=inset_wide=1 inset_auto=2\n";
+    CHECK(mcQualityOf(own, MC_QUALITY_QUEST) == MC_QUALITIES);
+    for (int q = 0; q < MC_QUALITIES; ++q) {
+        CHECK(std::string(MC_QUALITY_QUEST[q].set) == quest[q] && !strcmp(MC_QUALITY_QUEST[q].name, MC_QUALITY[q].name));
+        CHECK(mcIniApply(own, MC_QUALITY_QUEST[q].set) && mcQualityOf(own, MC_QUALITY_QUEST) == q);
+    }
+    CHECK(own.find("\nown=inset_wide=1 inset_auto=2\n") != std::string::npos); // (the kept values are no settings)
 }
 
 static void testBench() {
@@ -3610,6 +3667,7 @@ static void testBench() {
     NEAR(mcBenchTarget(120), 69);
     NEAR(mcBenchTarget(1), 0.575f);
     CHECK(mcBenchTarget(0) == 60);
+    CHECK(mcBenchTarget(72, 36) == 36 && mcBenchTarget(0, 1) == 1 && mcBenchTarget(0, -5) == 60);
     const float fps[] = {39.7f, 59.3f, 65.3f, 71.3f}; // (a laptop's)
     CHECK(mcBenchPick(fps, 30) == 0 && mcBenchPick(fps, 39.7f) == 0 && mcBenchPick(fps, 51.75f) == 1);
     CHECK(mcBenchPick(fps, 60) == 2 && mcBenchPick(fps, 69) == 3 && mcBenchPick(fps, 80) == 3);
