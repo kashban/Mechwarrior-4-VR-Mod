@@ -99,6 +99,9 @@ Other
   Ctrl+F12                     a picture of both eyes into mw4vr_shots\
   Ctrl+F5                      a video of both eyes with the game's sound into mw4vr_videos\:
                                begin / end
+  Ctrl+F6                      the game's own frames a second in the picture on / off (show_fps in mw4vr.ini).
+                               Virtual Desktop and the like count the mod's in-between pictures too and
+                               always show the headset's full rate
   Ctrl+F8                      the renderer's quality, the next step: Max, High, Medium, Low and, if you had
                                set something else, your own settings. It stays for the next start. Slow
                                picture: try High first (no SSGI, the water's mirror image in half size)
@@ -439,6 +442,9 @@ Sonstiges
   Strg+F12                     Bild beider Augen nach mw4vr_shots\
   Strg+F5                      Video beider Augen mit dem Ton des Spiels nach mw4vr_videos\:
                                Anfang / Ende
+  Strg+F6                      die echten Bilder pro Sekunde des Spiels im Bild an / aus (show_fps in
+                               mw4vr.ini). Virtual Desktop und andere zählen die Zwischenbilder der Mod mit
+                               und zeigen immer die volle Rate des Headsets
   Strg+F8                      Qualität des Renderers, die nächste Stufe: Max, High, Medium, Low und, falls du
                                etwas anderes eingestellt hattest, deine eigenen Einstellungen. Bleibt für
                                den nächsten Start. Bild zu langsam: zuerst High versuchen (ohne SSGI, die
