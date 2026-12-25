@@ -361,7 +361,7 @@ Quest 3, instant action on Governor, the mech standing on land, from 26.5 ms a f
 The benchmark looks for 36 frames a second there (`[quality] fps`), half the headset's 72, and keeps the middle at its
 full size while it runs. It has not been measured at the water or in a fight. A headset has no keyboard: X and Y
 together begin the controllers' HUD mode, in which the left trigger is `Ctrl+F8`, the left grip `Ctrl+F7` and the left
-stick pressed `Ctrl+F6`. `tools/quest/run.py --bench` runs it unattended.
+stick pressed `Ctrl+F6` (X and Y held for a second: the page that tells all of it). `tools/quest/run.py --bench` runs it unattended.
 
 ## Measuring
 

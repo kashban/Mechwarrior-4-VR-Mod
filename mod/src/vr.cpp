@@ -4114,6 +4114,11 @@ static uint32_t vrApiHud(XrCompositionLayerQuad *hq, uint32_t room, const ApiEnd
     if (g_helpOn) { // the page of keys alone: no part of the HUD about it, before it or behind it
         float rc[4];
         helpRect(g_vr.hudLeft, g_vr.hudRight, g_vr.hudTop, g_vr.hudBottom, rc);
+        if (const float wide = helpWide()) {
+            quad(rc[0], rc[1], rc[2], rc[3], XrVector3f{0, 0, -3}, wide,
+                 wide * (float)g_apiHudSc.h / (float)g_apiHudSc.w, false);
+            return n;
+        }
         const float W = 2 * far_ / p0, H = 2 * far_ / p1;
         quad(rc[0], rc[1], rc[2], rc[3],
              XrVector3f{0.5f * W * ((rc[0] + rc[2]) - 1), 0.5f * H * (1 - (rc[1] + rc[3])), -far_}, W * (rc[2] - rc[0]),

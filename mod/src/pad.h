@@ -11,6 +11,8 @@ short padGameKey(int vk); // 0x8000 while the controllers hold this key of the g
 // way is not there
 bool padPress(int vk, bool down);
 unsigned padMouseDown(); // the mouse buttons the controllers hold (bits 0..2: left, right, middle)
+struct HelpText;
+std::vector<HelpText> padHelp(int page); // page 0 or 1 of what tells what the controllers do (help.cpp shows it)
 // 0x8000 while the controllers' HUD mode holds this key down for the mod's own HUD keys (mw5.cpp), else 0
 short padHudKey(int vk);
 // down on the keyboard, or by the HUD mode's buttons

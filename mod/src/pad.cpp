@@ -54,6 +54,14 @@ const BtnDef kBtn[B_COUNT] = {
 // a button's target: a virtual key (1..255), a mouse button (256 + 0..2) or nothing (0); a key may come with
 // Shift and / or Ctrl held ("SHIFT+E"): two bits above. LAYER is no key: while held, every button is its second one.
 enum { T_NONE = 0, T_MOUSE = 256, T_KEY = 0xff, T_SHIFT = 0x1000, T_CTRL = 0x2000, T_LAYER = 0x4000 };
+static const struct {
+    const wchar_t *n;
+    int vk;
+} kNames[] = {{L"SPACE", VK_SPACE},  {L"ESC", VK_ESCAPE},  {L"ENTER", VK_RETURN},  {L"TAB", VK_TAB},
+              {L"CTRL", VK_CONTROL}, {L"SHIFT", VK_SHIFT}, {L"ALT", VK_MENU},      {L"BACKSPACE", VK_BACK},
+              {L"UP", VK_UP},        {L"DOWN", VK_DOWN},   {L"LEFT", VK_LEFT},     {L"RIGHT", VK_RIGHT},
+              {L"INS", VK_INSERT},   {L"DEL", VK_DELETE},  {L"HOME", VK_HOME},     {L"END", VK_END},
+              {L"PGUP", VK_PRIOR},   {L"PGDN", VK_NEXT},   {L"PLUS", VK_OEM_PLUS}, {L"MINUS", VK_OEM_MINUS}};
 int parseTarget(const wchar_t *s) {
     std::wstring t;
     for (; *s; ++s)
@@ -77,15 +85,7 @@ int parseTarget(const wchar_t *s) {
     if (t == L"MOUSE1" || t == L"LMB") return T_MOUSE + 0;
     if (t == L"MOUSE2" || t == L"RMB") return T_MOUSE + 1;
     if (t == L"MOUSE3" || t == L"MMB") return T_MOUSE + 2;
-    static const struct {
-        const wchar_t *n;
-        int vk;
-    } names[] = {{L"SPACE", VK_SPACE}, {L"ESC", VK_ESCAPE},   {L"ENTER", VK_RETURN}, {L"TAB", VK_TAB},
-                 {L"CTRL", VK_CONTROL}, {L"SHIFT", VK_SHIFT}, {L"ALT", VK_MENU},     {L"BACKSPACE", VK_BACK},
-                 {L"UP", VK_UP},       {L"DOWN", VK_DOWN},    {L"LEFT", VK_LEFT},    {L"RIGHT", VK_RIGHT},
-                 {L"INS", VK_INSERT},  {L"DEL", VK_DELETE},   {L"HOME", VK_HOME},    {L"END", VK_END},
-                 {L"PGUP", VK_PRIOR},  {L"PGDN", VK_NEXT},    {L"PLUS", VK_OEM_PLUS}, {L"MINUS", VK_OEM_MINUS}};
-    for (auto &n : names)
+    for (auto &n : kNames)
         if (t == n.n) return n.vk;
     if (t.size() == 1 && ((t[0] >= L'A' && t[0] <= L'Z') || (t[0] >= L'0' && t[0] <= L'9'))) return (int)t[0];
     if (t.size() >= 2 && t[0] == L'F') { // F1..F12
@@ -527,6 +527,45 @@ void padFrame() {
         return v;
     };
     const XrVector2f ls = ve(s.stick[L]), rs = ve(s.stick[R]);
+    // The page that tells what the controllers do: X and Y kept held for a while. Any button goes on to its second
+    // part and then closes it, and until all
+    // are let go again none of them is the game's: closed with the trigger, the page would fire the weapons.
+    const bool xy = bo(s.btn[L][0]) && bo(s.btn[L][1]);
+    static bool wasXY, hudBefore, helpWas, helpWait;
+    static DWORD xyAt;
+    const DWORD t = GetTickCount();
+    if (xy && !wasXY) xyAt = t, hudBefore = g_hudMode;
+    if (xy && xyAt && t - xyAt > 800 && !g_helpOn && !g_menuMode) {
+        xyAt = 0;
+        g_hudMode = hudBefore; // (the press had changed it)
+        helpShow(true, true);
+        logf("controllers: X and Y held - the page of what they do is up");
+    }
+    bool any = bo(s.menu);
+    for (int h = 0; h < 2; ++h)
+        any = any || bo(s.btn[h][0]) || bo(s.btn[h][1]) || bo(s.click[h]) || fl(s.trig[h]) > s.release ||
+              fl(s.grip[h]) > s.release;
+    if (g_helpOn && !helpWas) helpWait = true;
+    if (!any) helpWait = false;
+    if (g_helpOn && any && !helpWait) helpNext(), helpWait = true;
+    helpWas = g_helpOn;
+    static long axes[4]; // (what the joystick was last told: the throttle stays there while the game gets nothing)
+    auto nothing = [&] {
+        for (int i = 0; i < B_COUNT; ++i) set((Btn)i, false);
+        if (s.stick4) s.stick4(0, 0, axes[2], 0);
+        if (s.host)
+            hostTell(0, 0, false);
+        else if (s.feed)
+            s.feed(0, 0, s.mouseDown, 7);
+        s.last = 0;
+    };
+    if (g_helpOn || helpWait) {
+        wasXY = xy;
+        nothing();
+        return;
+    }
+    static bool hinted;
+    if (!hinted && g_mechSeated && !g_menuMode) hinted = true, noteShow(L"Controllers: hold X and Y for the help", 8);
     static bool seen;
     if (!seen && (fabsf(ls.x) > 0.5f || fabsf(ls.y) > 0.5f || fabsf(rs.x) > 0.5f || fabsf(rs.y) > 0.5f ||
                   fl(s.trig[L]) > 0.5f || fl(s.trig[R]) > 0.5f)) {
@@ -540,22 +579,16 @@ void padFrame() {
     // stick: its place; left stick up / down: its size, left / right: nearer / farther. Left trigger: the quality's
     // next step (Ctrl+F8), left grip: the benchmark (Ctrl+F7), the left stick pressed: the frame rate (Ctrl+F6).
     {
-        static bool wasXY, was[6];
+        static bool was[6];
         static int part = 5; // (weapons)
         static DWORD nextRep;
-        const bool xy = bo(s.btn[L][0]) && bo(s.btn[L][1]);
         if (xy && !wasXY) {
             g_hudMode = !g_hudMode;
             logf("controllers: HUD mode %s", g_hudMode ? "on" : "off");
-            noteShow(g_hudMode ? L"HUD mode: A next part, right trigger places it where you look, B off its monitor, "
-                                 L"sticks move and size. X+Y ends"
-                               : L"HUD mode off",
-                     6);
+            noteShow(g_hudMode ? L"HUD mode on - keep X and Y held for the help" : L"HUD mode off", 6);
         }
         wasXY = xy;
         if (g_hudMode) {
-            for (int i = 0; i < B_COUNT; ++i) set((Btn)i, false); // the game gets nothing meanwhile
-            const DWORD t = GetTickCount();
             auto chord = [&](bool shift, int vk) {
                 g_hudKey[VK_CONTROL] = g_hudKey[VK_MENU] = g_hudKey[vk] = t + 120;
                 g_hudKey[VK_SHIFT] = shift ? t + 120 : 0;
@@ -587,8 +620,7 @@ void padFrame() {
                 }
             }
             for (int i = 0; i < 6; ++i) was[i] = now[i];
-            if (s.host) hostTell(0, 0, false);
-            else if (s.feed) s.feed(0, 0, s.mouseDown, 7);
+            nothing(); // the game gets nothing meanwhile
             return;
         }
     }
@@ -633,6 +665,7 @@ void padFrame() {
             if (e2eAxis(i, &plan)) out[i] = lroundf(plan * 1000.0f);
         }
         s.stick4(out[0], out[1], out[2], out[3]);
+        memcpy(axes, out, sizeof axes);
     }
     setAnalog(B_LUP, used[1] ? 0 : ls.y);
     setAnalog(B_LDOWN, used[1] ? 0 : -ls.y);
@@ -690,6 +723,97 @@ void padFrame() {
     }
     if (s.host) hostTell(mx, my, g_menuMode);
     else if (s.feed) s.feed(mx, my, s.mouseDown, 7);
+}
+
+// what a target does in the game as it comes, and its key: a pilot with other keys sees the key at least
+static std::wstring padMeans(int t) {
+    static const struct {
+        int target;
+        const wchar_t *what;
+    } known[] = {{T_MOUSE + 0, L"fire group 1"}, {T_MOUSE + 1, L"fire group 2"},  {T_MOUSE + 2, L"fire group 3"},
+                 {VK_SPACE, L"jump jets"},       {'E', L"target the next enemy"}, {'Y', L"zoom window"},
+                 {'R', L"radar range"},          {'L', L"searchlight"},           {'F', L"flush coolant"},
+                 {'C', L"crouch / stand up"},    {'V', L"seen from outside"},     {VK_ESCAPE, L"pause menu"}};
+    if (t == T_NONE) return L"";
+    std::wstring key;
+    if (t & T_CTRL) key += L"Ctrl+";
+    if (t & T_SHIFT) key += L"Shift+";
+    const int k = t & (T_KEY | T_MOUSE);
+    const wchar_t *name = nullptr;
+    for (auto &n : kNames)
+        if (n.vk == k) name = n.n;
+    if (k >= T_MOUSE)
+        key += L"mouse " + std::to_wstring(k - T_MOUSE + 1);
+    else if (name)
+        key += name;
+    else if (k >= VK_F1 && k <= VK_F12)
+        key += L"F" + std::to_wstring(k - VK_F1 + 1);
+    else if (k >= VK_NUMPAD0 && k <= VK_NUMPAD9)
+        key += L"Num" + std::to_wstring(k - VK_NUMPAD0);
+    else if (k == VK_DECIMAL)
+        key += L"NumDel";
+    else if (k == VK_OEM_4 || k == VK_OEM_6)
+        key += k == VK_OEM_4 ? L"[" : L"]";
+    else
+        key += (wchar_t)k;
+    for (auto &n : known)
+        if (n.target == t) return std::wstring(n.what) + L"  (" + key + L")";
+    if (k >= VK_F1 && k <= VK_F12 && t == k) return L"lance: " + key;
+    return L"the game's key " + key;
+}
+
+std::vector<HelpText> padHelp(int page) {
+    static const wchar_t *const name[B_COUNT] = {
+        L"Left trigger",       L"Right trigger",       L"Left grip",  L"Right grip", L"X", L"Y", L"A", L"B",
+        L"Left stick pressed", L"Right stick pressed", L"Menu button"};
+    static const Btn order[] = {B_RTRIG, B_LTRIG, B_RGRIP, B_LGRIP, B_A, B_B, B_X, B_Y, B_LSTICK, B_RSTICK, B_MENU};
+    std::vector<HelpText> v;
+    // a stick's four ways as keys: "up F1, right F2, ..."
+    auto ways = [](const int *t, Btn up) {
+        static const wchar_t *const way[4] = {L"up: ", L"right: ", L"down: ", L"left: "};
+        const int at[4] = {up, up + 3, up + 1, up + 2};
+        std::wstring all;
+        for (int i = 0; i < 4; ++i)
+            if (t[at[i]]) all += (all.empty() ? L"" : L",  ") + std::wstring(way[i]) + padMeans(t[at[i]]);
+        return all;
+    };
+    auto line = [&](const std::wstring &key, const std::wstring &what) {
+        if (!what.empty()) v.push_back({key, what});
+    };
+    auto head = [&](const std::wstring &what) { v.push_back({L"", what}); };
+    int layer = -1;
+    for (Btn b : order)
+        if (s.target[b] == T_LAYER) layer = b;
+    if (page == 0) {
+        head(L"MW4VR controllers, 1 of 2   -   any button: the next page (the game waits)");
+        head(L"In the mech");
+        line(L"Left stick", s.stick4 ? L"turn the mech; the throttle (it stays there)" : ways(s.target, B_LUP));
+        line(L"Right stick", s.rightMouse ? L"turn the torso and aim" : ways(s.target, B_RUP));
+        for (Btn b : order)
+            if (b != layer) line(name[b], padMeans(s.target[b]));
+        head(L"Menus");
+        line(L"Right stick", L"move the pointer");
+        line(L"Right trigger", L"click");
+        return v;
+    }
+    head(L"MW4VR controllers, 2 of 2   -   any button: back to the game");
+    if (layer >= 0) {
+        head(std::wstring(name[layer]) + L" held:  the lance and more");
+        line(L"Right stick", ways(s.target2, B_RUP));
+        for (Btn b : order)
+            if (b != layer) line(name[b], padMeans(s.target2[b]));
+    }
+    head(L"HUD mode:  X and Y together begin and end it");
+    line(L"A", L"choose the next part of the HUD");
+    line(L"Right trigger", L"put it where you look (on a monitor or free)");
+    line(L"B", L"take it off its monitor");
+    line(L"Right stick", L"move it");
+    line(L"Left stick", L"up / down: its size,  left / right: farther / nearer");
+    line(L"Left trigger", L"picture quality: Max, High, Medium, Low, your own");
+    line(L"Left grip", L"benchmark for the best quality (stand still, 50 s)");
+    line(L"Left stick pressed", L"frames a second on / off");
+    head(L"X and Y held for a second:  this help");
+    return v;
 }
 
 // the mouse buttons the controllers hold now (bit 0: left, 1: right, 2: middle)

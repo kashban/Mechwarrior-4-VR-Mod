@@ -264,6 +264,8 @@ Around 35 to 40 pictures a second, less in big fights; the picture is coarser th
 3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". It needs adb.exe (Android's SDK Platform-Tools).
    The terrain's HD pictures are left out: with them every battle takes minutes to load there.
 4. In the headset: the window's button "What to do in the headset" says it.
+Controllers: keep X and Y held for a second in a battle and two pages tell what every button does (the game waits, any
+button goes on).
 Quality there: in a battle press X and Y together (the HUD mode), then the left trigger for the next step (Max, High,
 Medium, Low: how sharp the picture is) or the left grip for the benchmark, which finds the best step in 50 seconds -
 stand still for it. The left stick pressed shows the pictures a second. X and Y again end the mode.
@@ -636,6 +638,8 @@ Windows-Programme. Etwa 35 bis 40 Bilder pro Sekunde, in großen Kämpfen wenige
 3. MW4VR_Setup.cmd, "Quest...", "Copy to the headset". Dafür braucht es adb.exe (Androids SDK Platform-Tools).
    Die HD-Bilder des Geländes bleiben weg: mit ihnen lädt dort jede Schlacht minutenlang.
 4. Im Headset: siehe Knopf "What to do in the headset" im Fenster.
+Controller: im Gefecht X und Y eine Sekunde gedrückt halten, dann zeigen zwei Seiten (englisch), was jede Taste tut
+(das Spiel wartet, jede Taste blättert weiter).
 Qualität dort: im Gefecht X und Y zusammen drücken (HUD-Modus), dann linker Trigger für die nächste Stufe (Max, High,
 Medium, Low: wie scharf das Bild ist) oder linke Grifftaste für den Benchmark, der in 50 Sekunden die beste Stufe
 findet - dabei stillstehen. Linker Stick gedrückt zeigt die Bilder pro Sekunde. X und Y nochmal beendet den Modus.

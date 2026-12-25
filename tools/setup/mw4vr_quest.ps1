@@ -426,6 +426,7 @@ Every time:
 Good to know:
   - The first start is slow, and so is each mech's first battle.
   - Controllers: left stick turns the mech and sets the throttle, right stick moves the torso and aims, the triggers fire.
+    In a battle keep X and Y held for a second: a page tells what every button does.
     Keyboard and mouse can be connected to the headset by Bluetooth.
   - If the game does not come up: mw4vr_quest.txt and mw4vr.log in the headset's folder Download/MW4 say why.
 '@
