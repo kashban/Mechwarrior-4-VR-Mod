@@ -1,6 +1,6 @@
 # An end-to-end test of the mod in the game, without a headset on anybody's head:
 #   powershell -File tools\e2e\run.ps1 -Game <the game's folder> -Pilot <pilot> [-Mech 'Mad Cat'] [-Map <number>] [-Perf [-Samples]] [-Cockpit madcat]
-#       [-Runtime steamvr-null|active] [-Seconds 62] [-Yaw '7:0 10:45 14:45 17:0'] [-Shots '1 19.2 26 35 43 46'] [-KeepDll]
+#       [-Runtime steamvr-null|simulator|active] [-Simulator <its 32-bit manifest>] [-Snaps '12 35'] [-Seconds 62] [-Yaw '7:0 10:45 14:45 17:0'] [-Shots '1 19.2 26 35 43 46'] [-KeepDll]
 #       [-Keys '19:LMB:0.4 20.5:LMB:0.4 23:W:5 33:V:0.1 37:V:0.1 37.5:V:0.1 38:V:0.1 42:ESC:0.1 43.5:MOVE:0.5,0.412 44:LMB:0.15 48:MOVE:0.835,0.767 48.5:LMB:0.15 51:ESC:0.1 53.5:CTRL:0.6 53.7:F7:0.1 55:CTRL:0.6 55.2:F11:0.1 58:CTRL:0.6 58.2:F11:0.1']
 #       [-Walk 23:31] [-Fire 19:22] [-Outside 33:38] [-Menu 42:44] [-Options 44:48.5] [-Off 55.2:58.2]      (what the keys are to do, for the judge; the
 #       view key steps through four views, three of them outside;
@@ -11,6 +11,11 @@
 #   1. puts mod\build\d3d11.dll into the game's folder (the one that was there comes back at the end);
 #   2. -Runtime steamvr-null: switches SteamVR to its "null" driver (no headset) and has the mod use SteamVR's
 #      32-bit OpenXR for this start alone (XR_RUNTIME_JSON) - SteamVR's settings come back at the end;
+#      -Runtime simulator: OpenXR-Simulator (github.com/elliotttate/OpenXR-Simulator, MIT; built for x86) for this start
+#      alone - no SteamVR, nothing of the machine is changed. -Simulator is the path of its openxr_simulator-32.json (or
+#      the environment variable MW4VR_SIMULATOR). It puts the picture together as a headset's runtime does, with the
+#      HUD's layers in it, which -Shots do not show: -Snaps takes such pictures (seconds of battle, to the second or so)
+#      into <the run's folder>\simulator, as large as its window. Its frame rate is not to be compared with SteamVR's;
 #      -Runtime active: the machine's active OpenXR runtime as it is (the headset must be on and connected);
 #   3. starts a battle through MW4Engine's "instant action by code" with the test plan (mod\src\e2e.cpp),
 #      waits until the battle has run -Seconds, ends the game. While it waits it keeps the game's window in front:
@@ -28,7 +33,9 @@ param(
     [string]$Mech = 'Mad Cat',
     [string]$Map = '',
     [string]$Cockpit = '',
-    [ValidateSet('steamvr-null', 'active')][string]$Runtime = 'steamvr-null',
+    [ValidateSet('steamvr-null', 'simulator', 'active')][string]$Runtime = 'steamvr-null',
+    [string]$Simulator = $env:MW4VR_SIMULATOR,
+    [string]$Snaps = '',
     [int]$Seconds = 62,
     [string]$Yaw = '7:0 10:45 14:45 17:0',
     [string]$Pitch = '',
@@ -60,6 +67,27 @@ Add-Type -Namespace E2e -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+public delegate bool Each(IntPtr h, IntPtr p);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+// The process's window that is not the simulator's: that one belongs to the game's process as well, and in front it
+// takes the keys and the clicks (W then flew the head out of the cockpit).
+public static IntPtr Game(int pid, IntPtr otherwise) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate(IntPtr h, IntPtr p) {
+        uint of;
+        GetWindowThreadProcessId(h, out of);
+        if (of != (uint)pid || !IsWindowVisible(h)) return true;
+        var c = new System.Text.StringBuilder(256);
+        GetClassName(h, c, 256);
+        if (c.ToString().StartsWith("OpenXR Simulator")) return true;
+        found = h;
+        return false;
+    }, IntPtr.Zero);
+    return found == IntPtr.Zero ? otherwise : found;
+}
 public static bool Front(IntPtr h) {
     if (h == IntPtr.Zero || GetForegroundWindow() == h) return false;
     keybd_event(0x12, 0, 0, UIntPtr.Zero);
@@ -81,7 +109,11 @@ function Stop-All([string[]]$names, [int]$waitSec = 60) {
 if (-not (Test-Path $exe)) { Say "no MW4Mercs.exe in $Game"; exit 2 }
 if (-not (Test-Path $new)) { Say 'no mod\build\d3d11.dll - build the mod first (mod\build.bat)'; exit 2 }
 if (Get-Process MW4Mercs -ErrorAction SilentlyContinue) { Say 'the game is running - nothing done'; exit 2 }
+if ($Snaps -and $Runtime -ne 'simulator') { Say '-Snaps needs -Runtime simulator'; exit 2 }
+if ($Runtime -eq 'simulator' -and -not ($Simulator -and (Test-Path $Simulator))) { Say 'the simulator was not found: -Simulator <its openxr_simulator-32.json>'; exit 2 }
 New-Item -ItemType Directory $out -Force | Out-Null
+$snapsLeft = @($Snaps -split '\s+' | Where-Object { $_ } | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
+$simDir = Join-Path $out 'simulator'
 
 $settings = $null; $settingsKept = $null; $vrWasRunning = $false
 $dllKept = Join-Path $out 'd3d11_before.dll'
@@ -104,6 +136,17 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "SteamVR's settings could not be changed" }
         $env:XR_RUNTIME_JSON = $manifest
         Say "SteamVR without a headset (null driver): $manifest"
+    }
+
+    if ($Runtime -eq 'simulator') {
+        # its settings, commands and pictures in the run's folder; only its own window's keys turn its head
+        New-Item -ItemType Directory $simDir -Force | Out-Null
+        Set-Content (Join-Path $simDir 'settings.json') -Encoding ASCII -Value ('{"headset_profile":"quest3","asymmetric_fov":true,' +
+            '"render_width":2064,"render_height":2208,"view_mode":"both","layout":"side_by_side","input_polling":"preview",' +
+            '"window_width":1800,"window_height":1000}')
+        $env:SIMXR_DATA_DIR = $simDir
+        $env:XR_RUNTIME_JSON = (Resolve-Path $Simulator).Path
+        Say "OpenXR-Simulator: $env:XR_RUNTIME_JSON"
     }
 
     # the pilot's files and the game's options: a battle started by code may change them
@@ -134,7 +177,8 @@ try {
         Start-Sleep -Seconds 1
         $p.Refresh()
         if ($p.HasExited) { $why = "the game ended by itself (code $('{0:x8}' -f $p.ExitCode))"; break }
-        if ([E2e.Win]::Front($p.MainWindowHandle)) { $fronted++ }
+        $window = if ($Runtime -eq 'simulator') { [E2e.Win]::Game($p.Id, [IntPtr]::Zero) } else { $p.MainWindowHandle }
+        if ([E2e.Win]::Front($window)) { $fronted++ }
         $t = -1.0
         if (Test-Path $csv) {
             # the newest whole line's third field: seconds since the camera sat down
@@ -146,6 +190,11 @@ try {
                 } finally { $fs.Close() }
                 if ($tail.Count -ge 3) { $t = [double]::Parse(($tail[$tail.Count - 2] -split ',')[2], [Globalization.CultureInfo]::InvariantCulture) }
             } catch { Write-Verbose "passed over: $($_.Exception.Message)" }
+        }
+        if ($snapsLeft.Count -and $t -ge $snapsLeft[0]) {
+            $id = 'at' + ([string]$snapsLeft[0]).Replace('.', '-').Replace(',', '-')
+            Set-Content (Join-Path $simDir 'screenshot_request.json') -Encoding ASCII -Value "{""eye"":""both"",""layer"":""projection"",""capture_id"":""$id""}"
+            $snapsLeft = @($snapsLeft | Select-Object -Skip 1)
         }
         if ($t -ge $Seconds) { $why = 'done'; break }
         if (((Get-Date) - $started).TotalSeconds -ge $TimeoutSec) { break }
@@ -178,7 +227,7 @@ try {
         $code = $LASTEXITCODE
     }
 } finally {
-    $env:MW4VR_E2E = $null; $env:MW4HOOK_IA = $null; $env:XR_RUNTIME_JSON = $null
+    $env:MW4VR_E2E = $null; $env:MW4HOOK_IA = $null; $env:XR_RUNTIME_JSON = $null; $env:SIMXR_DATA_DIR = $null
     $gone = Stop-All @('MW4Mercs') 90
     if ($Runtime -eq 'steamvr-null' -and -not $vrWasRunning -and $settingsKept) {
         [void](Stop-All $vrProcs 30) # (SteamVR writes its settings when it ends: only then the old ones go back)
