@@ -3657,9 +3657,12 @@ bool vrMenuPoint(XrSpace hand, float *x, float *y) {
         logf("controllers: the right one's aim %s", placed ? "has a place" : "has no place - the stick moves the pointer");
     was = placed;
     if (!placed) return false;
+    const XrPosef &h = at.pose, &q = s_pointQ.pose;
+    const float from[3] = {h.position.x, h.position.y, h.position.z}, to[3] = {q.position.x, q.position.y, q.position.z};
+    const float aim[4] = {h.orientation.x, h.orientation.y, h.orientation.z, h.orientation.w};
+    const float turn[4] = {q.orientation.x, q.orientation.y, q.orientation.z, q.orientation.w};
     float uv[2];
-    if (!mcRayScreen(&at.pose.position.x, &at.pose.orientation.x, &s_pointQ.pose.position.x, &s_pointQ.pose.orientation.x,
-                     s_pointQ.size.width, s_pointQ.size.height, uv))
+    if (!mcRayScreen(from, aim, to, turn, s_pointQ.size.width, s_pointQ.size.height, uv))
         return false;
     if (uv[0] < -0.15f || uv[0] > 1.15f || uv[1] < -0.15f || uv[1] > 1.15f) return false; // (well beside it: not meant)
     *x = uv[0], *y = uv[1];
