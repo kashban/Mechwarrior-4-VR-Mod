@@ -11,7 +11,10 @@
 //                             shots=5 12                  seconds
 //                             keys=13:LMB:0.3 18:W:5      seconds:key:seconds held - a letter or digit, ESC, SPACE,
 //                                                         ENTER, TAB, F1..F12, LEFT, RIGHT, UP, DOWN, CTRL, ALT, SHIFT,
-//                                                         LMB / RMB (the mouse's buttons)
+//                                                         LMB / RMB / MMB (the mouse's buttons), DEL, NUM0..NUM9, NUMDEL,
+//                                                         JOY1..JOY8 (the
+//                                                         controllers' joystick's), HELP (the controllers'
+//                                                         page: on, its second part, off)
 //                             axes=5:0:0.5:3              seconds:axis:throw:seconds held - the game's joystick
 //                                                         ([input] controller_stick): 0 X, 1 Y, 2 Z, 3 Rz; -1 to 1
 //                             still=1                     the head upright in one place (a headset nobody wears)
@@ -32,7 +35,7 @@ static std::vector<float> g_e2eShots;
 static size_t g_e2eShotNext;
 struct E2eKey {
     float at, hold;
-    int vk;       // a virtual key; -1 / -2: the left / right mouse button; -3: the pointer is moved
+    int vk;       // a virtual key; -1 / -2: the left / right mouse button; -3: the pointer is moved; -4: HELP; -10: MMB; -11..-18: JOY1..JOY8
     float mx, my; // -3: where to, parts of the picture
     int state;    // 0 waits, 1 is down, 2 done
     char name[8];
@@ -62,7 +65,13 @@ static int e2eVk(const wchar_t *s, size_t n) {
     if (n == 4 && !_wcsnicmp(s, L"DOWN", 4)) return VK_DOWN;
     if (n == 3 && !_wcsnicmp(s, L"LMB", 3)) return -1;
     if (n == 3 && !_wcsnicmp(s, L"RMB", 3)) return -2;
+    if (n == 6 && !_wcsnicmp(s, L"NUMDEL", 6)) return VK_DECIMAL;
+    if (n == 4 && !_wcsnicmp(s, L"NUM", 3) && iswdigit(s[3])) return VK_NUMPAD0 + (s[3] - L'0');
+    if (n == 3 && !_wcsnicmp(s, L"DEL", 3)) return VK_DELETE;
+    if (n == 3 && !_wcsnicmp(s, L"MMB", 3)) return -10;
+    if (n == 4 && !_wcsnicmp(s, L"JOY", 3) && s[3] >= L'1' && s[3] <= L'8') return -11 - (s[3] - L'1');
     if (n == 4 && !_wcsnicmp(s, L"MOVE", 4)) return -3;
+    if (n == 4 && !_wcsnicmp(s, L"HELP", 4)) return -4;
     if ((n == 2 || n == 3) && towupper(s[0]) == L'F') {
         int k = _wtoi(s + 1);
         if (k >= 1 && k <= 12) return VK_F1 + k - 1;
@@ -70,8 +79,25 @@ static int e2eVk(const wchar_t *s, size_t n) {
     return 0;
 }
 static void e2eSend(const E2eKey &k, bool down) {
+    if (k.vk == -4) {
+        if (!down) return;
+        if (g_helpOn)
+            helpNext();
+        else
+            helpShow(true, true);
+        logf("e2e: the controllers' page: a button at %.2f s, it is %s", e2eTime(), g_helpOn ? "up" : "closed");
+        return;
+    }
     if (k.vk != -3 && padPress(k.vk, down)) { // (a headset on its own: another window is in front there)
         logf("e2e: %s %s at %.2f s, as the controllers' keys go", k.name, down ? "down" : "up", e2eTime());
+        return;
+    }
+    if (k.vk == -3 && padPoint(k.mx, k.my)) {
+        if (down) logf("e2e: the pointer to %.3f, %.3f of the picture, as the controllers move it", k.mx, k.my);
+        return;
+    }
+    if (k.vk < -10) {
+        logf("e2e: %s NOT SENT - the controllers are not on", k.name);
         return;
     }
     // only into the game: with another program's window in front the key would be typed there
@@ -96,7 +122,8 @@ static void e2eSend(const E2eKey &k, bool down) {
     INPUT in = {};
     if (k.vk < 0) {
         in.type = INPUT_MOUSE;
-        in.mi.dwFlags = k.vk == -1 ? (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP)
+        in.mi.dwFlags = k.vk == -10 ? (down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP)
+                        : k.vk == -1 ? (down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP)
                                    : (down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP);
     } else { // by its scan code: that is what DirectInput reads
         in.type = INPUT_KEYBOARD;
@@ -143,8 +170,9 @@ static void e2eInit() {
         g_e2eShots.push_back(t);
         p = end;
     }
-    GetPrivateProfileStringW(L"e2e", L"keys", L"", b, 512, plan);
-    for (const wchar_t *p = b; *p;) {
+    std::vector<wchar_t> keys(16384); // (a pointer led along a way is many places)
+    GetPrivateProfileStringW(L"e2e", L"keys", L"", keys.data(), (DWORD)keys.size(), plan);
+    for (const wchar_t *p = keys.data(); *p;) {
         while (*p == L' ') ++p;
         wchar_t *end;
         E2eKey k = {};

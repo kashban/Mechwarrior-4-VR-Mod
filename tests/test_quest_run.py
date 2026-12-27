@@ -25,6 +25,10 @@ class Settings(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.changed(b'[d3d11]\n', {'gone': '1'})
 
+    def test_changed_makes_the_quality_section(self):
+        got = run.changed(b'[vr]\r\na=1\r\n', {'quality.steps': 'quest', 'quality.fps': '36'})
+        self.assertEqual(got, b'[vr]\r\na=1\r\n\r\n[quality]\r\nfps=36\r\nsteps=quest\r\n')
+
     def test_phases(self):
         rows = [dict({k: '20000' for k in run.PARTS}, t=str(i / 50)) for i in range(200)]
         got = run.phases(rows, [('a', 0, 2), ('none', 90, 99)])

@@ -78,7 +78,7 @@ shared textures and tells the layers under one lock, which the thread holds from
 | `eye_tl_vs.hlsl` / `.h` | The replacement vertex shader for the CPU path. |
 | `vtidx.c` | The positions of methods in Direct3D's vtables, taken from the SDK's own C declarations. |
 | `inset`, `between`, `pad`, `fast`, `water`, `acm` | For a headset of its own (below): the eyes drawn small with a sharp middle; a picture between two of the game's while the mech turns; the controllers as keys, mouse and joystick; a fast clock, a quiet message queue and a watchdog for a thread that sleeps too long; plain water; the cockpit's corner shade kept on disk. |
-| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick (`[input] controller_stick`). |
+| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick with eight buttons (`JOY1` to `JOY8` in `[controllers]`; `[input] controller_stick`). |
 
 ## On a headset of its own
 
@@ -88,9 +88,16 @@ it needs is behind switches that are off as the mod comes, and `defaults/quest/m
 what is set there, each switch with a line on why. The processor is emulated and the headset's own app draws on the
 same graphics chip, so most of these switches spend less of either: the eyes drawn at 800 lines with a sharper middle
 (`inset`), the frame handed to the chip in pieces (`gpu_split`), a clock that does not call the system
-(`fast_clock`), plain water (`water_plain`), the cockpit's shade read from disk (`acm_cache`). `turn_between` hands a
+(`fast_clock`), quality steps of its own (`steps=quest`, `PERFORMANCE.md`), plain water (`water_plain`), the sound
+decoders kept loaded (`acm_cache`), the mod's compiled shaders and the shade reckoned for a cockpit kept in files
+(`cache`, folder `mw4vr_cache`: a file's name is the sum of all it was made from, so none is ever out of date; the
+folder may be deleted at any time). `turn_between` hands a
 picture over between two of the game's while the mech turns, the world turned on by half a step; `host_renew` works
-round a runtime that loses one of its images now and then.
+round a runtime that loses one of its images now and then. `menus_in_eyes` draws menus, films and
+the loading into the eyes' pictures as well: the headset is in VR from the main menu on, not switched to it at each
+mission's start. The headset's controllers are the game's keys, mouse and
+joystick (`pad.cpp`); what each button does is told by a page of its own in place of the keys' (`padHelp`, made from
+the settings in force; X and Y held).
 
 `tools/setup/mw4vr_quest.ps1` (the setup's button "Quest...") copies the player's game with the mod to the headset
 over adb and sets those settings there. In the headset's container `tools/quest/mw4vr_quest.cpp` (`mw4vr_quest.exe`)

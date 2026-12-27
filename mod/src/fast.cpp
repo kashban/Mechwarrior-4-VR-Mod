@@ -13,8 +13,12 @@
 //
 // [vr] unstick=1: the game froze now and then as a mission loaded - its thread slept for ever on a lock in the Direct3D
 // translation that no thread held any more (every thread's place was read, 2026-12-20): a wake-up lost, in two of
-// eight loadings. Where the thread has not moved for half a second every thread that sleeps so is woken once for no reason. Who waits on an
-// address has to reckon with that (WaitOnAddress, SleepConditionVariableSRW say so), looks again, and sleeps on or goes on.
+// eight loadings. Where the thread has not moved for half a second every thread that sleeps so is woken once for no
+// reason. Who waits on an address has to reckon with that (WaitOnAddress, SleepConditionVariableSRW say so), looks
+// again, and sleeps on or goes on.
+//
+// [vr] cache=1: the mod's shaders are compiled at every start, and the shade in a cockpit's corners is reckoned as it
+// is read: a blink on a PC, some twenty seconds there. Both are kept in files (fast.h).
 
 #include "mod.h"
 #include <intrin.h>
@@ -92,6 +96,92 @@ static int fastSlots(HMODULE m, void *const *real, int nReal, void *ours) {
     return n;
 }
 
+// ---- [vr] cache ----
+void CacheSum::add(const void *p, size_t bytes) {
+    const uint8_t *b = (const uint8_t *)p;
+    for (; bytes >= 4; bytes -= 4, b += 4) {
+        uint32_t v;
+        memcpy(&v, b, 4);
+        word(v);
+    }
+    for (; bytes; --bytes, ++b) word(*b);
+}
+bool cacheOn() {
+    static const bool on = GetPrivateProfileIntW(L"vr", L"cache", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
+    return on;
+}
+static std::wstring cachePath(uint64_t sum, const wchar_t *kind) {
+    wchar_t name[64];
+    swprintf(name, 64, L"mw4vr_cache\\%016llx.%ls", (unsigned long long)sum, kind);
+    return g_dir + name;
+}
+bool cacheRead(uint64_t sum, const wchar_t *kind, std::vector<uint8_t> &to) {
+    to.clear();
+    FILE *f = nullptr;
+    if (!cacheOn() || _wfopen_s(&f, cachePath(sum, kind).c_str(), L"rb") != 0 || !f) return false;
+    long n = 0;
+    if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    if (n > 0 && n <= 16 << 20 && fseek(f, 0, SEEK_SET) == 0) {
+        to.resize((size_t)n);
+        if (fread(to.data(), 1, to.size(), f) != to.size()) to.clear();
+    }
+    fclose(f);
+    return !to.empty();
+}
+void cacheWrite(uint64_t sum, const wchar_t *kind, const void *p, size_t bytes) {
+    if (!cacheOn()) return;
+    CreateDirectoryW((g_dir + L"mw4vr_cache").c_str(), nullptr);
+    const std::wstring path = cachePath(sum, kind), part = path + L".new"; // (whole or not at all)
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, part.c_str(), L"wb") != 0 || !f) return;
+    bool ok = fwrite(p, 1, bytes, f) == bytes;
+    ok = fclose(f) == 0 && ok;
+    if (!ok || !MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) DeleteFileW(part.c_str());
+}
+static PFN_D3DCompile g_fastCompile;
+typedef HRESULT(WINAPI *FastPFN_Blob)(SIZE_T, ID3DBlob **);
+static FastPFN_Blob g_fastBlob;
+static uint32_t g_fastCompilerIs; // the compiler's own build: another one may make other code
+static HRESULT WINAPI fastCompile(LPCVOID src, SIZE_T n, LPCSTR name, const void *defs, void *inc, LPCSTR entry,
+                                  LPCSTR target, UINT f1, UINT f2, ID3DBlob **code, ID3DBlob **err) {
+    if (!src || !code || inc || !entry || !target)
+        return g_fastCompile(src, n, name, defs, inc, entry, target, f1, f2, code, err);
+    CacheSum sum;
+    sum.word(g_fastCompilerIs), sum.word(f1), sum.word(f2), sum.word((uint32_t)n);
+    sum.add(src, n);
+    auto text = [&](const char *t) { sum.word(t ? (uint32_t)strlen(t) : ~0u), sum.add(t, t ? strlen(t) : 0); };
+    text(entry), text(target);
+    for (const char *const *d = (const char *const *)defs; d && d[0]; d += 2)
+        text(d[0]), text(d[1]); // (D3D_SHADER_MACRO)
+    std::vector<uint8_t> kept;
+    uint32_t size = 0;
+    if (cacheRead(sum.h, L"cso", kept) && kept.size() > 32 && !memcmp(kept.data(), "DXBC", 4))
+        memcpy(&size, kept.data() + 24, 4);
+    if (size && size == kept.size() && SUCCEEDED(g_fastBlob(size, code)) && *code) {
+        memcpy((*code)->GetBufferPointer(), kept.data(), size);
+        if (err) *err = nullptr;
+        return S_OK;
+    }
+    const DWORD t0 = GetTickCount();
+    const HRESULT hr = g_fastCompile(src, n, name, defs, inc, entry, target, f1, f2, code, err);
+    if (SUCCEEDED(hr) && *code) {
+        cacheWrite(sum.h, L"cso", (*code)->GetBufferPointer(), (*code)->GetBufferSize());
+        logf("fast: [vr] cache - the shader %s, %s was compiled and is kept (%lu ms)", name ? name : "", entry,
+             GetTickCount() - t0);
+    }
+    return hr;
+}
+PFN_D3DCompile fastCompiler(HMODULE m) {
+    const PFN_D3DCompile real = m ? (PFN_D3DCompile)GetProcAddress(m, "D3DCompile") : nullptr;
+    g_fastBlob = m ? (FastPFN_Blob)GetProcAddress(m, "D3DCreateBlob") : nullptr;
+    if (!real || !g_fastBlob || !cacheOn()) return real;
+    const BYTE *base = (const BYTE *)m;
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+    g_fastCompilerIs = nt->FileHeader.TimeDateStamp ^ nt->OptionalHeader.SizeOfImage;
+    g_fastCompile = real;
+    return fastCompile;
+}
+
 static volatile LONG g_fastFrames;
 static HANDLE g_fastMain; // the game's thread
 static DWORD WINAPI fastUnstick(void *) {
@@ -142,6 +232,24 @@ static DWORD WINAPI fastUnstick(void *) {
     }
 }
 
+void fastUnstickStart() {
+    if (g_fastThread) return;
+    g_fastThread = GetCurrentThreadId(); // (the game's: it presents)
+    if (GetPrivateProfileIntW(L"vr", L"jerk_log", 0, (g_dir + L"mw4vr.ini").c_str()))
+        if (wchar_t *env = GetEnvironmentStringsW()) { // (what the graphics driver was told: does it keep its shaders?)
+            for (const wchar_t *e = env; *e; e += wcslen(e) + 1)
+                for (const wchar_t *of : {L"MESA_", L"DXVK_", L"TU_", L"VK_", L"WRAPPER_"})
+                    if (!wcsncmp(e, of, wcslen(of))) logf("fast: %ls", e);
+            FreeEnvironmentStringsW(env);
+        }
+    if (GetPrivateProfileIntW(L"vr", L"unstick", 0, (g_dir + L"mw4vr.ini").c_str()) &&
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_fastMain,
+                        THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0)) {
+        HANDLE t = CreateThread(nullptr, 0, fastUnstick, nullptr, 0, nullptr);
+        if (t) CloseHandle(t);
+    }
+}
+
 void fastFrame() {
     static int clock = -1, pump = -1;
     ++g_fastFrames;
@@ -149,13 +257,7 @@ void fastFrame() {
         const std::wstring ini = g_dir + L"mw4vr.ini";
         clock = GetPrivateProfileIntW(L"vr", L"fast_clock", 0, ini.c_str()) != 0;
         pump = GetPrivateProfileIntW(L"vr", L"quiet_pump", 0, ini.c_str()) != 0;
-        g_fastThread = GetCurrentThreadId(); // (the game's: it presents)
-        if (GetPrivateProfileIntW(L"vr", L"unstick", 0, ini.c_str()) &&
-            DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_fastMain,
-                            THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, 0)) {
-            HANDLE t = CreateThread(nullptr, 0, fastUnstick, nullptr, 0, nullptr);
-            if (t) CloseHandle(t);
-        }
+        fastUnstickStart();
         if (clock) {
             HMODULE k32 = GetModuleHandleW(L"kernel32.dll"), kb = GetModuleHandleW(L"kernelbase.dll"),
                     nt = GetModuleHandleW(L"ntdll.dll");

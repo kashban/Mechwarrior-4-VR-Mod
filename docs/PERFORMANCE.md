@@ -337,6 +337,32 @@ processor as the limit a lower quality would gain nothing. Behind another window
 until the game's is in front. `tools/setup/mw4vr_benchmark.ps1` starts the game for it: `MW4VR_BENCH=1` makes the mod
 begin by itself in the battle that `MW4HOOK_IA` starts, and the result is written to `mw4vr_bench.txt`.
 
+### On a headset of its own
+
+There (`[quality] steps=quest`, set in `defaults/quest/mw4vr.ini`) all of the above is off for good, and the steps
+are the sizes of the eyes' pictures (`MC_QUALITY_QUEST`). What each setting costs was measured on 2026-12-25 on a
+Quest 3, instant action on Governor, the mech standing on land, from 26.5 ms a frame (37.5 a second):
+
+| Setting | ms a frame |
+|---|---|
+| `inset_height` 640 / 960 / 1120 instead of 800 | -2.4 / +3.2 / +6.7 |
+| `inset_wide` 400 / 650 / 800 instead of 500 | -1.6 / +2.4 / +5.2 |
+| `clutter=1` with `clutter_density=0.5` | +23.3 |
+| `ssgi=1` / `ssao=1` / `bloom=1` | +7.9 / +4.0 / +1.6 |
+| `inset_calm=0` / `edge_aa=0` | -1.7 / -1.0 |
+
+| | Max | High | Medium | Low |
+|---|---|---|---|---|
+| `inset_wide`, the coarse whole view | 650 | 500 | 500 | 400 |
+| `inset_height`, the sharp middle | 1120 | 960 | 800 | 640 |
+| `inset_auto`, the rate below which the middle shrinks | never | 30 | 36 | 36 |
+| frames a second in the benchmark, the headset at 49 degrees | 25 | 30 | 34 | 40 |
+
+The benchmark looks for 36 frames a second there (`[quality] fps`), half the headset's 72, and keeps the middle at its
+full size while it runs. It has not been measured at the water or in a fight. A headset has no keyboard: X and Y
+together begin the controllers' HUD mode, in which the left trigger is `Ctrl+F8`, the left grip `Ctrl+F7` and the left
+stick pressed `Ctrl+F6` (X and Y held for a second: the page that tells all of it). `tools/quest/run.py --bench` runs it unattended.
+
 ## Measuring
 
 What the renderer's settings cost on a computer: `Ctrl+Shift+F8` in a battle, the mech standing still. For about three

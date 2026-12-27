@@ -29,6 +29,7 @@ void recExitHook(); // from now on a video or a measuring run is ended in good o
 // the screens of a frame are drawn into the eyes' pictures here, as the video does it, and not handed to the runtime.
 // g_recMerge: on - a swap chain's picture is remembered whether a video runs or not.
 // recCompose: every quad of layers into eye[0] and eye[1] (the images of proj's views, still held). false: not done
+// empty: the eyes' pictures hold nothing yet - they are made black first
 extern bool g_recMerge;
 bool recCompose(ID3D11DeviceContext *ctx, const XrCompositionLayerBaseHeader *const *layers, uint32_t n,
-                const XrCompositionLayerProjection *proj, ID3D11Texture2D *const *eye);
+                const XrCompositionLayerProjection *proj, ID3D11Texture2D *const *eye, bool empty = false);

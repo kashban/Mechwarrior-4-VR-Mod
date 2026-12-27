@@ -74,8 +74,7 @@ void fpsKey() {
     static bool was;
     const std::wstring ini = g_dir + L"mw4vr.ini";
     if (g_fpsOn < 0) g_fpsOn = GetPrivateProfileIntW(L"vr", L"show_fps", 0, ini.c_str()) != 0;
-    const bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
-                      (GetAsyncKeyState(VK_F6) & 0x8000);
+    const bool down = padKeyDown(VK_CONTROL) && !padKeyDown(VK_MENU) && padKeyDown(VK_F6);
     if (down && !was) {
         g_fpsOn = !g_fpsOn;
         WritePrivateProfileStringW(L"vr", L"show_fps", g_fpsOn ? L"1" : L"0", ini.c_str());

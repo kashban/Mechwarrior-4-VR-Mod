@@ -233,13 +233,15 @@ extern "C" int WINAPI MW4VR_FlushKeys(void) {
 // ---- a joystick made of a headset's hand controllers ([input] controller_stick=1; 0 as it comes) ----
 // The game knows a joystick by DirectInput alone. This one has the four axes it has names for - X, Y, Z (its throttle)
 // and Rz (its rudder) - and stands where d3d11.dll (pad.cpp) puts them. The system's DirectInput knows nothing of it.
-// Buttons are told, for the game leaves out a device without any; none is ever pressed.
+// Its eight buttons are the ones the pilot's keys in the game call joystick buttons 1 to 8.
 static const GUID g_stickId = {0x6d773476, 0x7273, 0x7469, {0x63, 0x6b, 0x4d, 0x57, 0x34, 0x56, 0x52, 0x01}};
 static volatile LONG g_stick[4]; // X, Y, Z, Rz: -1000 to 1000
 extern "C" void WINAPI MW4VR_StickFeed(long x, long y, long z, long rz) {
     const long v[4] = {x, y, z, rz};
     for (int i = 0; i < 4; ++i) InterlockedExchange(&g_stick[i], v[i] < -1000 ? -1000 : v[i] > 1000 ? 1000 : v[i]);
 }
+static volatile LONG g_stickButtons; // bit 0: button 1
+extern "C" void WINAPI MW4VR_StickButtons(unsigned held) { InterlockedExchange(&g_stickButtons, (LONG)(held & 0xff)); }
 static void stickInfo(DIDEVICEINSTANCEA *d) {
     const DWORD size = d->dwSize;
     memset(d, 0, size);
@@ -276,7 +278,7 @@ struct Stick : IDirectInputDevice7A {
         c->dwSize = size;
         c->dwFlags = DIDC_ATTACHED;
         c->dwDevType = DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_FLIGHTSTICK << 8);
-        c->dwAxes = 4, c->dwButtons = 1;
+        c->dwAxes = 4, c->dwButtons = 8;
         return DI_OK;
     }
     STDMETHOD(EnumObjects)(LPDIENUMDEVICEOBJECTSCALLBACKA, void *, DWORD) override { return DI_OK; }
@@ -296,6 +298,10 @@ struct Stick : IDirectInputDevice7A {
         DIJOYSTATE *j = (DIJOYSTATE *)data;
         j->lX = g_stick[0], j->lY = g_stick[1], j->lZ = g_stick[2], j->lRz = g_stick[3];
         for (DWORD &p : j->rgdwPOV) p = (DWORD)-1;
+        const LONG held = g_stickButtons;
+        for (int i = 0; i < 8; ++i) j->rgbButtons[i] = held & (1 << i) ? 0x80 : 0;
+        static int saidHeld;
+        if (held && saidHeld++ < 3) say("a button of the controllers' joystick is held as the game reads it: %lx", held);
         static int said;
         if (said++ < 1) say("the game reads the controllers' joystick");
         return DI_OK;
