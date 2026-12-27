@@ -6,3 +6,4 @@ EXPORTS
     MW4VR_FlushKeys = _MW4VR_FlushKeys@0
     MW4VR_MouseFeed = _MW4VR_MouseFeed@16
     MW4VR_StickFeed = _MW4VR_StickFeed@16
+    MW4VR_StickButtons = _MW4VR_StickButtons@4

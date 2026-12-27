@@ -78,7 +78,7 @@ shared textures and tells the layers under one lock, which the thread holds from
 | `eye_tl_vs.hlsl` / `.h` | The replacement vertex shader for the CPU path. |
 | `vtidx.c` | The positions of methods in Direct3D's vtables, taken from the SDK's own C declarations. |
 | `inset`, `between`, `pad`, `fast`, `water`, `acm` | For a headset of its own (below): the eyes drawn small with a sharp middle; a picture between two of the game's while the mech turns; the controllers as keys, mouse and joystick; a fast clock, a quiet message queue and a watchdog for a thread that sleeps too long; plain water; the cockpit's corner shade kept on disk. |
-| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick (`[input] controller_stick`). |
+| `mod/dinput/dinput.cpp` | A second, small DLL: `dinput.dll` in front of the system's, which leaves out one class of devices that crashes the game on some PCs - and, for a headset of its own, can show the game the controllers' sticks as a joystick with eight buttons (`JOY1` to `JOY8` in `[controllers]`; `[input] controller_stick`). |
 
 ## On a headset of its own
 

@@ -51,9 +51,10 @@ const BtnDef kBtn[B_COUNT] = {
     {L"right_stick_left", L"", L"F4"},    {L"right_stick_right", L"", L"F2"},
 };
 
-// a button's target: a virtual key (1..255), a mouse button (256 + 0..2) or nothing (0); a key may come with
+// a button's target: a virtual key (1..255), a mouse button (256 + 0..2), a button of the joystick the game is shown
+// (512 + 0..7: JOY1 to JOY8, with [input] controller_stick=1) or nothing (0); a key may come with
 // Shift and / or Ctrl held ("SHIFT+E"): two bits above. LAYER is no key: while held, every button is its second one.
-enum { T_NONE = 0, T_MOUSE = 256, T_KEY = 0xff, T_SHIFT = 0x1000, T_CTRL = 0x2000, T_LAYER = 0x4000 };
+enum { T_NONE = 0, T_MOUSE = 256, T_JOY = 512, T_KEY = 0xff, T_SHIFT = 0x1000, T_CTRL = 0x2000, T_LAYER = 0x4000 };
 static const struct {
     const wchar_t *n;
     int vk;
@@ -85,6 +86,7 @@ int parseTarget(const wchar_t *s) {
     if (t == L"MOUSE1" || t == L"LMB") return T_MOUSE + 0;
     if (t == L"MOUSE2" || t == L"RMB") return T_MOUSE + 1;
     if (t == L"MOUSE3" || t == L"MMB") return T_MOUSE + 2;
+    if (t.size() == 4 && t.rfind(L"JOY", 0) == 0 && t[3] >= L'1' && t[3] <= L'8') return T_JOY + (t[3] - L'1');
     for (auto &n : kNames)
         if (t == n.n) return n.vk;
     if (t.size() == 1 && ((t[0] >= L'A' && t[0] <= L'Z') || (t[0] >= L'0' && t[0] <= L'9'))) return (int)t[0];
@@ -120,6 +122,8 @@ struct Pad {
     PFN_xrGetActionStateVector2f GetVec = nullptr;
     void(WINAPI *feed)(long, long, unsigned, unsigned) = nullptr; // dinput.dll: MW4VR_MouseFeed
     void(WINAPI *stick4)(long, long, long, long) = nullptr; // ... MW4VR_StickFeed ([input] controller_stick), else null
+    void(WINAPI *stickButtons)(unsigned) = nullptr; // ... MW4VR_StickButtons
+    unsigned joyDown = 0;                           // ... what it was told last
     int axis[4] = {};      // the joystick's X, Y, Z, Rz: 1..4 the left stick's x, y, the right one's x, y; below 0: reversed
     float axisCurve = 0;   // core.h: mcStickAim, the right stick's
     float turnCurve = 2;   // core.h: mcStickAxis, the left stick's sideways
@@ -232,6 +236,11 @@ void readFeel() {
 }
 
 void hostKey(int vk, bool down) {
+    // The renderer passes a key of the number pad on only by its name without Num Lock (seen in a battle: VK_DELETE
+    // fires group 4, which the game has on the pad's decimal key, VK_DECIMAL does nothing).
+    static const int pad[10] = {VK_INSERT, VK_END, VK_DOWN, VK_NEXT, VK_LEFT, VK_CLEAR, VK_RIGHT, VK_HOME, VK_UP, VK_PRIOR};
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) vk = pad[vk - VK_NUMPAD0];
+    if (vk == VK_DECIMAL) vk = VK_DELETE;
     const uint8_t bit = (uint8_t)(1u << (vk & 7));
     uint8_t &b = s.in.keys[(vk >> 3) & 31];
     b = down ? (uint8_t)(b | bit) : (uint8_t)(b & ~bit);
@@ -253,6 +262,12 @@ void hostTell(long dx, long dy, bool pointer) {
 // one key or mouse button down or up, told to the game
 void send(int target, bool down) {
     if (target == T_NONE) return;
+    if (target >= T_JOY && target < T_SHIFT) {
+        const unsigned bit = 1u << (target - T_JOY);
+        s.joyDown = down ? (s.joyDown | bit) : (s.joyDown & ~bit);
+        if (s.stickButtons) s.stickButtons(s.joyDown);
+        return;
+    }
     if (target >= T_MOUSE && target < T_SHIFT) {
         const unsigned bit = 1u << (target - T_MOUSE);
         s.mouseDown = down ? (s.mouseDown | bit) : (s.mouseDown & ~bit);
@@ -346,7 +361,10 @@ void set(Btn b, bool down) {
     static int told[B_COUNT][2]; // each input's first presses are logged: what arrived, what the game was told
     if (told[b][second]++ < 2) {
         const wchar_t *lay = second ? L" (second layer)" : L"";
-        if (t >= T_MOUSE && t < T_SHIFT)
+        if (t >= T_JOY && t < T_SHIFT)
+            logf("controllers: %ls%ls pressed - the game is told joystick button %d%s", kBtn[b].key, lay, t - T_JOY + 1,
+                 s.stickButtons ? "" : ", which it does not have");
+        else if (t >= T_MOUSE && t < T_JOY)
             logf("controllers: %ls%ls pressed - the game is told mouse button %d", kBtn[b].key, lay, t - T_MOUSE + 1);
         else if (t)
             logf("controllers: %ls%ls pressed - the game is told key 0x%02x%s%s", kBtn[b].key, lay, t & T_KEY,
@@ -477,6 +495,7 @@ void padInit() {
     s.feed = d ? (void(WINAPI *)(long, long, unsigned, unsigned))GetProcAddress(d, "MW4VR_MouseFeed") : nullptr;
     const bool asStick = GetPrivateProfileIntW(L"input", L"controller_stick", 0, (g_dir + L"mw4vr.ini").c_str()) != 0;
     s.stick4 = d && asStick ? (void(WINAPI *)(long, long, long, long))GetProcAddress(d, "MW4VR_StickFeed") : nullptr;
+    s.stickButtons = s.stick4 ? (void(WINAPI *)(unsigned))GetProcAddress(d, "MW4VR_StickButtons") : nullptr;
     if (asStick)
         logf(s.stick4 ? "controllers: their sticks are the game's joystick (axes %d %d %d %d)"
                       : "controllers: no joystick for the game - the mod's dinput.dll is not there, or an older one",
@@ -491,7 +510,7 @@ void padInit() {
 
 bool padPress(int vk, bool down) {
     if (!s.ready || !s.host || !g_vr.running) return false;
-    send(vk < 0 ? T_MOUSE + (-1 - vk) : vk, down);
+    send(vk <= -11 ? T_JOY + (-11 - vk) : vk == -10 ? T_MOUSE + 2 : vk < 0 ? T_MOUSE + (-1 - vk) : vk, down);
     return true;
 }
 
@@ -785,6 +804,7 @@ static std::wstring padMeans(int t) {
         int target;
         const wchar_t *what;
     } known[] = {{T_MOUSE + 0, L"fire group 1"}, {T_MOUSE + 1, L"fire group 2"},  {T_MOUSE + 2, L"fire group 3"},
+                 {T_JOY + 1, L"fire group 3"},   {VK_DECIMAL, L"fire group 4"},
                  {VK_SPACE, L"jump jets"},       {'E', L"target the next enemy"}, {'Y', L"zoom window"},
                  {'R', L"radar range"},          {'L', L"searchlight"},           {'F', L"flush coolant"},
                  {'C', L"crouch / stand up"},    {'V', L"seen from outside"},     {VK_ESCAPE, L"pause menu"}};
@@ -792,11 +812,13 @@ static std::wstring padMeans(int t) {
     std::wstring key;
     if (t & T_CTRL) key += L"Ctrl+";
     if (t & T_SHIFT) key += L"Shift+";
-    const int k = t & (T_KEY | T_MOUSE);
+    const int k = t & (T_KEY | T_MOUSE | T_JOY);
     const wchar_t *name = nullptr;
     for (auto &n : kNames)
         if (n.vk == k) name = n.n;
-    if (k >= T_MOUSE)
+    if (k >= T_JOY)
+        key += L"joystick " + std::to_wstring(k - T_JOY + 1);
+    else if (k >= T_MOUSE)
         key += L"mouse " + std::to_wstring(k - T_MOUSE + 1);
     else if (name)
         key += name;
