@@ -1102,6 +1102,35 @@ static void testGlassScale() {
         // a screen on the left, turned to who stands in the middle: straight at it is its middle
         const float wall[3] = {-2, 0.5f, 0}, eye[3] = {0, 0.5f, 0};
         CHECK(mcRayScreen(eye, side, wall, side, 4, 3, uv) && nearly(uv[0], 0.5f) && nearly(uv[1], 0.5f));
+        // a screen turned about all three axes, the ray straight onto it from 2 m before a place right of and below its middle
+        const float tilt[4] = {0.2f, 0.4f, 0.4f, 0.8f}, off[3] = {0.4f, -0.3f, 2};
+        float there[3];
+        mcQuatTurn(tilt, off, there);
+        for (int i = 0; i < 3; ++i) there[i] += wall[i];
+        CHECK(mcRayScreen(there, tilt, wall, tilt, 4, 3, uv) && nearly(uv[0], 0.6f) && nearly(uv[1], 0.6f));
+        // a screen under a metre wide and high, seen from under a metre away
+        const float mid[3] = {0, 0, 0}, near_[3] = {0.1f, 0.1f, 0.5f}, on[3] = {0, 0, 0.01f};
+        CHECK(mcRayScreen(near_, still, mid, still, 0.5f, 3, uv) && nearly(uv[0], 0.7f));
+        CHECK(mcRayScreen(near_, still, mid, still, 4, 0.5f, uv) && nearly(uv[1], 0.3f));
+        CHECK(!mcRayScreen(on, still, mid, still, 4, 3, uv)); // (1 cm before it is too near)
+        // nearly along the screen: from 0.05 of the ray's length towards it on it counts
+        const auto grazing = [&](float towards) {
+            const float g = 0.5f * acosf(towards), turn[4] = {0, sinf(g), 0, cosf(g)};
+            return mcRayScreen(near_, turn, mid, still, 4, 3, uv);
+        };
+        CHECK(!grazing(0.03f) && !grazing(0.049f) && grazing(0.051f));
+        // ... 0.05 itself does not. (No turn meets that number exactly; two that also shorten the ray do.)
+        const float ahead[3] = {0, 0, -1}, shorter[4] = {0, 0.6855655f, 0, 0};
+        float d[3], v[3], sq[4] = {0, 0.288f, 0, 0};
+        mcQuatTurn(shorter, ahead, d);
+        bool met = false;
+        for (int i = 0; i < 200000 && !met; ++i) {
+            const float back_[4] = {0, -sq[1], 0, 0};
+            mcQuatTurn(back_, d, v);
+            met = v[2] == -0.05f;
+            if (!met) sq[1] = nextafterf(sq[1], 1);
+        }
+        CHECK(met && !mcRayScreen(near_, shorter, mid, sq, 4, 3, uv));
     }
     { // the menu's pointer between ray and stick
         McPoint p;
@@ -1130,6 +1159,43 @@ static void testGlassScale() {
         CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.8f));
         hit[0] = 1.1f, hit[1] = -0.1f; // beside the screen: at its edge
         CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.999f) && at[1] == 0);
+        hit[1] = 1.1f;
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[1], 0.999f));
+    }
+    { // the ray's first place is taken as it is, also close to where the last one was
+        McPoint p;
+        float at[2] = {0.5f, 0.5f}, hit[2] = {0.01f, 0.01f};
+        CHECK(mcPointStep(p, hit, false, false, at) && at[0] == 0.01f && at[1] == 0.01f);
+        CHECK(!mcPointStep(p, nullptr, false, false, at) && at[0] == 0.01f);
+        hit[0] = 0.02f;
+        CHECK(mcPointStep(p, hit, false, false, at) && at[0] == 0.02f && at[1] == 0.01f);
+    }
+    { // the stick keeps the pointer when the ray comes back elsewhere, and gives it up for good
+        McPoint p;
+        float at[2] = {0.5f, 0.5f}, hit[2] = {0.3f, 0.4f};
+        CHECK(!mcPointStep(p, hit, true, false, at) && !mcPointStep(p, nullptr, false, false, at));
+        hit[0] = 0.6f, hit[1] = 0.7f;
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.5f && at[1] == 0.5f);
+        hit[1] = 0.8f; // (up or down counts as much as to the side)
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[0], 0.6f) && nearly(at[1], 0.8f));
+        hit[1] = 0.7f; // back where the stick had taken it: the ray still leads
+        CHECK(mcPointStep(p, hit, false, false, at) && nearly(at[1], 0.7f));
+    }
+    { // moved by just MC_POINT_BACK is not yet moved on
+        McPoint p;
+        p.have = p.stick = true, p.ray[0] = MC_POINT_BACK;
+        float at[2] = {0.5f, 0.5f};
+        const float hit[2] = {MC_POINT_BACK, 0};
+        CHECK(!mcPointStep(p, hit, false, false, at) && at[0] == 0.5f);
+    }
+    { // a drag goes on when it comes back to where it began
+        McPoint p;
+        float at[2] = {}, hit[2] = {0.3f, 0.4f};
+        CHECK(mcPointStep(p, hit, false, true, at));
+        hit[0] = 0.5f;
+        CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.5f));
+        hit[0] = 0.3f;
+        CHECK(mcPointStep(p, hit, false, true, at) && nearly(at[0], 0.3f));
     }
     { // a stick's throw as an aim's speed
         float x, y;
