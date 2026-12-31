@@ -47,7 +47,8 @@ settings stay and only get what is new. By hand:
    `resolution` (for example `1300x1300`; the mod renders at `render_height` whatever the window's size - by default at the
    resolution set in Virtual Desktop or SteamVR).
 2. Copy everything in the package's `game` folder into the game's folder: `d3d11.dll`, `dinput.dll`, `mw4vr.ini`,
-   `mw4vr_cockpit_map.ini`, `mw4vr_start.cmd`, `mw4vr_start.ps1`, `mw4vr_settings.cmd`, `mw4vr_settings.ps1`.
+   `mw4vr_cockpit_map.ini`, `mw4vr_start.cmd`, `mw4vr_start.ps1`, `mw4vr_settings.cmd`, `mw4vr_settings.ps1`,
+   `mw4vr_benchmark.ps1`.
 3. Start the game with `mw4vr_start.cmd`, the headset connected. `Ctrl+Home` recentres the view.
 
 What the files are:
@@ -100,7 +101,11 @@ the headset they lie on the cockpit's glass left and right of it.
 | Ctrl+F12 | a picture of both eyes and the HUD into `mw4vr_shots\` |
 | Ctrl+F5 | a video of both eyes with the game's sound into `mw4vr_videos\`: begin / end (see [Videos](#videos)) |
 | Ctrl+F9 | the renderer's labels of one frame into `mw4vr_labels.txt` |
-| Ctrl+F6 / F7 / F8 | diagnosis, only with `[debug] level=1`: the camera's matrix kept / the eyes' mode / shaders hidden one by one |
+| Ctrl+F6 | the game's own frames a second in the picture on / off |
+| Ctrl+F7 | benchmark: finds the best quality the computer is fast enough for and sets it (stand still for about 50 seconds; again: end it) |
+| Ctrl+F8 | the renderer's quality, the next step: Max, High, Medium, Low and your own settings |
+| Ctrl+Shift+F8 | measure what each of the renderer's settings costs (about 3 minutes, the table is in `mw4vr.log`) |
+| Ctrl+F6 / Ctrl+Shift+F7 / Ctrl+F8 | diagnosis, only with `[debug] level=1` (F6 and F8 do the above as well): the camera's matrix kept / the eyes' mode / shaders hidden one by one |
 
 `[debug] level=1` in `mw4vr.ini` writes the diagnosis files (shaders, frame captures with Ctrl+Shift+F11) and the full log.
 
@@ -194,7 +199,7 @@ unpack it there as `arms`) and the setup installs what you do not have yet - or 
 **The menus in depth** (`[vr] menu_3d`, on by default; `menu_3d=0`: flat). Outside a battle the game's menus are drawn
 as a relief: frames, buttons and the hangar behind them at their own distances. That needs a depth map for each
 screen, in `mw4vr_menu\` in the game's folder; a screen without one is shown flat. The maps are a download of their own,
-[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip) (the release `build-data-menus-2`): put the zip beside the unpacked package (or unpack it
+[`MW4VR-menus.zip`](https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-3/MW4VR-menus.zip) (the release `build-data-menus-3`): put the zip beside the unpacked package (or unpack it
 there as `menus`) and the setup installs what you do not have yet - or copy its files into `mw4vr_menu\` yourself. They are
 made from MekPak 3.1c in English.
 
@@ -211,6 +216,9 @@ there (`glass_<part>` in the same file: degrees right, degrees up, width in degr
 Every picture is drawn twice, so a battle with many trees and enemies is heavy; how heavy depends on the PC.
 Each player sets this for their own machine:
 
+- the quality's steps Max, High, Medium and Low (Ctrl+F8 in a battle, or the settings window). The benchmark finds
+  the best one: Ctrl+F7 in a battle, "Find the best quality" in the settings window or "Benchmark..." in the setup.
+  It is measured once; nothing changes by itself while you play,
 - the streaming quality of the headset's software (Virtual Desktop: "VR Graphics Quality"; tested on Medium),
 - `clutter_density` in `mw4hook.ini` (1.0 = all grass and trees, 0 = none; read again when the file is saved),
 - fewer enemies and smaller maps.
@@ -226,6 +234,12 @@ default).
 If the water's reflections flicker: `water_reflection=0.3` and `water_reflection_scale=0.5` in `mw4hook.ini`.
 
 Short freezes over WiFi are mostly the network; a cable to the PC cured them in our test.
+
+## Quest 3 without a PC (a trial)
+
+The game and the mod also run on the headset itself, in WinlatorXR, with the Touch controllers as joystick and
+throttle. The setup's "Quest..." button copies both over adb; how to set it up and what each button does is in
+[the package's readme](docs/mw4vr_readme.txt).
 
 ## Share your settings, report faults
 
