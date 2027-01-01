@@ -11,7 +11,9 @@ $script:Say = { param($t) Write-Host $t }
 $KnownHooks = @{
     [uint32]0x6b06a117 = 'v1.0.8'                           # build 20261125_d0cbae4
     [uint32]0x6b25838f = 'the build of 18 December 2026'    # interface 1, extended (docs/mw4hook_api_20261218.md)
+    [uint32]0x6b342e79 = 'v1.0.9'                           # build 20261230_6c8fbb3, the same interface: the one to have
 }
+$HookV108 = [uint32]0x6b06a117
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
 # On the monitor, without a headset ([vr] enabled=2): a screen's field of view - at 100 degrees and 16:9 all of a
 # cockpit's monitors are in the picture. The window, its size and vsync are the player's own.
@@ -36,7 +38,8 @@ function Get-HookStamp([string]$Game) {
     return [BitConverter]::ToUInt32($b, $pe + 8)
 }
 
-# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it a build MW4VR is tested with ($KnownHooks)?
+# 'ok' / 'old' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it a build MW4VR is tested with ($KnownHooks)?
+# 'old': v1.0.8, whose interface lacks what came after it - MW4VR works with it, v1.0.9 is better;
 # 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
 # 'other': a build without it, older than v1.0.8.
 function Get-HookState([string]$Game) {
@@ -44,6 +47,7 @@ function Get-HookState([string]$Game) {
     if (-not (Test-Path $p)) { return 'none' }
     $stamp = Get-HookStamp $Game
     if ($stamp -eq 0) { return 'other' }
+    if ($stamp -eq $HookV108) { return 'old' }
     if ($KnownHooks.ContainsKey($stamp)) { return 'ok' }
     # the interface's entry, by its name among the file's exports
     try {
@@ -201,7 +205,7 @@ function Install-Mod([string]$Game, [bool]$Dinput) {
     $now = Get-ModVersion (Join-Path $src 'd3d11.dll')
     Copy-Kept (Join-Path $src 'd3d11.dll') (Join-Path $Game 'd3d11.dll')
     if ($Dinput) { Copy-Kept (Join-Path $src 'dinput.dll') (Join-Path $Game 'dinput.dll') }
-    foreach ($f in 'mw4vr_cockpit_map.ini', 'mw4vr_start.cmd', 'mw4vr_start.ps1', 'mw4vr_readme.txt', 'mw4vr_settings.cmd', 'mw4vr_settings.ps1', 'mw4vr_benchmark.ps1') {
+    foreach ($f in 'mw4vr_cockpit_map.ini', 'mw4vr_start.cmd', 'mw4vr_start.ps1', 'mw4vr_readme.txt', 'mw4vr_settings.cmd', 'mw4vr_settings.ps1', 'mw4vr_benchmark.ps1', 'mw4vr_look.ps1') {
         Copy-Kept (Join-Path $src $f) (Join-Path $Game $f)
     }
     $state = Read-State $Game
@@ -492,94 +496,61 @@ function Write-PathList($Paths) {
 if ($NoGui) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-# Windows' dark title bar, and the window reckons the screen's scale itself: its text would be drawn at 100 per
-# cent and stretched - blurred - on a screen set to 125 or 150. (Without these - no compiler at hand, an older
-# Windows - the window works all the same.)
-$look = $false
-try {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class Mw4vrSetupLook {
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
-}
-'@
-    [Mw4vrSetupLook]::Sharp() # (before anything of Windows' own drawing is asked for: later it does not take)
-    $look = $true
-} catch { $look = $false }
-$g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
-$dpi = $g.DpiX / 96.0 # (1 where Windows goes on stretching the window)
-$g.Dispose()
-[Windows.Forms.Application]::EnableVisualStyles()
-# The window's look: the colours and the type of the mod's site (site/style.css) and its logo, as the settings
-# window has them - dark steel, the HUD's green, Bahnschrift where Windows has it.
-function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
-$hue = @{
-    Bg = Get-Hue '#0c1013'; Panel = Get-Hue '#141a1e'; Line = Get-Hue '#2a3238'; Steel = Get-Hue '#8d98a1'
-    Text = Get-Hue '#d9dfe3'; Dim = Get-Hue '#98a3ab'; Hud = Get-Hue '#3dff55'; Amber = Get-Hue '#ffb43d'
-    Bad = Get-Hue '#ff7062'; Ink = Get-Hue '#060b08'; White = Get-Hue '#e6eaed'
-}
-$face = 'Segoe UI'
-$try = New-Object Drawing.Font('Bahnschrift', 9.5)
-if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift' }
-$try.Dispose()
-$facePt = if ($face -eq 'Bahnschrift') { 9.5 } else { 9 }
-$f = New-Object Windows.Forms.Form
-$f.Text = 'MW4VR Setup'
-$f.AutoScaleMode = 'None' # (the places below are for 96 dots an inch; the whole is scaled once, at the end)
-$f.ClientSize = New-Object Drawing.Size(720, 836)
-$f.StartPosition = 'CenterScreen'
-$f.FormBorderStyle = 'FixedDialog'
-$f.MaximizeBox = $false
-$f.Font = New-Object Drawing.Font($face, $facePt)
-$f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
-# the name as the logo writes it, "SETUP" in the banner's spaced capitals, the green rule below
-$big = New-Object Drawing.Font($face, 20, [Drawing.FontStyle]::Bold)
-$mark = New-Object Windows.Forms.Panel
-$mark.SetBounds(14, 8, 692, 36)
-$mark.Add_Paint({
-    param($s, $ev)
-    $g = $ev.Graphics
-    $g.TextRenderingHint = 'AntiAliasGridFit'
-    $fmt = [Drawing.StringFormat]::GenericTypographic
-    $b1 = New-Object Drawing.SolidBrush($hue.White); $b2 = New-Object Drawing.SolidBrush($hue.Hud); $b3 = New-Object Drawing.SolidBrush($hue.Steel)
-    $w = $g.MeasureString('MW4', $big, 1000, $fmt).Width
-    $w2 = $g.MeasureString('VR', $big, 1000, $fmt).Width
-    $g.DrawString('MW4', $big, $b1, 0, 0, $fmt)
-    $g.DrawString('VR', $big, $b2, $w, 0, $fmt)
-    $x = $w + $w2 + 14 * $dpi
-    foreach ($ch in 'SETUP'.ToCharArray()) {
-        $g.DrawString("$ch", $f.Font, $b3, $x, $s.Height - $f.Font.Height - 6 * $dpi, $fmt)
-        $x += $g.MeasureString("$ch", $f.Font, 100, $fmt).Width + 4 * $dpi
-    }
-    $b1.Dispose(); $b2.Dispose(); $b3.Dispose()
-})
-$rule = New-Object Windows.Forms.Panel
-$rule.BackColor = $hue.Hud; $rule.SetBounds(14, 48, 692, 2)
-$f.Controls.AddRange(@($mark, $rule))
-$script:y = 60
-function Add-Label([string]$t, [int]$x = 14, [int]$w = 690, [bool]$bold = $false) {
+. (Join-Path $PSScriptRoot 'mw4vr_look.ps1') # (the colours, the window's frame and parts)
+$f = New-LookWindow 'MW4VR Setup' 'MW4VR Setup'
+$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false
+# a length as drawn at 100 per cent -> the screen's pixels
+function Z([double]$n) { return [int][Math]::Round($n * $dpi) }
+# As on the game's screens: two plates side by side - the game and what to install, MechWarrior 5's cockpits -,
+# below them the messages and the buttons. (Wide, not tall: it has to fit a laptop's screen at 150 per cent.)
+$f.ClientSize = New-Object Drawing.Size((Z 1120), (Z 650))
+$area, $deck = Get-LookArea $f (Z 150)
+$pad = Z 8
+$half = [int](($area.Width - 3 * $pad) / 2)
+$left = New-LookPlate '1.  The game'
+$left.SetBounds($area.X + $pad, $area.Y + $pad, $half, (Z 136))
+$low = New-LookPlate '2.  What to install'
+$low.SetBounds($left.Left, $left.Bottom + $pad, $half, ($area.Bottom - $pad - $left.Bottom - $pad))
+$right = New-LookPlate '3.  MechWarrior 5 cockpits (optional, if you own the game)'
+$right.SetBounds($left.Right + $pad, $left.Top, $half, ($low.Bottom - $left.Top))
+$f.Controls.AddRange(@($left, $low, $right))
+# the plate being filled and how far down it is; its rows go from edge to edge
+$script:At = $left; $script:y = Z 32
+$rowX = Z 12; $rowW = $half - 2 * $rowX
+function Set-Plate($Plate) { $script:At = $Plate; $script:y = Z 32 }
+function Add-Label([string]$t, [int]$lines = 1) {
     $l = New-Object Windows.Forms.Label
-    $l.Text = $t; $l.Location = New-Object Drawing.Point($x, $script:y); $l.Size = New-Object Drawing.Size($w, 18)
-    if ($bold) { $l.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold); $l.ForeColor = $hue.Hud }
-    $f.Controls.Add($l); $script:y += 20; return $l
+    $l.Text = $t; $l.UseMnemonic = $false; $l.BackColor = $hue.Plate; $l.SetBounds($rowX, $script:y, $rowW, (Z (3 + 15 * $lines)))
+    $script:At.Controls.Add($l); $script:y += Z (5 + 15 * $lines); return $l
 }
 function Add-PathRow([string]$text) {
-    $t = New-Object Windows.Forms.TextBox
-    $t.Location = New-Object Drawing.Point(14, $script:y); $t.Size = New-Object Drawing.Size(600, 23); $t.Text = $text
-    $b = New-Object Windows.Forms.Button
-    $b.Text = 'Browse...'; $b.Location = New-Object Drawing.Point(620, ($script:y - 1)); $b.Size = New-Object Drawing.Size(86, 25)
-    $f.Controls.AddRange(@($t, $b)); $script:y += 28
+    $t = New-LookField $text
+    $t.SetBounds($rowX, $script:y, ($rowW - (Z 96)), (Z 23))
+    $b = New-LookButton 'Browse...'
+    $b.SetBounds($rowX + $rowW - (Z 90), $script:y - (Z 1), (Z 90), (Z 25))
+    $script:At.Controls.AddRange(@($t, $b)); $script:y += Z 29
     return @($t, $b)
 }
-function Add-Check([string]$t, [bool]$on, [int]$x = 14) {
-    $c = New-Object Windows.Forms.CheckBox
-    $c.Text = $t; $c.Checked = $on; $c.Location = New-Object Drawing.Point($x, $script:y); $c.Size = New-Object Drawing.Size(690, 20)
-    $f.Controls.Add($c); $script:y += 22; return $c
+# $texts: all that may come to stand there (the box is as tall as the longest needs)
+function Add-Check([string]$t, [bool]$on, [int]$in = 0, [string[]]$texts = @()) {
+    $c = New-LookTick $t $on
+    $x = $rowX + (Z $in); $w = $rowW - (Z $in)
+    $c.Font = $f.Font
+    $h = Z 20
+    if ($look) { foreach ($v in @($t) + $texts) { $h = [Math]::Max($h, $c.Tall($v, $w) + (Z 2)) } } else { $h = Z 29 }
+    $c.SetBounds($x, $script:y, $w, $h)
+    $script:At.Controls.Add($c); $script:y += $h + (Z 3); return $c
+}
+# buttons side by side: text, width, text, width ...
+function Add-ButtonRow([object[]]$Names) {
+    $x = $rowX; $row = @()
+    for ($i = 0; $i -lt $Names.Count; $i += 2) {
+        $b = New-LookButton $Names[$i]
+        $b.SetBounds($x, $script:y, (Z $Names[$i + 1]), (Z 25)); $x += Z ($Names[$i + 1] + 8)
+        $script:At.Controls.Add($b); $row += $b
+    }
+    $script:y += Z 31
+    return $row
 }
 function Select-Folder([Windows.Forms.TextBox]$t, [string]$what) {
     $d = New-Object Windows.Forms.FolderBrowserDialog
@@ -588,15 +559,13 @@ function Select-Folder([Windows.Forms.TextBox]$t, [string]$what) {
     if ($d.ShowDialog($f) -eq 'OK') { $t.Text = $d.SelectedPath }
 }
 
-[void](Add-Label '1. The game' 14 690 $true)
-[void](Add-Label "The folder of MechWarrior 4: Mercenaries (with MW4Mercs.exe and MW4Engine DX11's mw4hook.dll):")
+[void](Add-Label "The folder of MechWarrior 4: Mercenaries, with MW4Engine DX11 in it:")
 $guess = ''
 $saved = Read-PathList
 foreach ($g in @((Split-Path -Parent $script:Pkg), (Split-Path -Parent (Split-Path -Parent $script:Pkg)), $saved['game'])) { if ($g -and (Test-Game $g)) { $guess = $g } }
 $tGame, $bGame = Add-PathRow $guess
-$lGame = Add-Label ''
-$script:y += 6
-[void](Add-Label '2. What to install' 14 690 $true)
+$lGame = Add-Label '' 3
+Set-Plate $low
 $cMod = Add-Check 'MW4VR (the mod, its settings, the start script, the readme)' $true
 $cDinput = Add-Check 'Start-up fix dinput.dll (the game dying or hanging at start-up on some PCs)' $true
 $HookText = @{
@@ -607,9 +576,9 @@ $HookText = @{
 # 1 the headset, 2 the monitor, 3 by itself (as [vr] enabled has it)
 function Get-PlayMode { if (-not $cMonitor.Checked) { 1 } elseif ($cAuto.Checked) { 3 } else { 2 } }
 $cMonitor = Add-Check 'Play on the monitor, without a headset (a trial: MechWarrior 5 cockpits in the game''s normal picture)' $false
-$cAuto = Add-Check '... and in the headset whenever one is connected: MW4VR chooses at each start' $false 32
+$cAuto = Add-Check '... and in the headset whenever one is connected: MW4VR chooses at each start' $false 20
 $cAuto.Enabled = $false
-$cHook = Add-Check $HookText[1] $true
+$cHook = Add-Check $HookText[1] $true 0 @($HookText[2], $HookText[3])
 $cMonitor.Add_CheckedChanged({ $cAuto.Enabled = $cMonitor.Checked; $cHook.Text = $HookText[(Get-PlayMode)] })
 $cAuto.Add_CheckedChanged({ $cHook.Text = $HookText[(Get-PlayMode)] })
 $cTrees = Add-Check 'More trees and shrubs for the terrain (needs MW4Engine''s terrain clutter)' (Test-Path (Join-Path $script:Pkg 'trees\clutter_trees.txt'))
@@ -619,81 +588,38 @@ $cArms.Enabled = $cArms.Checked
 $cMenus = Add-Check 'The menus in depth (from MW4VR-menus.zip, if it is here)' ([bool](Find-Menu))
 $cMenus.Enabled = $cMenus.Checked
 $cLink = Add-Check 'Shortcut "MechWarrior 4 VR" on the desktop' $true
-$script:y += 6
-[void](Add-Label '3. MechWarrior 5 cockpits (optional - only if you own MechWarrior 5: Mercenaries)' 14 690 $true)
+Set-Plate $right
 $cMw5 = Add-Check 'Export my MechWarrior 5 cockpits and convert them for MW4VR (about 20 minutes, 6 GB while it runs)' $false
-$cMods = Add-Check 'Also the cockpits of the MechWarrior 5 mods installed there (some more minutes)' $false 32
-$cAgain = Add-Check 'Convert again the cockpits that are there already (after installing MechWarriorVR or other mods there)' $false 32
+$cMods = Add-Check 'Also the cockpits of the MechWarrior 5 mods installed there (some more minutes)' $false 20
+$cAgain = Add-Check 'Convert again the cockpits that are there already (after installing MechWarriorVR or other mods there)' $false 20
 [void](Add-Label '...\MW5Mercs\Content\Paks of MechWarrior 5: Mercenaries:')
 $tPaks, $bPaks = Add-PathRow $(if ($saved['paks'] -and (Test-Path $saved['paks'])) { $saved['paks'] } else { Find-Mw5Pak })
-$lMw5 = Add-Label ''
-$bEpic = New-Object Windows.Forms.Button
-$bEpic.Text = 'MechWarrior 5 in the Epic Games Store'; $bEpic.Location = New-Object Drawing.Point(14, $script:y); $bEpic.Size = New-Object Drawing.Size(250, 25)
-$bSteam = New-Object Windows.Forms.Button
-$bSteam.Text = 'MechWarrior 5 on Steam'; $bSteam.Location = New-Object Drawing.Point(272, $script:y); $bSteam.Size = New-Object Drawing.Size(180, 25)
-$f.Controls.AddRange(@($bEpic, $bSteam)); $script:y += 32
-[void](Add-Label 'UE Viewer (umodel_64.exe) - a free tool by Gildor; download and unpack it, then choose the exe:')
+$lMw5 = Add-Label '' 2
+$bEpic, $bSteam = Add-ButtonRow 'MechWarrior 5 at Epic', 190, 'MechWarrior 5 on Steam', 190
+[void](Add-Label 'UE Viewer (umodel_64.exe) - a free tool by Gildor; download and unpack it, then choose the exe:' 2)
 $um = Join-Path $script:Pkg 'cockpit_tools\umodel\umodel_64.exe'
 $tUm, $bUm = Add-PathRow $(if (Test-Path $um) { $um } elseif ($saved['umodel'] -and (Test-Path $saved['umodel'])) { $saved['umodel'] } else { '' })
-$bGet = New-Object Windows.Forms.Button
-$bGet.Text = 'Open the UE Viewer download page'; $bGet.Location = New-Object Drawing.Point(14, $script:y); $bGet.Size = New-Object Drawing.Size(230, 25)
-$f.Controls.Add($bGet); $script:y += 30
-$lPy = Add-Label ''
+$bGet = Add-ButtonRow 'UE Viewer: download page', 200
+$lPy = Add-Label '' 2
 # only while Python is missing: get it (winget, or its page), then look again
-$bPyGet = New-Object Windows.Forms.Button
-$bPyGet.Text = 'Install Python 3 now'; $bPyGet.Location = New-Object Drawing.Point(14, $script:y); $bPyGet.Size = New-Object Drawing.Size(170, 25)
-$bPySite = New-Object Windows.Forms.Button
-$bPySite.Text = 'Open python.org'; $bPySite.Location = New-Object Drawing.Point(192, $script:y); $bPySite.Size = New-Object Drawing.Size(130, 25)
-$bPyAgain = New-Object Windows.Forms.Button
-$bPyAgain.Text = 'Look again'; $bPyAgain.Location = New-Object Drawing.Point(330, $script:y); $bPyAgain.Size = New-Object Drawing.Size(110, 25)
-$f.Controls.AddRange(@($bPyGet, $bPySite, $bPyAgain)); $script:y += 30
+$bPyGet, $bPySite, $bPyAgain = Add-ButtonRow 'Install Python 3', 150, 'Open python.org', 140, 'Look again', 110
 $cKeep = Add-Check 'Delete the exported files (2 GB) when the cockpits are converted' $true
-$script:y += 6
-$bGo = New-Object Windows.Forms.Button
-$bGo.Text = 'Install'; $bGo.Location = New-Object Drawing.Point(14, $script:y); $bGo.Size = New-Object Drawing.Size(120, 30)
-$bClose = New-Object Windows.Forms.Button
-$bClose.Text = 'Close'; $bClose.Location = New-Object Drawing.Point(586, $script:y); $bClose.Size = New-Object Drawing.Size(120, 30)
-$bSet = New-Object Windows.Forms.Button
-$bSet.Text = 'Settings...'; $bSet.Location = New-Object Drawing.Point(142, $script:y); $bSet.Size = New-Object Drawing.Size(120, 30)
-$bBench = New-Object Windows.Forms.Button
-$bBench.Text = 'Benchmark...'; $bBench.Location = New-Object Drawing.Point(398, $script:y); $bBench.Size = New-Object Drawing.Size(120, 30)
-$bQuest = New-Object Windows.Forms.Button
-$bQuest.Text = 'Quest...'; $bQuest.Location = New-Object Drawing.Point(270, $script:y); $bQuest.Size = New-Object Drawing.Size(120, 30)
-$f.Controls.AddRange(@($bGo, $bSet, $bQuest, $bBench, $bClose)); $script:y += 38
-$log = New-Object Windows.Forms.TextBox
+# the deck: the messages, the buttons beside them - the one that starts the work on top
+$log = New-LookField
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'
-$log.Location = New-Object Drawing.Point(14, $script:y); $log.Size = New-Object Drawing.Size(692, (836 - $script:y - 12))
-$log.Font = New-Object Drawing.Font('Consolas', 8.5)
-$f.Controls.Add($log)
-# every part in the window's colours: flat buttons ("Install" in green), dark fields, the log dimmer
-foreach ($c in $f.Controls) {
-    if ($c -is [Windows.Forms.Button]) {
-        $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
-        $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
-        $c.FlatAppearance.BorderColor = $hue.Line; $c.FlatAppearance.MouseOverBackColor = $hue.Line
-    } elseif ($c -is [Windows.Forms.TextBox]) {
-        $c.BorderStyle = 'FixedSingle'; $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
-    } elseif ($c -is [Windows.Forms.CheckBox]) {
-        $c.FlatStyle = 'Flat'
-        # (a box that cannot be chosen: Windows writes its text nearly as dark as the window - written anew, in grey)
-        $c.Add_Paint({
-            param($s, $ev)
-            if ($s.Enabled) { return }
-            $ev.Graphics.Clear($hue.Bg)
-            $n = [int](12 * $dpi)
-            $pen = New-Object Drawing.Pen($hue.Line)
-            $ev.Graphics.DrawRectangle($pen, 0, [int](($s.Height - $n) / 2), $n, $n)
-            $pen.Dispose()
-            $r = New-Object Drawing.Rectangle([int](16 * $dpi), 0, ($s.Width - [int](16 * $dpi)), $s.Height)
-            [Windows.Forms.TextRenderer]::DrawText($ev.Graphics, $s.Text, $s.Font, $r, $hue.Steel, $hue.Bg, [Windows.Forms.TextFormatFlags]'Left, VerticalCenter, NoPadding')
-        })
-    }
-}
-$log.ForeColor = $hue.Dim
-$bGo.BackColor = $hue.Hud; $bGo.ForeColor = $hue.Ink; $bGo.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold)
-$bGo.FlatAppearance.BorderColor = $hue.Hud; $bGo.FlatAppearance.MouseOverBackColor = Get-Hue '#8dff9a'
-if ($dpi -ne 1) { $f.Scale((New-Object Drawing.SizeF($dpi, $dpi))) }
-if ($look) { [Mw4vrSetupLook]::DarkTitle($f.Handle) }
+$log.Font = New-LookFont 8.5 -Face 'Consolas'
+$screen = New-LookScreen $log
+$bx = $deck.Right - (Z 262)
+Set-LookScreen $screen ($deck.X + $pad) ($deck.Y + (Z 8)) ($bx - $deck.X - 2 * $pad) ($deck.Height - (Z 22))
+$bGo = New-LookButton 'Install' Launch
+$bSet = New-LookButton 'Settings...'
+$bBench = New-LookButton 'Benchmark...'
+$bQuest = New-LookButton 'Quest...'
+$bClose = New-LookButton 'Close'
+$bGo.SetBounds($bx, $deck.Y + (Z 8), (Z 254), (Z 48))
+$bSet.SetBounds($bx, $deck.Y + (Z 64), (Z 123), (Z 29)); $bBench.SetBounds($bx + (Z 131), $deck.Y + (Z 64), (Z 123), (Z 29))
+$bQuest.SetBounds($bx, $deck.Y + (Z 100), (Z 123), (Z 29)); $bClose.SetBounds($bx + (Z 131), $deck.Y + (Z 100), (Z 123), (Z 29))
+$f.Controls.AddRange(@($screen, $bGo, $bSet, $bBench, $bQuest, $bClose))
 $script:Say = { param($t) $log.AppendText($t + "`r`n") }
 
 $script:Py = $null
@@ -713,10 +639,11 @@ function Show-Game {
     if ($bSet.Enabled -and (Select-String -Path (Join-Path $g 'mw4vr.ini') -Pattern '^\s*enabled\s*=\s*3\s*$' -Quiet)) { $cAuto.Checked = $true }
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
-        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11, $($KnownHooks[(Get-HookStamp $g)]), which MW4VR is tested with.$ver"; $lGame.ForeColor = $hue.Hud }
-        'api' { $lGame.Text = 'Found the game. This build of MW4Engine DX11 is not one MW4VR is tested with (v1.0.8 and the build of 18 December 2026 are): it should work.' + $ver; $lGame.ForeColor = $hue.Amber }
-        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
-        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
+        'ok' { $lGame.Text = "Found: the game and MW4Engine DX11, $($KnownHooks[(Get-HookStamp $g)]), which MW4VR is tested with.$ver"; $lGame.ForeColor = $hue.Good }
+        'old' { $lGame.Text = 'Found: the game and MW4Engine DX11 v1.0.8. MW4VR works with it, but v1.0.9 is recommended: smoother mission starts, the game goes on behind other windows.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'api' { $lGame.Text = 'Found the game. This build of MW4Engine DX11 is not one MW4VR is tested with (v1.0.9 is): it should work.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it to v1.0.9, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
+        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 v1.0.9 first.'; $lGame.ForeColor = $hue.Bad }
     }
 }
 function Show-Python {
@@ -725,8 +652,8 @@ function Show-Python {
     $script:PyMods = $m
     # red: something for the player to do; green: nothing (missing packages are the setup's work)
     if (-not $script:Py) { $lPy.Text = 'Python 3 is MISSING - needed for the cockpits only. Install it (with "Add to PATH"), then "Look again":'; $lPy.ForeColor = $hue.Bad }
-    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = $hue.Hud }
-    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = $hue.Hud }
+    elseif (-not $m) { $lPy.Text = 'Python 3 found. The setup will add its packages numpy and Pillow by itself when it converts.'; $lPy.ForeColor = $hue.Good }
+    else { $lPy.Text = 'Python 3 with numpy and Pillow found.'; $lPy.ForeColor = $hue.Good }
     $bPyGet.Visible = $bPySite.Visible = $bPyAgain.Visible = (-not $script:Py)
     $bPyGet.Enabled = [bool](Get-Command winget -ErrorAction SilentlyContinue)
 }
@@ -740,7 +667,7 @@ function Show-Mw5 {
     $have = [bool]($p -and (Test-Path $p) -and @(Get-ChildItem $p -Filter *.pak -ErrorAction SilentlyContinue).Count)
     $cMw5.Enabled = $have
     if (-not $have) { $cMw5.Checked = $false }
-    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = $hue.Hud }
+    if ($have) { $lMw5.Text = 'MechWarrior 5: Mercenaries found.'; $lMw5.ForeColor = $hue.Good }
     else { $lMw5.Text = 'MechWarrior 5: Mercenaries was not found on this PC. Buy or install it, then choose its Paks folder or start the setup again:'; $lMw5.ForeColor = $hue.Amber }
     $bEpic.Visible = $bSteam.Visible = (-not $have) # the stores only for who has not got it
     # mods: the folder Mods beside Content, with something in it
@@ -890,7 +817,7 @@ $bGo.Add_Click({
     }
     if (-not $cMw5.Checked) {
         Show-Finish
-        Say 'Settings: the button beside "Update", or mw4vr_settings.cmd in the game''s folder.'
+        Say 'Settings: the button below "Update", or mw4vr_settings.cmd in the game''s folder.'
         if ($cMod.Checked) { Say 'Benchmark: finds the best quality your computer is fast enough for (connect the headset first).' }
         $bGo.Enabled = $true
         Show-Game
@@ -925,9 +852,7 @@ if ($env:MW4VR_SETUP_TEST) { # (a test: the window is built and shown, then clos
         if ($env:MW4VR_SETUP_TEST_NOMW5) { $tPaks.Text = '' } # (as on a PC without MechWarrior 5)
         Write-Host "window ok: $($lGame.Text) | $($lPy.Text) | paks '$($tPaks.Text)' | $($lMw5.Text) | cockpits can be chosen: $($cMw5.Enabled)"
         if ($env:MW4VR_SETUP_TEST -like '*.png') { # its picture, to look the layout over
-            $bmp = New-Object Drawing.Bitmap($f.Width, $f.Height)
-            $f.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
-            $bmp.Save($env:MW4VR_SETUP_TEST)
+            Save-LookPicture $f $env:MW4VR_SETUP_TEST
         }
         $f.Close()
     })

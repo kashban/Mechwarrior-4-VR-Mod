@@ -9,7 +9,8 @@ with depth. Single player only.
 WHAT YOU NEED
 -------------
 - MechWarrior 4: Mercenaries with MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4, or the build of 18 December 2026.
+- MW4Engine DX11 (mw4hook.dll) v1.0.9, build 20261230_6c8fbb3. v1.0.8 works too, without what its interface
+  lacks (a mission's first picture that waits for its textures, the game going on behind other windows).
   From v1.0.8 on the renderer draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
   older way and parts of it switch themselves off (mw4vr.log tells, lines beginning "api:" and "abi:").
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over
@@ -17,7 +18,7 @@ WHAT YOU NEED
 - A fast graphics card: every frame is drawn twice.
 
 Where to get them:
-  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.8)
+  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.9)
   MechWarrior 5: Mercenaries, for its cockpits only (optional):
       Epic Games Store   https://store.epicgames.com/p/mechwarrior-5
       Steam              https://store.steampowered.com/app/784080
@@ -61,6 +62,7 @@ dinput.dll             cures the game dying or hanging at start-up on PCs with c
 mw4vr_start.cmd/.ps1   start the game without the administrator prompt
 mw4vr_settings.cmd     a window for the settings in mw4vr.ini and the quality (also: "Settings..." in the setup)
 mw4vr_benchmark.ps1    the benchmark that finds the best quality (started by the settings window and the setup)
+mw4vr_look.ps1         the look of these windows
 mw4vr_cockpit_map.ini  which MechWarrior 5 cockpit each mech gets (only with converted cockpits)
 mw4vr_mechs.ini        written by the mod: what it remembers for each mech
 mw4vr.log              written by the mod: what it did; send it along when you report a fault
@@ -190,7 +192,7 @@ The menus in depth ([vr] menu_3d, on by default; menu_3d=0: flat): outside a bat
 are drawn as a relief - frames, buttons and the hangar behind them at their own distances. That
 needs a depth map for each screen, in mw4vr_menu\ in the game's folder; a screen without one is
 shown flat. The maps are a download of their own, MW4VR-menus.zip:
-  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-3/MW4VR-menus.zip
 Put it beside the unpacked package and the setup installs what you do not have yet, or copy its
 files into mw4vr_menu\ yourself. They are made from MekPak 3.1c in English.
 
@@ -359,7 +361,8 @@ Nur Einzelspieler.
 VORAUSSETZUNGEN
 ---------------
 - MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4, oder der Build vom 18. Dezember 2026.
+- MW4Engine DX11 (mw4hook.dll) v1.0.9, Build 20261230_6c8fbb3. v1.0.8 geht auch, ohne das, was dessen Schnittstelle
+  fehlt (Missionsstart, der auf die Texturen wartet; das Spiel läuft hinter anderen Fenstern weiter).
   Ab v1.0.8 zeichnet der Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
   MW4VR auf seine eigene, ältere Art, und Teile schalten sich selbst ab (steht in mw4vr.log, Zeilen
   mit "api:" und "abi:").
@@ -368,7 +371,7 @@ VORAUSSETZUNGEN
 - Schnelle Grafikkarte: jedes Bild wird zweimal gezeichnet.
 
 Bezugsquellen:
-  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.8)
+  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.9)
   MechWarrior 5: Mercenaries, nur für dessen Cockpits (optional):
       Epic Games Store   https://store.epicgames.com/p/mechwarrior-5
       Steam              https://store.steampowered.com/app/784080
@@ -415,6 +418,7 @@ mw4vr_start.cmd/.ps1   startet das Spiel ohne Administrator-Abfrage
 mw4vr_settings.cmd     ein Fenster für die Einstellungen der mw4vr.ini und die Qualität (auch: "Settings..." im
                        Setup)
 mw4vr_benchmark.ps1    der Benchmark für die beste Qualität (gestartet vom Einstellungsfenster und vom Setup)
+mw4vr_look.ps1         das Aussehen dieser Fenster
 mw4vr_cockpit_map.ini  welches MechWarrior-5-Cockpit jeder Mech bekommt (nur mit umgewandelten Cockpits)
 mw4vr_mechs.ini        schreibt der Mod: was er sich je Mech merkt
 mw4vr.log              schreibt der Mod: was er getan hat; bei Fehlermeldungen mitschicken
@@ -549,7 +553,7 @@ Die Menüs in Tiefe ([vr] menu_3d, ab Werk an; menu_3d=0: flach): Außerhalb ein
 Menüs des Spiels als Relief gezeichnet - Rahmen, Knöpfe und der Hangar dahinter in ihren eigenen
 Abständen. Dafür braucht jeder Schirm eine Tiefenkarte in mw4vr_menu\ im Spielordner; ein Schirm
 ohne Karte bleibt flach. Die Karten sind ein eigener Download, MW4VR-menus.zip:
-  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-2/MW4VR-menus.zip
+  https://github.com/kashban/Mechwarrior-4-VR-Mod/releases/download/build-data-menus-3/MW4VR-menus.zip
 Neben das entpackte Paket legen, dann spielt das Setup ein, was noch fehlt - oder die Dateien
 selbst nach mw4vr_menu\ kopieren. Sie sind für das MekPak 3.1c in Englisch gemacht.
 
