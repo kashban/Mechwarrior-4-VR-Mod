@@ -293,15 +293,14 @@ function Format-SettingValue([string]$Text) { return (($Text -replace '[\r\n]+',
 if ($NoGui) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+. (Join-Path $PSScriptRoot 'mw4vr_look.ps1') # (the colours, the window's frame and parts)
+$script:Dpi = $dpi
 # Ctrl with the mouse wheel, wherever in the window the pointer is (the wheel's message is taken before the field
-# or page below it gets it), and Windows' dark title bar and scroll bars. Without these - no compiler at hand, an
-# older Windows - the window works all the same.
-$wheel = $null; $script:Native = $false
+# or page below it gets it). Without it - no compiler at hand - the window works all the same.
+$wheel = $null
 try {
     Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 public class Mw4vrWheelFilter : IMessageFilter {
     public event Action<int> Turned;
@@ -312,24 +311,10 @@ public class Mw4vrWheelFilter : IMessageFilter {
         return true;
     }
 }
-public static class Mw4vrLook {
-    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string ids);
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    public static void DarkBars(IntPtr h) { try { SetWindowTheme(h, "DarkMode_Explorer", null); } catch { } }
-    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
-}
 '@
-    [Mw4vrLook]::Sharp() # (before anything of Windows' own drawing is asked for: later it does not take)
     $wheel = New-Object Mw4vrWheelFilter
-    $script:Native = $true
 } catch { $wheel = $null }
-$g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
-$script:Dpi = $g.DpiX / 96.0 # (1 where Windows goes on stretching the window)
-$g.Dispose()
 
-[Windows.Forms.Application]::EnableVisualStyles()
 if (-not (Test-Path $Ini)) {
     [void][Windows.Forms.MessageBox]::Show("mw4vr.ini was not found:`r`n$Ini`r`n`r`nInstall MW4VR with its setup first.", 'MW4VR Settings')
     return
@@ -363,87 +348,40 @@ $script:Size = [Math]::Min(200, [Math]::Max(100, [int][Math]::Round($script:Size
 # cent and stretched - blurred - on a screen set to 125 or 150)
 function Z([double]$n) { return [int][Math]::Round($n * $script:Dpi * $script:Size / 100.0) }
 
-# The window's look: the colours and the type of the mod's site (site/style.css) and its logo - dark steel, the
-# HUD's green, Bahnschrift where Windows has it.
-function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
-$hue = @{
-    Bg = Get-Hue '#0c1013'; Panel = Get-Hue '#141a1e'; Line = Get-Hue '#2a3238'; Steel = Get-Hue '#8d98a1'
-    Text = Get-Hue '#d9dfe3'; Dim = Get-Hue '#98a3ab'; Hud = Get-Hue '#3dff55'; HudDim = Get-Hue '#1f8a30'
-    Amber = Get-Hue '#ffb43d'; Ink = Get-Hue '#060b08'; White = Get-Hue '#e6eaed'
-}
-$face = 'Segoe UI'; $facePt = 9.0
-$try = New-Object Drawing.Font('Bahnschrift', 10)
-if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift'; $facePt = 10.0 }
-$try.Dispose()
-function New-FlatButton([string]$Text, [switch]$Primary) {
-    $b = New-Object Windows.Forms.Button
-    $b.Text = $Text; $b.FlatStyle = 'Flat'; $b.UseVisualStyleBackColor = $false
-    if ($Primary) {
-        $b.BackColor = $hue.Hud; $b.ForeColor = $hue.Ink
-        $b.FlatAppearance.BorderColor = $hue.Hud; $b.FlatAppearance.MouseOverBackColor = Get-Hue '#8dff9a'
-    } else {
-        $b.BackColor = $hue.Panel; $b.ForeColor = $hue.Text
-        $b.FlatAppearance.BorderColor = $hue.Line; $b.FlatAppearance.MouseOverBackColor = $hue.Line
-    }
-    return $b
-}
-
-$f = New-Object Windows.Forms.Form
-$f.Text = 'MW4VR Settings'
-$f.AutoScaleMode = 'None' # (every place and size is reckoned here, by the text's size)
-$f.StartPosition = 'CenterScreen'
-$f.MinimumSize = New-Object Drawing.Size([int](760 * $script:Dpi), [int](480 * $script:Dpi))
+$f = New-LookWindow 'MW4VR Settings' 'MW4VR Settings'
+$f.MinimumSize = New-Object Drawing.Size([int](820 * $script:Dpi), [int](520 * $script:Dpi))
 $f.KeyPreview = $true
-$f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
-# the name as the logo writes it, "SETTINGS" in the banner's spaced capitals
-$mark = New-Object Windows.Forms.Panel
-$mark.Add_Paint({
-    param($s, $ev)
-    $g = $ev.Graphics
-    $g.TextRenderingHint = 'AntiAliasGridFit'
-    $fmt = [Drawing.StringFormat]::GenericTypographic
-    $b1 = New-Object Drawing.SolidBrush($hue.White); $b2 = New-Object Drawing.SolidBrush($hue.Hud); $b3 = New-Object Drawing.SolidBrush($hue.Steel)
-    $w = $g.MeasureString('MW4', $script:big, 1000, $fmt).Width
-    $w2 = $g.MeasureString('VR', $script:big, 1000, $fmt).Width
-    $g.DrawString('MW4', $script:big, $b1, 0, 0, $fmt)
-    $g.DrawString('VR', $script:big, $b2, $w, 0, $fmt)
-    $x = $w + $w2 + (Z 14)
-    foreach ($ch in 'SETTINGS'.ToCharArray()) {
-        $g.DrawString("$ch", $f.Font, $b3, $x, $s.Height - $f.Font.Height - (Z 6), $fmt)
-        $x += $g.MeasureString("$ch", $f.Font, 100, $fmt).Width + (Z 4)
-    }
-    $b1.Dispose(); $b2.Dispose(); $b3.Dispose()
-})
+# above: which file this is, the text's size and the advanced settings' box
+$head = New-LookPlate
 $top = New-Object Windows.Forms.Label
 $top.Text = "$Ini`r`nMost settings work within two seconds while the game runs; some need a restart."
-$top.ForeColor = $hue.Dim
-$rule = New-Object Windows.Forms.Panel
-$rule.BackColor = $hue.Hud
+$top.ForeColor = $hue.Dim; $top.BackColor = $hue.Plate; $top.UseMnemonic = $false
 $lSize = New-Object Windows.Forms.Label
-$lSize.Text = 'Text size'; $lSize.TextAlign = 'MiddleLeft'; $lSize.ForeColor = $hue.Dim
-$bLess = New-FlatButton '-'
-$track = New-Object Windows.Forms.TrackBar
-$track.AutoSize = $false; $track.TickStyle = 'None'; $track.BackColor = $hue.Bg
-$track.Minimum = 100; $track.Maximum = 200; $track.SmallChange = 10; $track.LargeChange = 10; $track.Value = $script:Size
-$bMore = New-FlatButton '+'
-$cAdv = New-Object Windows.Forms.CheckBox
-$cAdv.Text = 'Show advanced settings'; $cAdv.FlatStyle = 'Flat'; $cAdv.ForeColor = $hue.Hud
-# the pages' names down the left, the chosen page beside them (a frame one pixel wide about it)
+$lSize.Text = 'Text size'; $lSize.TextAlign = 'MiddleLeft'; $lSize.ForeColor = $hue.Dim; $lSize.BackColor = $hue.Plate
+$bLess = New-LookButton '-'
+$track = New-LookSlider 100 200 10
+$track.Value = $script:Size
+$bMore = New-LookButton '+'
+$cAdv = New-LookTick 'Show advanced settings'
+$head.Controls.AddRange(@($top, $lSize, $bLess, $track, $bMore, $cAdv))
+# the pages' names down the left as the lines of the game's main menu, the chosen page on the plate beside them
 $nav = New-Object Windows.Forms.Panel
-$navMark = New-Object Windows.Forms.Panel
-$navMark.BackColor = $hue.Hud
-$frame = New-Object Windows.Forms.Panel
-$frame.BackColor = $hue.Line
+$nav.AutoScroll = $true
+if ($look) { [Mw4vr.Look]::DarkBars($nav.Handle) }
+$navBox = New-LookScreen $nav
+$frame = New-LookPlate
 $body = New-Object Windows.Forms.Panel
-$body.BackColor = $hue.Panel
+$body.BackColor = $hue.Plate
 $frame.Controls.Add($body)
-$bSave = New-FlatButton 'Save' -Primary
-$bDef = New-FlatButton 'Defaults (this page)'
-$bDef.Enabled = [bool]$script:Defaults.Count
+# below, on the steel: the message, the buttons beside it
 $status = New-Object Windows.Forms.Label
-$status.ForeColor = $hue.Amber
-$bClose = New-FlatButton 'Close'
-$f.Controls.AddRange(@($mark, $top, $lSize, $bLess, $track, $bMore, $cAdv, $rule, $nav, $frame, $bSave, $bDef, $status, $bClose))
+$status.UseMnemonic = $false
+$screen = New-LookScreen $status
+$bSave = New-LookButton 'Save' Launch
+$bDef = New-LookButton 'Defaults (this page)'
+$bDef.Enabled = [bool]$script:Defaults.Count
+$bClose = New-LookButton 'Close'
+$f.Controls.AddRange(@($head, $navBox, $frame, $screen, $bDef, $bSave, $bClose))
 $tip = New-Object Windows.Forms.ToolTip
 $tip.AutoPopDelay = 30000
 $tip.SetToolTip($track, 'Text size (also: Ctrl with the mouse wheel, Ctrl with + / - / 0)')
@@ -451,33 +389,34 @@ $tip.SetToolTip($track, 'Text size (also: Ctrl with the mouse wheel, Ctrl with +
 # the fonts for the size chosen, and the window's own parts put where they belong in the window as large as it is
 function Set-Frame {
     $k = $script:Size / 100.0
-    $script:bold = New-Object Drawing.Font($face, ($facePt * $k), [Drawing.FontStyle]::Bold)
-    $script:small = New-Object Drawing.Font($face, (($facePt - 1.5) * $k))
-    $script:big = New-Object Drawing.Font($face, (20 * $k), [Drawing.FontStyle]::Bold)
-    $f.Font = New-Object Drawing.Font($face, ($facePt * $k))
-    $bSave.Font = $script:bold
-    $w = $f.ClientSize.Width; $h = $f.ClientSize.Height
-    $rx = $w - 14 - (Z 240) # (the right block: the text's size above, the advanced settings' box below)
-    $mark.SetBounds(14, 8, [Math]::Max(100, $rx - 28), (Z 36))
-    $top.SetBounds(14, 10 + (Z 36), [Math]::Max(100, $rx - 28), (Z 58))
-    $lSize.SetBounds($rx, 12, (Z 72), (Z 26))
-    $bLess.SetBounds($rx + (Z 74), 12, (Z 28), (Z 26))
-    $track.SetBounds($rx + (Z 104), 12, (Z 100), (Z 26))
-    $bMore.SetBounds($rx + (Z 206), 12, (Z 28), (Z 26))
-    $cAdv.SetBounds($rx, 14 + (Z 34), (Z 240), (Z 24))
-    $ry = 14 + (Z 98)
-    $rule.SetBounds(14, $ry, $w - 28, 2)
-    $ty = $ry + 12; $by = $h - 14 - (Z 32)
+    $script:bold = New-LookFont (9 * $k) -Bold
+    $script:small = New-LookFont (7.5 * $k)
+    $script:line = New-LookFont (10 * $k) -Bold -Face 'Verdana'
+    $f.Font = New-LookFont (9 * $k)
+    foreach ($b in $bLess, $bMore, $bDef, $bClose) { $b.Font = New-LookFont (8 * $k) -Bold -Face 'Verdana' }
+    $bSave.Font = $script:line
+    $area, $deck = Get-LookArea $f ((Z 52) + [int](12 * $script:Dpi))
+    $m = [int](8 * $script:Dpi)
+    $w = $area.Width - 2 * $m
+    $head.SetBounds($area.X + $m, $area.Y + $m, $w, (Z 62))
+    $rx = $w - (Z 244) # (the right block: the text's size above, the advanced settings' box below)
+    $top.SetBounds((Z 10), (Z 8), [Math]::Max(100, $rx - (Z 16)), (Z 48))
+    $lSize.SetBounds($rx, (Z 6), (Z 62), (Z 24))
+    $bLess.SetBounds($rx + (Z 64), (Z 6), (Z 30), (Z 24))
+    $track.SetBounds($rx + (Z 98), (Z 6), (Z 100), (Z 24))
+    $bMore.SetBounds($rx + (Z 202), (Z 6), (Z 30), (Z 24))
+    $cAdv.SetBounds($rx, (Z 36), (Z 232), (Z 20))
+    $ty = $head.Bottom + $m; $th = [Math]::Max(50, $area.Bottom - $m - $ty)
     $nw = (Z 176)
-    $nav.SetBounds(14, $ty, $nw, [Math]::Max(50, $by - 12 - $ty))
-    $frame.SetBounds(14 + $nw + 10, $ty, [Math]::Max(100, $w - 38 - $nw), [Math]::Max(50, $by - 12 - $ty))
-    $body.SetBounds(1, 1, $frame.Width - 2, $frame.Height - 2)
-    $bSave.SetBounds(14, $by, (Z 110), (Z 32))
-    $bDef.SetBounds(14 + (Z 118), $by, (Z 160), (Z 32))
-    $bClose.SetBounds($w - 14 - (Z 110), $by, (Z 110), (Z 32))
-    $sx = 14 + (Z 290)
-    $status.SetBounds($sx, $by + (Z 7), [Math]::Max(10, $w - 28 - (Z 110) - $sx), (Z 20))
-    $mark.Invalidate()
+    Set-LookScreen $navBox $head.Left $ty $nw $th
+    $frame.SetBounds($head.Left + $nw + $m, $ty, [Math]::Max(100, $w - $nw - $m), $th)
+    $e = [int](4 * $script:Dpi)
+    $body.SetBounds($e, $e, $frame.Width - 2 * $e, $frame.Height - 2 * $e)
+    $bx = $deck.Right - $m - (Z 412)
+    Set-LookScreen $screen ($deck.X + $m) ($deck.Y + $m) ([Math]::Max(10, $bx - $deck.X - 2 * $m)) (Z 42)
+    $bDef.SetBounds($bx, $deck.Y + $m + (Z 7), (Z 164), (Z 28))
+    $bSave.SetBounds($bx + (Z 172), $deck.Y + $m + (Z 2), (Z 140), (Z 38))
+    $bClose.SetBounds($bx + (Z 320), $deck.Y + $m + (Z 7), (Z 92), (Z 28))
 }
 
 # A comment of the file as its parts, in their order: Kind 'p' a paragraph, 'b' a point of a list, 'h' a heading.
@@ -505,11 +444,11 @@ function Get-NoteBlock([string]$Text) {
 function Show-SettingNote([string]$Title, [string]$Text, [string]$Picture = '') {
     $d = New-Object Windows.Forms.Form
     $d.Text = $Title; $d.Font = $f.Font; $d.AutoScaleMode = 'None'
-    $d.BackColor = $hue.Panel; $d.ForeColor = $hue.Text
+    $d.BackColor = $hue.Plate; $d.ForeColor = $hue.Text
     $d.StartPosition = 'CenterParent'; $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
     $w = (Z 540); $x = (Z 16); $y = (Z 14); $before = ''
     $body = New-Object Windows.Forms.Panel
-    $body.BackColor = $hue.Panel
+    $body.BackColor = $hue.Plate
     foreach ($b in (Get-NoteBlock $Text)) {
         # (points of one list stand close together; everything else a little apart)
         if ($before) { $y += if ($b.Kind -eq 'b' -and $before -eq 'b') { (Z 4) } elseif ($b.Kind -eq 'b' -and $before -eq 'h') { (Z 5) } else { (Z 12) } }
@@ -517,7 +456,7 @@ function Show-SettingNote([string]$Title, [string]$Text, [string]$Picture = '') 
         $l = New-Object Windows.Forms.Label
         $l.Text = $b.Text; $l.UseMnemonic = $false
         $l.Font = if ($b.Kind -eq 'h') { $script:bold } else { $d.Font }
-        if ($b.Kind -eq 'h') { $l.ForeColor = $hue.White }
+        if ($b.Kind -eq 'h') { $l.ForeColor = $hue.Orange }
         # (its height as the label breaks the text itself: asked of a label not shown yet, a third line was missed)
         $th = [Windows.Forms.TextRenderer]::MeasureText($b.Text, $l.Font, (New-Object Drawing.Size(($w - $in), 100000)), 'WordBreak, TextBoxControl, NoPrefix').Height
         $l.AutoSize = $false
@@ -525,7 +464,7 @@ function Show-SettingNote([string]$Title, [string]$Text, [string]$Picture = '') 
         $body.Controls.Add($l)
         if ($b.Kind -eq 'b') {
             $dot = New-Object Windows.Forms.Label
-            $dot.Text = [string][char]0x2022; $dot.ForeColor = $hue.Hud; $dot.AutoSize = $true
+            $dot.Text = [string][char]0x2022; $dot.ForeColor = $hue.Orange; $dot.AutoSize = $true
             $dot.Location = New-Object Drawing.Point(($x + (Z 4)), $y)
             $body.Controls.Add($dot)
         }
@@ -537,18 +476,16 @@ function Show-SettingNote([string]$Title, [string]$Text, [string]$Picture = '') 
     $h = [Math]::Min($y + (Z 6), $most)
     $body.AutoScroll = ($y + (Z 6) -gt $most)
     $body.SetBounds(0, 0, $w + 2 * $x + $(if ($body.AutoScroll) { [Windows.Forms.SystemInformation]::VerticalScrollBarWidth } else { 0 }), $h)
-    $ok = New-FlatButton 'OK' -Primary
+    $ok = New-LookButton 'OK'
     $ok.Font = $script:bold; $ok.DialogResult = 'OK'
     $d.Controls.AddRange(@($body, $ok))
     $ok.SetBounds($body.Width - $x - (Z 90), $h + (Z 12), (Z 90), (Z 32))
     $d.ClientSize = New-Object Drawing.Size($body.Width, ($h + (Z 58)))
     $d.AcceptButton = $ok; $d.CancelButton = $ok
-    if ($script:Native) { [Mw4vrLook]::DarkTitle($d.Handle) }
+    if ($look) { [Mw4vr.Look]::DarkTitle($d.Handle) }
     if ($Picture) {
         $d.Show($f); [Windows.Forms.Application]::DoEvents()
-        $bmp = New-Object Drawing.Bitmap($d.Width, $d.Height)
-        $d.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $d.Width, $d.Height)))
-        $bmp.Save($Picture); $bmp.Dispose()
+        Save-LookPicture $d $Picture
         $d.Close()
     } else {
         [void]$d.ShowDialog($f)
@@ -563,9 +500,7 @@ function Select-SettingPage([string]$Name) {
     foreach ($n in $script:Pages.Keys) {
         $pg = $script:Pages[$n]; $on = ($n -eq $Name)
         $pg.Page.Visible = $on
-        $pg.Button.ForeColor = if ($on) { $hue.Hud } else { $hue.Dim }
-        $pg.Button.BackColor = if ($on) { $hue.Panel } else { $hue.Bg }
-        if ($on) { $navMark.SetBounds(0, $pg.Button.Top, 3, $pg.Button.Height) }
+        if ($look) { $pg.Button.Chosen = $on } else { $pg.Button.ForeColor = if ($on) { $hue.Good } else { $hue.Dim } }
     }
 }
 
@@ -578,8 +513,7 @@ function Show-SettingList {
     $was = $script:Current
     $f.SuspendLayout()
     foreach ($c in @($body.Controls)) { $body.Controls.Remove($c); $c.Dispose() }
-    foreach ($c in @($nav.Controls)) { if ($c -ne $navMark) { $nav.Controls.Remove($c); $c.Dispose() } }
-    if (-not $nav.Controls.Contains($navMark)) { $nav.Controls.Add($navMark) }
+    foreach ($c in @($nav.Controls)) { $nav.Controls.Remove($c); $c.Dispose() }
     $script:Rows.Clear()
     $script:Pages = [ordered]@{}
     $script:RowsWidth = $body.Width
@@ -588,13 +522,12 @@ function Show-SettingList {
         $e = $v.Entry
         if (-not $script:Pages.Contains($v.Page)) {
             $tp = New-Object Windows.Forms.Panel
-            $tp.Dock = 'Fill'; $tp.AutoScroll = $true; $tp.BackColor = $hue.Panel; $tp.Visible = $false
+            $tp.Dock = 'Fill'; $tp.AutoScroll = $true; $tp.BackColor = $hue.Plate; $tp.Visible = $false
             $body.Controls.Add($tp)
-            if ($script:Native) { [Mw4vrLook]::DarkBars($tp.Handle) }
-            $nb = New-FlatButton $v.Page
-            $nb.FlatAppearance.BorderSize = 0; $nb.TextAlign = 'MiddleLeft'
-            $nb.Padding = New-Object Windows.Forms.Padding((Z 10), 0, 0, 0)
-            $nb.SetBounds(3, $script:Pages.Count * (Z 36), $nav.Width - 3, (Z 34))
+            if ($look) { [Mw4vr.Look]::DarkBars($tp.Handle) }
+            $nb = New-LookButton $v.Page Line
+            $nb.Font = $script:line
+            $nb.SetBounds(0, (Z 8) + $script:Pages.Count * (Z 34), $nav.Width, (Z 32))
             $nb.Tag = $v.Page
             $nb.Add_Click({ param($b) Select-SettingPage "$($b.Tag)" })
             $nav.Controls.Add($nb)
@@ -604,25 +537,22 @@ function Show-SettingList {
         $id = Get-SettingId $e
         $val = if ($script:Pending.ContainsKey($id)) { $script:Pending[$id] } else { $e.Value }
         $name = New-Object Windows.Forms.Label
-        $name.Text = $v.Label; $name.Font = $script:bold; $name.ForeColor = $hue.White
+        $name.Text = $v.Label; $name.Font = $script:bold; $name.ForeColor = $hue.Text
         $name.SetBounds((Z 14), $pg.Y + (Z 3), (Z 186), (Z 18))
         $key = New-Object Windows.Forms.Label
-        $key.Text = $e.Key; $key.Font = $script:small; $key.ForeColor = $hue.Steel
+        $key.Text = $e.Key; $key.Font = $script:small; $key.ForeColor = $hue.Dim
         $key.SetBounds((Z 14), $pg.Y + (Z 22), (Z 186), (Z 15))
         if ($v.Kind -eq 'check') {
-            $c = New-Object Windows.Forms.CheckBox
-            $c.Checked = ($val -eq '1'); $c.Text = 'on'; $c.FlatStyle = 'Flat'; $c.ForeColor = $hue.Hud
+            $c = New-LookTick 'on' ($val -eq '1')
         } elseif ($v.Kind -eq 'choice') {
-            $c = New-Object Windows.Forms.ComboBox
-            $c.DropDownStyle = 'DropDownList'; $c.FlatStyle = 'Flat'; $c.BackColor = $hue.Bg; $c.ForeColor = $hue.Text
+            $c = New-LookChoice
             $c.DropDownWidth = (Z 420)
             $ch = $script:Choices[$id]
             foreach ($k in $ch.Keys) { [void]$c.Items.Add($ch[$k]) }
             if (-not $ch.Contains($val)) { [void]$c.Items.Add("$val - (as in the file)") }
             $c.SelectedIndex = [Math]::Max(0, [array]::IndexOf(@($c.Items | ForEach-Object { ("$_" -split ' ')[0] }), $val))
         } else {
-            $c = New-Object Windows.Forms.TextBox
-            $c.Text = $val; $c.BorderStyle = 'FixedSingle'; $c.BackColor = $hue.Bg; $c.ForeColor = $hue.Text
+            $c = New-LookField $val
         }
         $c.SetBounds((Z 206), $pg.Y, (Z 150), (Z 23))
         $note = New-Object Windows.Forms.Label
@@ -632,8 +562,8 @@ function Show-SettingList {
         $note.Location = New-Object Drawing.Point((Z 398), ($pg.Y + (Z 3)))
         $pg.Page.Controls.AddRange(@($name, $key, $c, $note))
         if ($v.Short -and $e.Note) {
-            $info = New-FlatButton 'i'
-            $info.Font = $script:bold; $info.ForeColor = $hue.Hud; $info.FlatAppearance.BorderColor = $hue.HudDim
+            $info = New-LookButton 'i'
+            $info.Font = $script:bold
             $info.SetBounds((Z 364), $pg.Y - 1, (Z 24), (Z 24))
             $info.Tag = @("$($v.Label)  ($($e.Key))", $e.Note)
             $info.Add_Click({ param($b) Show-SettingNote $b.Tag[0] $b.Tag[1] })
@@ -645,8 +575,8 @@ function Show-SettingList {
     }
     if ($script:Pages.Contains('Quality')) {
         $pg = $script:Pages['Quality']
-        $b = New-FlatButton 'Find the best quality ...'
-        $b.ForeColor = $hue.Hud; $b.SetBounds((Z 14), $pg.Y + (Z 4), (Z 342), (Z 32))
+        $b = New-LookButton 'Find the best quality ...'
+        $b.Font = $script:bold; $b.SetBounds((Z 14), $pg.Y + (Z 4), (Z 342), (Z 32))
         $b.Enabled = Test-Path $script:Bench
         $b.Add_Click({ Start-Benchmark })
         $l = New-Object Windows.Forms.Label
@@ -656,6 +586,7 @@ function Show-SettingList {
         $pg.Page.Controls.AddRange(@($b, $l))
     }
     Select-SettingPage $was
+    foreach ($pg in $script:Pages.Values) { $pg.Button.Width = $nav.ClientSize.Width } # (less a scroll bar, with large text in a low window)
     $f.ResumeLayout()
 }
 
@@ -805,11 +736,11 @@ $f.Add_FormClosing({
 
 $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 # the window's size at 100 per cent; the text's size makes it larger, as far as the screen goes
-$script:Base = New-Object Drawing.Size(940, 720)
-$f.ClientSize = New-Object Drawing.Size([Math]::Min($area.Width - 40, (Z 940)), [Math]::Min($area.Height - 60, (Z 720)))
+$script:Base = New-Object Drawing.Size(1000, 720)
+$f.ClientSize = New-Object Drawing.Size([Math]::Min($area.Width - 40, (Z 1000)), [Math]::Min($area.Height - 60, (Z 720)))
 $script:Made = $f.ClientSize
 $script:WinState = $f.WindowState
-if ($script:Native) { [Mw4vrLook]::DarkTitle($f.Handle) }
+if ($look) { [Mw4vr.Look]::DarkTitle($f.Handle) }
 Set-Frame
 # (a test can ask for the advanced view at once)
 if ($env:MW4VR_SETTINGS_TEST_ADVANCED) { $cAdv.Checked = $true } else { Show-SettingList }
@@ -821,9 +752,7 @@ if ($env:MW4VR_SETTINGS_TEST) { # (a test: the window is built and shown, then c
             if ($e) { Show-SettingNote "$($e.Key)" $e.Note $env:MW4VR_SETTINGS_TEST } else { Write-Host "no such key: $($env:MW4VR_SETTINGS_TEST_NOTE)" }
         } elseif ($env:MW4VR_SETTINGS_TEST -like '*.png') {
             if ($env:MW4VR_SETTINGS_TEST_PAGE) { Select-SettingPage @($script:Pages.Keys)[[int]$env:MW4VR_SETTINGS_TEST_PAGE]; [Windows.Forms.Application]::DoEvents() }
-            $bmp = New-Object Drawing.Bitmap($f.Width, $f.Height)
-            $f.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
-            $bmp.Save($env:MW4VR_SETTINGS_TEST)
+            Save-LookPicture $f $env:MW4VR_SETTINGS_TEST
         }
         $f.Close()
     })

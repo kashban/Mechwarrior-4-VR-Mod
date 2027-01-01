@@ -299,94 +299,65 @@ if ($Copy) {
 if ($functionsOnly) { return }
 
 # ---- the window ---------------------------------------------------------------------------------
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$look = $false
-try {
-    Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class Mw4vrQuestLook {
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
-    public static void DarkTitle(IntPtr h) { try { int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4); } catch { } }
-    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-    public static void Sharp() { try { SetProcessDPIAware(); } catch { } }
+. (Join-Path $PSScriptRoot 'mw4vr_look.ps1') # (the colours, the window's frame and parts)
+function Z([double]$n) { return [int][Math]::Round($n * $dpi) }
+$f = New-LookWindow 'MW4VR on the Quest' 'MW4VR on the Quest'
+$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false
+$f.ClientSize = New-Object Drawing.Size((Z 900), (Z 640))
+$area, $deck = Get-LookArea $f (Z 250)
+# a plate, and the parts on it (places at 100 per cent, on the plate)
+function Add-Plate([int]$y, [int]$h, [string]$heading) {
+    $script:At = New-LookPlate $heading
+    $script:At.SetBounds($area.X + (Z 8), $area.Y + (Z $y), $area.Width - (Z 16), (Z $h))
+    $f.Controls.Add($script:At)
 }
-'@
-    [Mw4vrQuestLook]::Sharp()
-    $look = $true
-} catch { $look = $false }
-$gr = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
-$dpi = $gr.DpiX / 96.0
-$gr.Dispose()
-[Windows.Forms.Application]::EnableVisualStyles()
-# (the colours of the setup's window)
-function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
-$hue = @{
-    Bg = Get-Hue '#0c1013'; Panel = Get-Hue '#141a1e'; Line = Get-Hue '#2a3238'; Text = Get-Hue '#d9dfe3'; Dim = Get-Hue '#98a3ab'
-    Hud = Get-Hue '#3dff55'; Amber = Get-Hue '#ffb43d'; Bad = Get-Hue '#ff7062'; Ink = Get-Hue '#060b08'
-}
-$face = 'Segoe UI'; $facePt = 9
-$try = New-Object Drawing.Font('Bahnschrift', 9.5)
-if ($try.Name -eq 'Bahnschrift') { $face = 'Bahnschrift'; $facePt = 9.5 }
-$try.Dispose()
-$f = New-Object Windows.Forms.Form
-$f.Text = 'MW4VR on the Quest'
-$f.AutoScaleMode = 'None'
-$f.ClientSize = New-Object Drawing.Size(720, 640)
-$f.StartPosition = 'CenterScreen'; $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false
-$f.Font = New-Object Drawing.Font($face, $facePt)
-$f.BackColor = $hue.Bg; $f.ForeColor = $hue.Text
-function Add-Part($c, [int]$x, [int]$y, [int]$w, [int]$h, [string]$text) {
-    $c.SetBounds($x, $y, $w, $h); $c.Text = $text
-    $f.Controls.Add($c)
+function Add-Part($c, [int]$x, [int]$y, [int]$w, [int]$h) {
+    $c.SetBounds((Z $x), (Z $y), (Z $w), (Z $h))
+    $script:At.Controls.Add($c)
     return $c
 }
-function Add-Text([int]$y, [string]$text, [int]$h = 18, [bool]$bold = $false) {
-    $l = Add-Part (New-Object Windows.Forms.Label) 14 $y 692 $h $text
-    if ($bold) { $l.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold); $l.ForeColor = $hue.Hud }
-    return $l
+function Add-Text([int]$y, [string]$text, [int]$h = 18) {
+    $l = New-Object Windows.Forms.Label
+    $l.Text = $text; $l.UseMnemonic = $false; $l.BackColor = $hue.Plate
+    return (Add-Part $l 12 $y 796 $h)
 }
-[void](Add-Text 12 'MechWarrior 4 on a Quest 3 without a PC: the game is copied to the headset and runs there in WinlatorXR, a free app.' 18)
-[void](Add-Text 40 '1. The game, as it is on this PC (with MW4Engine DX11, started once)' 18 $true)
-$tGame = Add-Part (New-Object Windows.Forms.TextBox) 14 60 600 23 ''
-$bGame = Add-Part (New-Object Windows.Forms.Button) 620 59 86 25 'Browse...'
-$lGame = Add-Text 86 ''
-[void](Add-Text 112 '2. The headset: developer mode on, connected by cable, and this PC allowed in the headset' 18 $true)
-[void](Add-Text 132 'adb.exe of Android''s "SDK Platform-Tools" (SideQuest and the Meta Quest Developer Hub bring one along):')
-$tAdb = Add-Part (New-Object Windows.Forms.TextBox) 14 152 600 23 ''
-$bAdb = Add-Part (New-Object Windows.Forms.Button) 620 151 86 25 'Browse...'
-$lAdb = Add-Text 178 '' 34
-$bLook = Add-Part (New-Object Windows.Forms.Button) 14 214 110 25 'Look again'
-$bGetAdb = Add-Part (New-Object Windows.Forms.Button) 132 214 190 25 'Download page of adb'
-$bGetApp = Add-Part (New-Object Windows.Forms.Button) 330 214 210 25 'Download page of WinlatorXR'
-[void](Add-Text 252 '3. Copy' 18 $true)
-$cFresh = Add-Part (New-Object Windows.Forms.CheckBox) 14 272 690 20 'Set the settings on the headset anew (else yours there are kept; your pilots stay in any case)'
-$bGo = Add-Part (New-Object Windows.Forms.Button) 14 300 190 30 'Copy to the headset'
-$bHow = Add-Part (New-Object Windows.Forms.Button) 212 300 190 30 'What to do in the headset'
-$bClose = Add-Part (New-Object Windows.Forms.Button) 586 300 120 30 'Close'
-$box = Add-Part (New-Object Windows.Forms.TextBox) 14 342 692 286 ''
-$box.Multiline = $true; $box.ReadOnly = $true; $box.ScrollBars = 'Vertical'
-foreach ($c in $f.Controls) {
-    if ($c -is [Windows.Forms.Button]) {
-        $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false; $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text
-        $c.FlatAppearance.BorderColor = $hue.Line; $c.FlatAppearance.MouseOverBackColor = $hue.Line
-    } elseif ($c -is [Windows.Forms.TextBox]) { $c.BorderStyle = 'FixedSingle'; $c.BackColor = $hue.Panel; $c.ForeColor = $hue.Text }
-    elseif ($c -is [Windows.Forms.CheckBox]) { $c.FlatStyle = 'Flat' }
-}
-$box.Font = New-Object Drawing.Font('Consolas', 8.5); $box.ForeColor = $hue.Dim
-$bGo.BackColor = $hue.Hud; $bGo.ForeColor = $hue.Ink
-$bGo.Font = New-Object Drawing.Font($face, $facePt, [Drawing.FontStyle]::Bold)
-if ($dpi -ne 1) { $f.Scale((New-Object Drawing.SizeF($dpi, $dpi))) }
-if ($look) { [Mw4vrQuestLook]::DarkTitle($f.Handle) }
+Add-Plate 8 102 '1.  The game, as it is on this PC (with MW4Engine DX11, started once)'
+$tGame = Add-Part (New-LookField) 12 32 696 23
+$bGame = Add-Part (New-LookButton 'Browse...') 716 31 92 25
+$lGame = Add-Text 62 '' 34
+Add-Plate 118 148 '2.  The headset: developer mode on, connected by cable, and this PC allowed in the headset'
+[void](Add-Text 30 'adb.exe of Android''s "SDK Platform-Tools" (SideQuest and the Meta Quest Developer Hub bring one along):')
+$tAdb = Add-Part (New-LookField) 12 50 696 23
+$bAdb = Add-Part (New-LookButton 'Browse...') 716 49 92 25
+$lAdb = Add-Text 78 '' 34
+$bLook = Add-Part (New-LookButton 'Look again') 12 114 120 25
+$bGetAdb = Add-Part (New-LookButton 'Download page of adb') 140 114 200 25
+$bGetApp = Add-Part (New-LookButton 'Download page of WinlatorXR') 348 114 250 25
+Add-Plate 274 56 '3.  Copy'
+$cFresh = Add-Part (New-LookTick 'Set the settings on the headset anew (else yours there are kept; your pilots stay in any case)') 12 31 796 20
+# the deck: the messages, the buttons below them
+$box = New-LookField
+$box.Multiline = $true; $box.ReadOnly = $true; $box.ScrollBars = 'Vertical'; $box.Font = New-LookFont 8.5 -Face 'Consolas'
+$screen = New-LookScreen $box
+Set-LookScreen $screen ($deck.X + (Z 8)) ($deck.Y + (Z 8)) ($deck.Width - (Z 16)) ($deck.Height - (Z 70))
+$bGo = New-LookButton 'Copy to the headset' Launch
+$bHow = New-LookButton 'What to do in the headset'
+$bClose = New-LookButton 'Close'
+$by = $deck.Bottom - (Z 55)
+$bGo.SetBounds($deck.X + (Z 8), $by, (Z 270), (Z 38))
+$bHow.SetBounds($deck.X + (Z 288), $by + (Z 4), (Z 230), (Z 30))
+$bClose.SetBounds($deck.Right - (Z 128), $by + (Z 4), (Z 120), (Z 30))
+$f.Controls.AddRange(@($screen, $bGo, $bHow, $bClose))
 $script:Say = { param($t) $box.AppendText($t + "`r`n") }
 
 $script:Job = $null; $script:JobOut = ''; $script:JobPos = [long]0; $script:Ready = $false
+Say 'MechWarrior 4 on a Quest 3 without a PC: the game is copied to the headset and runs there in WinlatorXR, a free app.'
 function Update-Go { $bGo.Enabled = $script:Ready -and (Test-Game $tGame.Text.Trim()) -and -not $script:Job }
 function Show-QuestGame {
     $g = $tGame.Text.Trim()
     if (-not (Test-Game $g)) { $lGame.Text = 'MW4Mercs.exe is not in this folder.'; $lGame.ForeColor = $hue.Bad }
     elseif ((Get-HookState $g) -eq 'none') { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
-    else { $lGame.Text = 'Found the game and MW4Engine DX11.'; $lGame.ForeColor = $hue.Hud }
+    else { $lGame.Text = 'Found the game and MW4Engine DX11.'; $lGame.ForeColor = $hue.Good }
     Update-Go
 }
 function Show-QuestHeadset {
@@ -407,7 +378,7 @@ function Show-QuestHeadset {
         $script:AdbSerial = $quest[0].Serial
         $r = Invoke-Adb @('shell', "dumpsys package $script:QuestApp | grep -m1 versionName")
         if ($r.Out -match 'versionName=(\S+)') {
-            $lAdb.Text = "$($quest[0].Model) found, WinlatorXR $($Matches[1]) is installed."; $lAdb.ForeColor = $hue.Hud
+            $lAdb.Text = "$($quest[0].Model) found, WinlatorXR $($Matches[1]) is installed."; $lAdb.ForeColor = $hue.Good
             if ($Matches[1] -ne $script:QuestTried) { $lAdb.Text += " (Tried with $script:QuestTried - this one is not tested.)"; $lAdb.ForeColor = $hue.Amber }
             $script:Ready = $true
         } else { $lAdb.Text = "$($quest[0].Model) found, but WinlatorXR is not installed on it. Get its .apk from the page below and install it (SideQuest, or: adb install <file>)." }
@@ -505,9 +476,7 @@ $f.Add_Shown({
         Write-Host "window ok: $($lGame.Text) | $($lAdb.Text) | copy can be chosen: $($bGo.Enabled)"
         if ($env:MW4VR_SETUP_TEST -like '*.png') {
             $bHow.PerformClick()
-            $bmp = New-Object Drawing.Bitmap($f.Width, $f.Height)
-            $f.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
-            $bmp.Save($env:MW4VR_SETUP_TEST)
+            Save-LookPicture $f $env:MW4VR_SETUP_TEST
         }
         $f.Close()
     }
