@@ -48,7 +48,7 @@ settings stay and only get what is new. By hand:
    resolution set in Virtual Desktop or SteamVR).
 2. Copy everything in the package's `game` folder into the game's folder: `d3d11.dll`, `dinput.dll`, `mw4vr.ini`,
    `mw4vr_cockpit_map.ini`, `mw4vr_start.cmd`, `mw4vr_start.ps1`, `mw4vr_settings.cmd`, `mw4vr_settings.ps1`,
-   `mw4vr_benchmark.ps1`.
+   `mw4vr_benchmark.ps1`, `mw4vr_look.ps1`.
 3. Start the game with `mw4vr_start.cmd`, the headset connected. `Ctrl+Home` recentres the view.
 
 What the files are:

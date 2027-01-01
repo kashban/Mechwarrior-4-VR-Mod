@@ -110,5 +110,26 @@ class Benchmark(unittest.TestCase):
         self.assertEqual(lines[12:], ['No result: why.', '[]'])
 
 
+@unittest.skipUnless(os.path.exists(POWERSHELL), 'Windows PowerShell only')
+class Look(unittest.TestCase):
+    """The windows' shared look (mw4vr_look.ps1)."""
+
+    def test_parts(self):
+        # its compiled parts are there (not only Windows' own, the way out without a compiler) and keep their values
+        out = powershell('. "$env:T_SETUP\\mw4vr_look.ps1"; $look; $w = New-LookWindow "a" "b"; $w.GetType().FullName; '
+                         '$s = New-LookSlider 100 200 10; $s.Value; $s.Value = 250; $s.Value; '
+                         '$c = New-LookChoice; $w.Controls.Add($c); $c.Items.AddRange(@("x", "y")); '
+                         '$c.SelectedIndex = 1; $c.SelectedItem; (New-LookTick "t" $true).Checked; '
+                         '(New-LookButton "go" Launch).Kind')
+        self.assertEqual(out.split(), ['True', 'Mw4vr.Shell', '100', '200', 'y', 'True', '1'])
+
+    def test_goes_along(self):
+        # every window asks for it beside itself: in the package, in its folder "game", in the game's folder
+        for name, times in ((os.path.join('tools', 'package.ps1'), 2),
+                            (os.path.join('tools', 'setup', 'mw4vr_setup.ps1'), 2)):
+            with open(os.path.join(ROOT, name), encoding='utf-8') as f:
+                self.assertEqual(f.read().count('mw4vr_look.ps1'), times, name)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -158,33 +158,26 @@ if ($Run) {
 }
 
 # ---- the window ---------------------------------------------------------------------------------
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-[Windows.Forms.Application]::EnableVisualStyles()
-function Get-Hue([string]$Hex) { return [Drawing.ColorTranslator]::FromHtml($Hex) }
-$f = New-Object Windows.Forms.Form
-$f.Text = 'MW4VR Benchmark'
-$f.AutoScaleMode = 'None'
-$f.ClientSize = New-Object Drawing.Size(560, 330)
-$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.StartPosition = 'CenterScreen'
-$f.BackColor = Get-Hue '#0c1013'; $f.ForeColor = Get-Hue '#d9dfe3'
-$f.Font = New-Object Drawing.Font('Segoe UI', 10)
+. (Join-Path $PSScriptRoot 'mw4vr_look.ps1') # (the colours, the window's frame and parts)
+function Z([double]$n) { return [int][Math]::Round($n * $dpi) }
+$f = New-LookWindow 'MW4VR Benchmark' 'MW4VR Benchmark'
+$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false
+$f.ClientSize = New-Object Drawing.Size((Z 660), (Z 420))
+$area, $deck = Get-LookArea $f (Z 62)
 $text = New-Object Windows.Forms.Label
-$text.Location = New-Object Drawing.Point(18, 16); $text.Size = New-Object Drawing.Size(524, 250)
+$text.UseMnemonic = $false; $text.Font = New-LookFont 10
+$screen = New-LookScreen $text
+Set-LookScreen $screen ($area.X + (Z 10)) ($area.Y + (Z 10)) ($area.Width - (Z 20)) ($area.Height - (Z 20))
 $text.Text = "Finds the best quality your computer is fast enough for.`r`n`r`n" +
     "1. Connect the headset as you do to play, with the settings you play with (resolution, refresh rate, a laptop on its power supply).`r`n" +
     "2. Press Start and put the headset on.`r`n" +
     "3. The game starts into a battle by itself. Touch nothing; look about as you like. The pictures change now and then.`r`n`r`n" +
     "It takes about two minutes. Then the game ends, the result is shown here and the quality is set. In a battle Ctrl+F8 changes it, and Ctrl+F7 runs the benchmark again."
-$bStart = New-Object Windows.Forms.Button
-$bStart.Text = 'Start'; $bStart.SetBounds(18, 282, 130, 32)
-$bEnd = New-Object Windows.Forms.Button
-$bEnd.Text = 'Close'; $bEnd.SetBounds(412, 282, 130, 32)
-foreach ($b in $bStart, $bEnd) {
-    $b.FlatStyle = 'Flat'; $b.UseVisualStyleBackColor = $false
-    $b.BackColor = Get-Hue '#141a1e'; $b.FlatAppearance.BorderColor = Get-Hue '#2a3238'
-}
-$bStart.BackColor = Get-Hue '#3dff55'; $bStart.ForeColor = Get-Hue '#060b08'
-$f.Controls.AddRange(@($text, $bStart, $bEnd))
+$bStart = New-LookButton 'Start' Launch
+$bEnd = New-LookButton 'Close'
+$bStart.SetBounds($deck.X + (Z 10), $deck.Y + (Z 8), (Z 200), (Z 38))
+$bEnd.SetBounds($deck.Right - (Z 140), $deck.Y + (Z 12), (Z 130), (Z 30))
+$f.Controls.AddRange(@($screen, $bStart, $bEnd))
 
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 500
@@ -213,9 +206,7 @@ if ($env:MW4VR_BENCH_TEST) { # (a test: the window is built and shown, then clos
     $f.Add_Shown({
         Write-Host 'benchmark window ok'
         if ($env:MW4VR_BENCH_TEST -like '*.png') {
-            $bmp = New-Object Drawing.Bitmap($f.Width, $f.Height)
-            $f.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
-            $bmp.Save($env:MW4VR_BENCH_TEST)
+            Save-LookPicture $f $env:MW4VR_BENCH_TEST
         }
         $f.Close()
     })

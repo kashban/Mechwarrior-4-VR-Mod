@@ -62,6 +62,7 @@ dinput.dll             cures the game dying or hanging at start-up on PCs with c
 mw4vr_start.cmd/.ps1   start the game without the administrator prompt
 mw4vr_settings.cmd     a window for the settings in mw4vr.ini and the quality (also: "Settings..." in the setup)
 mw4vr_benchmark.ps1    the benchmark that finds the best quality (started by the settings window and the setup)
+mw4vr_look.ps1         the look of these windows
 mw4vr_cockpit_map.ini  which MechWarrior 5 cockpit each mech gets (only with converted cockpits)
 mw4vr_mechs.ini        written by the mod: what it remembers for each mech
 mw4vr.log              written by the mod: what it did; send it along when you report a fault
@@ -417,6 +418,7 @@ mw4vr_start.cmd/.ps1   startet das Spiel ohne Administrator-Abfrage
 mw4vr_settings.cmd     ein Fenster für die Einstellungen der mw4vr.ini und die Qualität (auch: "Settings..." im
                        Setup)
 mw4vr_benchmark.ps1    der Benchmark für die beste Qualität (gestartet vom Einstellungsfenster und vom Setup)
+mw4vr_look.ps1         das Aussehen dieser Fenster
 mw4vr_cockpit_map.ini  welches MechWarrior-5-Cockpit jeder Mech bekommt (nur mit umgewandelten Cockpits)
 mw4vr_mechs.ini        schreibt der Mod: was er sich je Mech merkt
 mw4vr.log              schreibt der Mod: was er getan hat; bei Fehlermeldungen mitschicken
