@@ -9,7 +9,8 @@ with depth. Single player only.
 WHAT YOU NEED
 -------------
 - MechWarrior 4: Mercenaries with MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, build 20261125_d0cbae4, or the build of 18 December 2026.
+- MW4Engine DX11 (mw4hook.dll) v1.0.9, build 20261230_6c8fbb3. v1.0.8 works too, without what its interface
+  lacks (a mission's first picture that waits for its textures, the game going on behind other windows).
   From v1.0.8 on the renderer draws both eyes itself, through its interface for MW4VR. With an older build MW4VR draws its own,
   older way and parts of it switch themselves off (mw4vr.log tells, lines beginning "api:" and "abi:").
 - A VR headset with a 32-bit OpenXR runtime. Tested with a Quest 3 over Virtual Desktop (VDXR) and over
@@ -17,7 +18,7 @@ WHAT YOU NEED
 - A fast graphics card: every frame is drawn twice.
 
 Where to get them:
-  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.8)
+  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.9)
   MechWarrior 5: Mercenaries, for its cockpits only (optional):
       Epic Games Store   https://store.epicgames.com/p/mechwarrior-5
       Steam              https://store.steampowered.com/app/784080
@@ -359,7 +360,8 @@ Nur Einzelspieler.
 VORAUSSETZUNGEN
 ---------------
 - MechWarrior 4: Mercenaries mit MekTek MekPak 3.1c
-- MW4Engine DX11 (mw4hook.dll) v1.0.8, Build 20261125_d0cbae4, oder der Build vom 18. Dezember 2026.
+- MW4Engine DX11 (mw4hook.dll) v1.0.9, Build 20261230_6c8fbb3. v1.0.8 geht auch, ohne das, was dessen Schnittstelle
+  fehlt (Missionsstart, der auf die Texturen wartet; das Spiel läuft hinter anderen Fenstern weiter).
   Ab v1.0.8 zeichnet der Renderer beide Augen selbst, über seine Schnittstelle für MW4VR. Bei einem älteren Build zeichnet
   MW4VR auf seine eigene, ältere Art, und Teile schalten sich selbst ab (steht in mw4vr.log, Zeilen
   mit "api:" und "abi:").
@@ -368,7 +370,7 @@ VORAUSSETZUNGEN
 - Schnelle Grafikkarte: jedes Bild wird zweimal gezeichnet.
 
 Bezugsquellen:
-  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.8)
+  MW4Engine DX11         https://www.moddb.com/mods/mw4-mercenaries-dx11-renderer-overhaul   (v1.0.9)
   MechWarrior 5: Mercenaries, nur für dessen Cockpits (optional):
       Epic Games Store   https://store.epicgames.com/p/mechwarrior-5
       Steam              https://store.steampowered.com/app/784080

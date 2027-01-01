@@ -16,8 +16,9 @@ def dll(stamp, more=b''):
 
 
 CASES = {  # folder: (mw4hook.dll, the state)
-    'v108': (dll(0x6b06a117, b'MW4Hook_GetApi'), 'ok'),
+    'v108': (dll(0x6b06a117, b'MW4Hook_GetApi'), 'old'),
     'dec18': (dll(0x6b25838f, b'MW4Hook_GetApi'), 'ok'),
+    'v109': (dll(0x6b342e79, b'MW4Hook_GetApi'), 'ok'),
     'later': (dll(0x6b999999, b'MW4Hook_GetApi'), 'api'),
     'older': (dll(0x6a000000), 'other'),
     'nodll': (b'MZ' + b'\xff' * 5000, 'other'),

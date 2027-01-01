@@ -11,7 +11,9 @@ $script:Say = { param($t) Write-Host $t }
 $KnownHooks = @{
     [uint32]0x6b06a117 = 'v1.0.8'                           # build 20261125_d0cbae4
     [uint32]0x6b25838f = 'the build of 18 December 2026'    # interface 1, extended (docs/mw4hook_api_20261218.md)
+    [uint32]0x6b342e79 = 'v1.0.9'                           # build 20261230_6c8fbb3, the same interface: the one to have
 }
+$HookV108 = [uint32]0x6b06a117
 $HookKeys = [ordered]@{ antihack = '0'; fov = '130'; vsync = '0'; taa = '0'; mode = 'windowed'; resolution = '1300x1300' }
 # On the monitor, without a headset ([vr] enabled=2): a screen's field of view - at 100 degrees and 16:9 all of a
 # cockpit's monitors are in the picture. The window, its size and vsync are the player's own.
@@ -36,7 +38,8 @@ function Get-HookStamp([string]$Game) {
     return [BitConverter]::ToUInt32($b, $pe + 8)
 }
 
-# 'ok' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it a build MW4VR is tested with ($KnownHooks)?
+# 'ok' / 'old' / 'api' / 'other' / 'none': is MW4Engine DX11 there, and is it a build MW4VR is tested with ($KnownHooks)?
+# 'old': v1.0.8, whose interface lacks what came after it - MW4VR works with it, v1.0.9 is better;
 # 'api': another build that has the interface MW4VR draws through (v1.0.8 brought it) - a later one, then;
 # 'other': a build without it, older than v1.0.8.
 function Get-HookState([string]$Game) {
@@ -44,6 +47,7 @@ function Get-HookState([string]$Game) {
     if (-not (Test-Path $p)) { return 'none' }
     $stamp = Get-HookStamp $Game
     if ($stamp -eq 0) { return 'other' }
+    if ($stamp -eq $HookV108) { return 'old' }
     if ($KnownHooks.ContainsKey($stamp)) { return 'ok' }
     # the interface's entry, by its name among the file's exports
     try {
@@ -714,9 +718,10 @@ function Show-Game {
     $ver = if (-not $was) { '' } elseif ($was -eq $now) { " MW4VR $was is installed (the same as this package)." } else { " MW4VR $was is installed - this package: $now. Your settings are kept." }
     switch (Get-HookState $g) {
         'ok' { $lGame.Text = "Found: the game and MW4Engine DX11, $($KnownHooks[(Get-HookStamp $g)]), which MW4VR is tested with.$ver"; $lGame.ForeColor = $hue.Hud }
-        'api' { $lGame.Text = 'Found the game. This build of MW4Engine DX11 is not one MW4VR is tested with (v1.0.8 and the build of 18 December 2026 are): it should work.' + $ver; $lGame.ForeColor = $hue.Amber }
-        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
-        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 first.'; $lGame.ForeColor = $hue.Bad }
+        'old' { $lGame.Text = 'Found: the game and MW4Engine DX11 v1.0.8. MW4VR works with it, but v1.0.9 is recommended: smoother mission starts, the game goes on behind other windows.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'api' { $lGame.Text = 'Found the game. This build of MW4Engine DX11 is not one MW4VR is tested with (v1.0.9 is): it should work.' + $ver; $lGame.ForeColor = $hue.Amber }
+        'other' { $lGame.Text = 'Found the game. MW4Engine DX11 is older than v1.0.8: update it to v1.0.9, or MW4VR draws the old way and parts of it stay off.' + $ver; $lGame.ForeColor = $hue.Amber }
+        default { $lGame.Text = 'Found the game, but no mw4hook.dll: install MW4Engine DX11 v1.0.9 first.'; $lGame.ForeColor = $hue.Bad }
     }
 }
 function Show-Python {
